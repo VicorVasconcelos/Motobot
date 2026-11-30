@@ -1,0 +1,2 @@
+import React from 'react';
+export function Motorbike({size=24,...props}){return <svg width={size} height={size} viewBox="0 0 32 26" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}><circle cx="7" cy="19" r="5"/><circle cx="26" cy="19" r="5"/><path d="m8 19 7-9h6l5 9M13 19H8m5 0 5-7M4 10h7l4 9h5M22 12l-3-8h-4m4 0h3M10 10l3-3h5"/></svg>;}

@@ -1,0 +1,92 @@
+import {z} from 'zod';
+import {normalize} from './core.js';
+import {now} from './db.js';
+
+// Contact rows associate the WhatsApp conversation with its phone. A confirmed
+// profile and motorcycle are separate: neither is inferred from WhatsApp names.
+export const registrationFields=z.object({
+  name:z.string().trim().min(2).max(120).optional(),
+  model:z.string().trim().min(3).max(200).optional(),
+  year:z.string().regex(/^\d{4}$|^$/).optional(),
+  plate:z.string().trim().regex(/^[A-Za-z]{3}[0-9][A-Za-z0-9][0-9]{2}$|^$/).optional()
+});
+const greeting=text=>/^(oi|ola|bom dia|boa tarde|boa noite|inicio|menu)[!,.\s]*$/.test(normalize(text));
+const declined=text=>/^(nao\b|cancelar\b|sem cadastro\b|depois\b|agora nao\b)/.test(normalize(text));
+const accepted=text=>/^(sim\b|aceito\b|claro\b|ok\b|pode(?: sim| cadastrar| fazer (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|quero(?: sim| me cadastrar| (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|vamos[.!\s]*$)/.test(normalize(text));
+const skip=text=>/^(pular|nao sei|nao lembro|nao informar|sem placa|nao tenho|nao|prefiro nao informar)[.!\s]*$/.test(normalize(text));
+const resumeIntent=text=>text&&!greeting(text)&&!/[a-z]*cadastr/.test(normalize(text))&&!/^[1-8]$/.test(normalize(text))?text:'';
+
+export function createRegistration(store,core,ai){
+  const save=(c,s)=>store.run('UPDATE conversations SET state_json=?,updated_at=? WHERE id=?',JSON.stringify(s),now(),c.id);
+  const profile=c=>store.one('SELECT * FROM customer_profiles WHERE customer_id=?',c.customer_id);
+  const mark=(c,status)=>store.run('INSERT INTO customer_profiles(customer_id,status) VALUES(?,?) ON CONFLICT(customer_id) DO UPDATE SET status=CASE WHEN customer_profiles.status=\'confirmed\' THEN \'confirmed\' ELSE excluded.status END',c.customer_id,status);
+  const real=c=>c.channel==='whatsapp'&&!core.required('customers',c.customer_id).is_demo;
+  function start(c,{intent='',resumeState=null,draft={}}={}){
+    const confirmed=profile(c)?.status==='confirmed',customer=core.required('customers',c.customer_id);
+    const s={stage:'registrationConsent',draft:registrationFields.parse(draft),intent:resumeIntent(intent),resumeState,expiresAt:Date.now()+30*60000};
+    if(confirmed)s.draft.name=customer.name;
+    save(c,s);mark(c,'offered');
+    return {text:`${greeting(intent)?'Olá! Sou o MotoBot, assistente da oficina.\n\n':''}Posso fazer um pré-cadastro com seu nome e sua moto para facilitar este atendimento? Vou perguntar os dados e mostrar um resumo antes de salvar. A placa é opcional.\n\nResponda SIM ou NÃO. Você também pode tirar dúvidas sem se cadastrar.`,engine:'pré-cadastro'};
+  }
+  function prompt(c,s){
+    const d=s.draft;let text;
+    if(!d.name){s.field='name';text='Como você gostaria de ser chamado? Informe seu nome, por favor.';}
+    else if(!d.model){s.field='model';text=`Obrigado, ${d.name.split(' ')[0]}! Qual é a marca e o modelo da sua moto? Ex.: Honda Biz 125. Se quiser, já informe o ano também.`;}
+    else if(d.year===undefined){s.field='year';text='Qual é o ano da moto? Se não souber, envie PULAR.';}
+    else if(d.plate===undefined){s.field='plate';text='Qual é a placa? É opcional: envie PULAR se preferir não informar.';}
+    else{s.stage='registrationConfirm';delete s.field;text=`Confira seu pré-cadastro:\nNome: ${d.name}\nMoto: ${d.model}\nAno: ${d.year||'Não informado'}\nPlaca: ${d.plate?.toUpperCase()||'Não informada'}\n\nDigite CONFIRMAR para salvar, CORRIGIR para refazer os dados ou CANCELAR para descartar. Isso não agenda nem autoriza um serviço.`;}
+    save(c,s);return {text,engine:'pré-cadastro'};
+  }
+  async function collect(c,s,text){
+    let extracted={};
+    if(ai.extractRegistration&&!/^(sim|ok|claro|pode|quero|vamos)[.!\s]*$/.test(normalize(text))){try{extracted=registrationFields.parse(await ai.extractRegistration(text,s.field));}catch{store.audit('system','registration_extraction_failed',c.id);}}
+    // Small answers keep working even if the provider is unavailable. Never
+    // interpret refusals, commands or an entire paragraph as a motorcycle.
+    const raw=text.trim(),year=/\b(19\d{2}|20\d{2})\b/.exec(raw)?.[1];
+    if(year&&!extracted.year)extracted.year=year;
+    const question=/^(quanto|qual|como|por que|tem |quero |pode |o que)/.test(normalize(raw));
+    if(s.field==='name'&&!extracted.name&&/^[\p{L}][\p{L} .'-]{1,119}$/u.test(raw)&&!accepted(raw)&&!skip(raw)&&!question)extracted.name=raw.replace(/^(me chamo|meu nome [ée]|sou o|sou a|sou)\s+/i,'');
+    if(s.field==='model'&&!extracted.model&&raw.length>=3&&raw.length<=100&&/[\p{L}]/u.test(raw)&&!/[?!]/.test(raw)&&!accepted(raw)&&!skip(raw)&&!question&&!/^\d+$/.test(raw))extracted.model=raw.replace(/\s*[,·-]?\s*(?:ano\s*)?(19\d{2}|20\d{2})\s*$/i,'').trim();
+    if(s.field==='year'&&skip(raw))extracted.year='';
+    if(s.field==='plate'){const plate=raw.replace(/[-\s]/g,'').toUpperCase();if(/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plate))extracted.plate=plate;else if(skip(raw))extracted.plate='';}
+    // Only the pending field and later motorcycle fields can be collected;
+    // providers cannot change an already accepted name while collecting a plate.
+    const order=['name','model','year','plate'],from=s.field?order.indexOf(s.field):0;
+    for(const field of order.slice(from)){if(extracted[field]!==undefined)s.draft[field]=extracted[field];}
+    if(s.draft.year&&(+s.draft.year<1900||+s.draft.year>new Date().getFullYear()+1)){delete s.draft.year;}
+    s.stage='registrationCollect';return prompt(c,s);
+  }
+  async function handle(c,text,s){
+    if(!real(c))return null;
+    const n=normalize(text),active=s.stage?.startsWith('registration');
+    if(active&&Date.now()>s.expiresAt){save(c,{});return {text:'O rascunho do pré-cadastro expirou. Nenhum dado foi confirmado. Envie CADASTRO para recomeçar.',engine:'pré-cadastro'};}
+    if(active){
+      if((s.field!=='plate'&&s.field!=='year'&&declined(text))||n==='cancelar'||(s.stage==='registrationConsent'&&declined(text))){save(c,{});mark(c,'declined');return {text:'Rascunho descartado. Podemos continuar sem pré-cadastro. O que sua moto precisa?',engine:'pré-cadastro',resume:s.stage==='registrationConsent'?s.intent:''};}
+      if(s.stage==='registrationConsent'){
+        if(!accepted(text)){save(c,{});return null;}
+        s.stage='registrationCollect';
+        // The first request may already contain the name/model, but extraction
+        // and persistence only proceed after the customer's consent.
+        return collect(c,s,[s.intent,text].filter(Boolean).join('\n'));
+      }
+      if(s.stage==='registrationCollect')return collect(c,s,text);
+      if(n==='corrigir'){s.draft={};s.stage='registrationCollect';return prompt(c,s);}
+      if(n!=='confirmar')return {text:'Digite CONFIRMAR para salvar o resumo, CORRIGIR para refazer os dados ou CANCELAR para descartar.',engine:'pré-cadastro'};
+      return store.transaction(()=>{
+        const current=JSON.parse(core.required('conversations',c.id).state_json);
+        if(current.stage!=='registrationConfirm')return {text:'Não há pré-cadastro pendente.',engine:'pré-cadastro'};
+        const d=registrationFields.required().parse(current.draft);
+        store.run('UPDATE customers SET name=? WHERE id=?',d.name,c.customer_id);
+        const existing=store.all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id).find(v=>normalize(v.model)===normalize(d.model)&&v.year===d.year&&normalize(v.plate)===normalize(d.plate));
+        const vehicle=existing||core.createVehicle({customer_id:c.customer_id,model:d.model,year:d.year,plate:d.plate});
+        store.run("INSERT INTO customer_profiles VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET status='confirmed',confirmed_at=excluded.confirmed_at",c.customer_id,'confirmed',now());
+        save(c,{});store.audit('customer:'+c.customer_id,'registration_confirmed',c.id);
+        return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.\n\n${current.resumeState||current.intent?'Vamos continuar seu atendimento.':'O que sua moto precisa: revisão, manutenção, lavagem ou orçamento?'}`,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
+      });
+    }
+    if(/^(cadastro|pre[ -]?cadastro|cadastrar(?: minha moto| outra moto)?|quero (?:me cadastrar|fazer (?:um )?cadastro))$/.test(n))return start(c);
+    if(!s.stage&&!profile(c)&&!store.one('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id)&&(greeting(text)||/^(quero|preciso|gostaria).*(revisao|agendar|orcamento|manutencao|lavagem)/.test(n)))return start(c,{intent:text});
+    return null;
+  }
+  return {handle,start,real};
+}

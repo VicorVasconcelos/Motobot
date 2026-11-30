@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { id, now } from './db.js';
+export const money = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
+export const normalize = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+export const digits = text => String(text).replace(/\D/g,'');
+export function phone(value) { const p=digits(value); if (!/^\d{10,15}$/.test(p)) throw Error('Informe um telefone válido com DDI e DDD.'); return p; }
+export function localClock(date=new Date()) { const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value])); return {day:`${parts.year}-${parts.month}-${parts.day}`,minute:Number(parts.hour)*60+Number(parts.minute)}; }
+export const timeLabel = minute => `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;
+export function dateDay(value) { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw Error('Informe uma data válida.'); const d=new Date(value+'T12:00:00Z'); if (Number.isNaN(d.valueOf()) || d.toISOString().slice(0,10)!==value) throw Error('Informe uma data válida.'); return value; }
+export function minuteOf(value) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw Error('Horário inválido.'); const [h,m]=value.split(':').map(Number); return h*60+m; }
+export const code = prefix => `${prefix}-${id().slice(0,8).toUpperCase()}`;
+const text=z.string().trim().min(1).max(200);
+export const customerSchema=z.object({name:text,phone:z.string().transform(phone),notes:z.string().max(3000).default(''),is_demo:z.boolean().default(false)});
+export const vehicleSchema=z.object({customer_id:z.string(),model:text,plate:z.string().trim().max(12).default(''),year:z.string().max(4).default(''),notes:z.string().max(3000).default('')});
+export const serviceSchema=z.object({name:text,duration:z.number().int().min(15).max(480),price:z.number().int().min(0).max(100000000),resource_id:text,active:z.boolean().default(true)});
+export const partSchema=z.object({name:text,sku:text,compatibility:z.string().max(500).default(''),stock:z.number().int().min(0).max(1000000),price:z.number().int().min(0).max(100000000),minimum:z.number().int().min(0).max(10000).default(2),is_demo:z.boolean().default(false)});
+export const lineSchema=z.object({kind:z.enum(['service','part','labor']),partId:z.string().optional(),description:text,quantity:z.number().int().min(1).max(1000),unitPrice:z.number().int().min(0).max(10000000)});
+export const quoteSchema=z.object({customer_id:text,vehicle_id:z.string().nullable().optional(),description:z.string().trim().min(5).max(6000),lines:z.array(lineSchema).max(50).default([]),version:z.number().int().optional(),is_demo:z.boolean().default(false)});
+export const orderStatuses=['waiting','in_progress','waiting_parts','testing','ready','delivered'];
+export const statusLabels={waiting:'Aguardando execução',in_progress:'Em execução',waiting_parts:'Aguardando peças',testing:'Teste final',ready:'Pronta para retirada',delivered:'Entregue'};
+
+export function createCore(store) {
+  const {one,all,run,transaction}=store;
+  function required(table,key) { const allowed=['customers','vehicles','services','quotes','orders','parts','resources','conversations','appointments']; if(!allowed.includes(table))throw Error('Recurso inválido.'); const row=one(`SELECT * FROM ${table} WHERE id=?`,key); if(!row)throw Error('Registro não encontrado.'); return row; }
+  function createCustomer(input) { const p=customerSchema.parse(input); const row={id:id(),...p,is_demo:Number(p.is_demo),created_at:now()}; run('INSERT INTO customers VALUES(?,?,?,?,?,?)',row.id,row.name,row.phone,row.notes,row.is_demo,row.created_at); return row; }
+  function createVehicle(input) { const p=vehicleSchema.parse(input); required('customers',p.customer_id); const row={id:id(),...p,plate:p.plate.toUpperCase(),created_at:now()}; run('INSERT INTO vehicles VALUES(?,?,?,?,?,?,?)',row.id,row.customer_id,row.model,row.plate,row.year,row.notes,row.created_at); return row; }
+  function availableStock(partId,demo=false) { const p=required('parts',partId);if(p.is_demo&&!demo)return 0;const reserved=one("SELECT COALESCE(SUM(quantity),0) AS n FROM reservations WHERE part_id=? AND status='active' AND expires_at>? AND is_demo=?",partId,now(),Number(demo)).n; return Math.max(0,p.stock-reserved); }
+  function slots(serviceId,day,{excludeId='',allowPast=false,demo=false}={}) {
+    dateDay(day); const svc=required('services',serviceId); if(!svc.active)throw Error('Serviço inativo.'); const resource=required('resources',svc.resource_id); const settings=store.settings();
+    const weekday=new Date(day+'T12:00:00Z').getUTCDay(); if(!settings.workingDays.includes(weekday))return [];
+    const clock=localClock(); if(!allowPast&&day<clock.day)return [];
+      const booked=all("SELECT start,end FROM appointments WHERE resource_id=? AND day=? AND status='confirmed' AND id<>? AND is_demo=?",svc.resource_id,day,excludeId,Number(demo));
+    const result=[];
+    for(let start=settings.opening;start+svc.duration<=settings.closing;start+=30){
+      const end=start+svc.duration;
+      if(!allowPast&&day===clock.day&&start<=clock.minute)continue;
+      if(settings.lunchEnd>settings.lunchStart&&start<settings.lunchEnd&&end>settings.lunchStart)continue;
+      // Check every occupancy boundary: counting all overlapping rows would wrongly reject non-overlapping bookings.
+      const points=[start,...booked.filter(x=>x.start>start&&x.start<end).map(x=>x.start)];
+      if(points.some(point=>booked.filter(x=>x.start<=point&&x.end>point).length>=resource.capacity))continue;
+      result.push({time:timeLabel(start),start,end,resource:resource.name});
+    }
+    return result;
+  }
+  function book(input,existingId) { return transaction(()=>{
+    const p=z.object({customer_id:text,vehicle_id:text,service_id:text,day:z.string(),time:z.string(),notes:z.string().max(3000).default('')}).parse(input);
+    const customer=required('customers',p.customer_id),vehicle=required('vehicles',p.vehicle_id),svc=required('services',p.service_id);
+    if(vehicle.customer_id!==customer.id)throw Error('A moto não pertence a este cliente.');
+    if(existingId){const old=required('appointments',existingId);if(old.customer_id!==customer.id||old.status!=='confirmed')throw Error('Agendamento não pode ser alterado.');}
+    const slot=slots(svc.id,p.day,{excludeId:existingId||'',demo:!!customer.is_demo}).find(s=>s.time===p.time); if(!slot)throw Error('Este horário não está mais disponível. Escolha outro.');
+    const row={id:existingId||id(),code:existingId?required('appointments',existingId).code:code('AG'),...p,resource_id:svc.resource_id,start:slot.start,end:slot.end,status:'confirmed',is_demo:customer.is_demo,created_at:now()};
+    if(existingId)run('UPDATE appointments SET service_id=?,resource_id=?,day=?,start=?,end=?,vehicle_id=?,notes=? WHERE id=?',svc.id,svc.resource_id,p.day,slot.start,slot.end,p.vehicle_id,p.notes,row.id);
+    else run('INSERT INTO appointments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',row.id,row.code,row.customer_id,row.vehicle_id,row.service_id,row.resource_id,row.day,row.start,row.end,row.status,row.notes,row.is_demo,row.created_at);
+    return row;
+  }); }
+  function saveQuote(input,quoteId) { const p=quoteSchema.parse(input),customer=required('customers',p.customer_id);if(p.vehicle_id&&required('vehicles',p.vehicle_id).customer_id!==customer.id)throw Error('Moto de outro cliente.');
+    for(const line of p.lines)if(line.kind==='part'){if(!line.partId||!one('SELECT id FROM parts WHERE id=?',line.partId))throw Error('Selecione a peça do estoque.');if(required('parts',line.partId).is_demo&&!customer.is_demo)throw Error('Uma peça DEMO não pode ser usada na operação real.');}
+    const total=p.lines.reduce((sum,l)=>sum+l.quantity*l.unitPrice,0);if(total>100000000)throw Error('Valor do orçamento excede o limite.');
+    if(quoteId){const old=required('quotes',quoteId);if(!['analysis','draft'].includes(old.status))throw Error('Somente orçamentos em análise ou rascunho podem ser editados.');if(p.version!==undefined&&p.version!==old.version)throw Error('Este orçamento foi alterado por outra pessoa. Reabra para atualizar.');run('UPDATE quotes SET customer_id=?,vehicle_id=?,description=?,lines_json=?,total=?,status=?,is_demo=?,version=version+1 WHERE id=?',customer.id,p.vehicle_id||null,p.description,JSON.stringify(p.lines),total,p.lines.length?'draft':'analysis',customer.is_demo,quoteId);return required('quotes',quoteId);}
+    const row={id:id(),code:code('ORC'),...p,lines_json:JSON.stringify(p.lines),total,status:p.lines.length?'draft':'analysis',is_demo:customer.is_demo,created_at:now()};
+    run('INSERT INTO quotes(id,code,customer_id,vehicle_id,description,lines_json,total,status,is_demo,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',row.id,row.code,customer.id,row.vehicle_id||null,row.description,row.lines_json,row.total,row.status,row.is_demo,row.created_at);return required('quotes',row.id);
+  }
+  function approveQuote(quoteId,customerId,source) { return transaction(()=>{
+    const q=required('quotes',quoteId); if(q.customer_id!==customerId)throw Error('Orçamento não pertence ao cliente.');
+    const existing=one('SELECT * FROM orders WHERE quote_id=?',q.id);if(existing)return existing;
+    if(q.status!=='sent')throw Error('O orçamento deve ser enviado antes da aprovação.');
+    const lines=JSON.parse(q.lines_json);if(!lines.length)throw Error('Orçamento sem itens.');
+    const needed=new Map();for(const l of lines)if(l.kind==='part')needed.set(l.partId,(needed.get(l.partId)||0)+l.quantity);
+    for(const [partId,qty]of needed){const own=one("SELECT COALESCE(SUM(quantity),0) n FROM reservations WHERE part_id=? AND customer_id=? AND status='active' AND expires_at>? AND is_demo=0",partId,q.customer_id,now()).n;if(!q.is_demo&&availableStock(partId)+own<qty)throw Error('Estoque insuficiente para aprovar este orçamento. A equipe precisa revisar as peças.');}
+    for(const [partId,qty]of needed)if(!q.is_demo){let left=qty;for(const r of all("SELECT * FROM reservations WHERE part_id=? AND customer_id=? AND status='active' AND expires_at>? AND is_demo=0 ORDER BY created_at",partId,q.customer_id,now())){if(left<=0)break;const used=Math.min(left,r.quantity);if(used===r.quantity)run("UPDATE reservations SET status='fulfilled' WHERE id=?",r.id);else run('UPDATE reservations SET quantity=quantity-? WHERE id=?',used,r.id);left-=used;}run('UPDATE parts SET stock=stock-? WHERE id=?',qty,partId);run('INSERT INTO stock_moves VALUES(?,?,?,?,?)',id(),partId,-qty,'Aprovação '+q.code,now());}
+    const row={id:id(),code:code('OS'),quote_id:q.id,customer_id:q.customer_id,vehicle_id:q.vehicle_id,total:q.total,is_demo:q.is_demo,created_at:now()};
+    run('INSERT INTO orders(id,code,quote_id,customer_id,vehicle_id,total,is_demo,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',row.id,row.code,q.id,q.customer_id,q.vehicle_id,q.total,q.is_demo,row.created_at,row.created_at);
+    run("UPDATE quotes SET status='approved',approval_source=?,approved_at=? WHERE id=?",source,now(),q.id);return required('orders',row.id);
+  }); }
+  function reserve(partId,customerId,quantity=1) { return transaction(()=>{const customer=required('customers',customerId);z.number().int().min(1).max(100).parse(quantity); if(availableStock(partId,!!customer.is_demo)<quantity)throw Error('Quantidade indisponível para reserva.'); const row={id:id(),code:code('RES'),part_id:partId,customer_id:customerId,quantity,expires_at:new Date(Date.now()+86400000).toISOString(),is_demo:customer.is_demo,created_at:now()};run('INSERT INTO reservations(id,code,part_id,customer_id,quantity,expires_at,is_demo,created_at) VALUES(?,?,?,?,?,?,?,?)',row.id,row.code,partId,customerId,quantity,row.expires_at,row.is_demo,row.created_at);return row;}); }
+  function quoteText(q) { const lines=JSON.parse(q.lines_json);return `Seu orçamento ${q.code} está pronto!\n${lines.map(l=>`${l.quantity}x ${l.description}: ${money(l.quantity*l.unitPrice)}`).join('\n')}\nTotal: ${money(q.total)}\n\nPara autorizar, responda APROVAR ${q.code}. Para recusar, RECUSAR ${q.code}. Você também pode pedir um atendente.`; }
+  function seedDemo() { if(one('SELECT id FROM customers WHERE is_demo=1 LIMIT 1'))return {already:true};return transaction(()=>{
+    const customers=[['João Silva · demo','550000000001','Honda CG 160','ABC1D23'],['Camila Duarte · demo','550000000002','Yamaha MT-03','DEMO123'],['Pedro Lima · demo','550000000003','Honda XRE 300','DEMO300']].map(([name,p,model,plate])=>{const c=createCustomer({name,phone:p,is_demo:true});const v=createVehicle({customer_id:c.id,model,plate,year:'2024'});return {c,v};});
+    if(!one('SELECT id FROM parts WHERE is_demo=1 LIMIT 1'))for(const p of [['Pastilha de freio XRE 300','DEMO-PST-XRE300','Honda XRE 300',3,14500],['Óleo 10W30 1L','DEMO-OLEO-10W30','Honda CG 160, Biz 125',12,4500],['Kit relação CG 160','DEMO-REL-CG160','Honda CG 160',4,18900]])run('INSERT INTO parts(id,name,sku,compatibility,stock,price,is_demo) VALUES(?,?,?,?,?,?,1)',id(),...p);
+    const day=localClock().day;let index=0;for(const {c,v}of customers){const svc=['review','oil','estimate'][index];const start=[540,840,960][index++];run('INSERT INTO appointments(id,code,customer_id,vehicle_id,service_id,resource_id,day,start,end,is_demo,created_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)',id(),code('AG'),c.id,v.id,svc,required('services',svc).resource_id,day,start,start+required('services',svc).duration,now());}
+    const q=saveQuote({customer_id:customers[0].c.id,vehicle_id:customers[0].v.id,description:'Revisão preventiva e troca de óleo. Dados fictícios para apresentação.',lines:[{kind:'service',description:'Revisão preventiva',quantity:1,unitPrice:45000},{kind:'labor',description:'Regulagem de corrente',quantity:1,unitPrice:6000}]});
+    run("UPDATE quotes SET status='sent' WHERE id=?",q.id);
+    const q2=saveQuote({customer_id:customers[1].c.id,vehicle_id:customers[1].v.id,description:'Troca de óleo e inspeção. Demonstração.',lines:[{kind:'service',description:'Troca de óleo',quantity:1,unitPrice:8000}]});run("UPDATE quotes SET status='sent' WHERE id=?",q2.id);const order=approveQuote(q2.id,q2.customer_id,'demo');run("UPDATE orders SET status='in_progress',mechanic='Carlos · demo' WHERE id=?",order.id);
+    return {created:true};
+  }); }
+  function prepareDemo(){seedDemo();return transaction(()=>{
+    const people=all("SELECT * FROM customers WHERE is_demo=1 AND phone IN ('550000000001','550000000002','550000000003') ORDER BY phone");
+    const samples=[['Filtro de óleo CG 160','DEMO-FIL-CG160','Honda CG 160 2020–2026',8,3200],['Pneu traseiro CG 160 90/90-18','DEMO-PNEU-CG160','Honda CG 160 · conferir medida',5,28900],['Óleo sintético 10W40 1L','DEMO-OLEO-MT03','Yamaha MT-03 · conferir manual',10,6900],['Pastilha dianteira MT-03','DEMO-PST-MT03','Yamaha MT-03 · conferir ano',4,17900],['Bateria 12V 5Ah','DEMO-BAT-5AH','Aplicação mediante conferência',3,21900]];
+    for(const p of samples)run('INSERT OR IGNORE INTO parts(id,name,sku,compatibility,stock,price,is_demo) VALUES(?,?,?,?,?,?,1)',id(),...p);
+    let date=new Date(localClock().day+'T12:00:00Z');do{date.setUTCDate(date.getUTCDate()+1);}while(!store.settings().workingDays.includes(date.getUTCDay()));const day=date.toISOString().slice(0,10);
+    for(const [i,c] of people.entries()){
+      const v=one('SELECT * FROM vehicles WHERE customer_id=? ORDER BY created_at LIMIT 1',c.id);if(!v)continue;
+      if(!one("SELECT id FROM appointments WHERE customer_id=? AND (day>? OR (day=? AND start>?)) AND status='confirmed'",c.id,localClock().day,localClock().day,localClock().minute)){const svc=['review','oil','estimate'][i],slot=slots(svc,day,{demo:true})[i];if(slot)book({customer_id:c.id,vehicle_id:v.id,service_id:svc,day,time:slot.time,notes:'Cenário fictício de apresentação MotoBot.'});}
+      if(!one('SELECT id FROM orders WHERE customer_id=?',c.id)){const q=saveQuote({customer_id:c.id,vehicle_id:v.id,description:'Histórico fictício: manutenção preventiva concluída.',lines:[{kind:'service',description:'Manutenção simples · demonstração',quantity:1,unitPrice:15000}]});run("UPDATE quotes SET status='sent' WHERE id=?",q.id);const o=approveQuote(q.id,c.id,'demo');run("UPDATE orders SET status='delivered',paid=1,payment_method='Demonstração',mechanic='Carlos · demo' WHERE id=?",o.id);}
+      if(!one("SELECT id FROM quotes WHERE customer_id=? AND status='sent'",c.id)){const q=saveQuote({customer_id:c.id,vehicle_id:v.id,description:'Proposta fictícia: revisão preventiva e regulagem da corrente.',lines:[{kind:'service',description:'Revisão preventiva',quantity:1,unitPrice:45000},{kind:'labor',description:'Regulagem da corrente',quantity:1,unitPrice:6000}]});run("UPDATE quotes SET status='sent' WHERE id=?",q.id);}
+    }
+    return {ready:true,customers:people.length,parts:one('SELECT count(*) n FROM parts WHERE is_demo=1').n};
+  });}
+  return {required,createCustomer,createVehicle,availableStock,slots,book,saveQuote,approveQuote,reserve,quoteText,seedDemo,prepareDemo};
+}

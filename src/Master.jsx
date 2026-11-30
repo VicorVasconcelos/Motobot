@@ -1,0 +1,1 @@
+export default function Master(){return <a href="https://pillar.simsistemas.online/">Abrir central Pillar</a>}
