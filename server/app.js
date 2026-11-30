@@ -1,5 +1,5 @@
 import express from 'express';
-import helmet from 'helmet';
+import {createSecurityHeaders} from './security-headers.js';
 import rateLimit from 'express-rate-limit';
 import {z} from 'zod';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ export function createApp(store,options={}){
   const effective={...store,features:()=>options.features?.()||['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','whatsapp','export'],settings:()=>{const s=store.settings();return {...s,aiEnabled:s.aiEnabled&&hasFeature('ai'),autoReply:s.autoReply&&hasFeature('whatsapp')};}};
   const app=express(),core=createCore(store),auth=createAuth(store,options.auth),growth=createGrowth(store,core),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature),wa=createWhatsApp(effective,core,bot,options);
   const {one,all,run}=store;const management=auth.allow('admin','manager'),front=auth.allow('admin','manager','attendant'),inventory=auth.allow('admin','manager','stock'),admin=auth.allow('admin');
-  app.set('trust proxy',1);app.disable('x-powered-by');app.use(helmet({contentSecurityPolicy:{directives:{defaultSrc:["'self'"],scriptSrc:["'self'"],styleSrc:["'self'","'unsafe-inline'"],imgSrc:["'self'",'data:'],fontSrc:["'self'"],connectSrc:["'self'"],objectSrc:["'none'"],frameAncestors:["'none'"],upgradeInsecureRequests:process.env.NODE_ENV==='production'?[]:null}}}));
+  app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
   app.use(express.json({limit:'256kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin);
   const limited=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos.'}});
   const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
