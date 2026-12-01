@@ -42,8 +42,10 @@ test('MENU preserves an in-progress booking and cancellation remains explicit',a
   const conversation=bot.conversation(cst.id,'whatsapp'),pending={stage:'day',purpose:'booking',serviceId:'oil',vehicleId:vehicle.id};
   store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify(pending),conversation.id);
 
-  const menu=await bot.respond(conversation.id,'MENU');
-  assert.match(menu.text,/1 · Manutenção ou revisão/);
+  for(const text of ['menu','Menu',' MENU!!! ','m\u200Benu']){
+    const menu=await bot.respond(conversation.id,text);
+    assert.match(menu.text,/1 · Manutenção ou revisão/);
+  }
   assert.equal(JSON.parse(store.one('SELECT state_json FROM conversations WHERE id=?',conversation.id).state_json).stage,'day');
 
   const selectingOtherFlow=await bot.respond(conversation.id,'lavagem');
@@ -124,6 +126,37 @@ test('the wash menu choice enters the human-review flow before offering times',a
   assert.match(next.text,/equipe vai conferir/);
   assert.doesNotMatch(next.text,/Horários disponíveis/);
   assert.equal(bot.serviceFlow.current(core.required('conversations',conversation.id)).status,'stock_pending');
+});
+
+test('a direct wash request exits informational mode and asks which motorcycle to use',async t=>{
+  const {core,bot,store}=setup(t),cst=customer(core),vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'});
+  const conversation=bot.conversation(cst.id,'whatsapp');
+  store.run('INSERT INTO customer_profiles(customer_id,status,confirmed_at) VALUES(?,?,?)',cst.id,'confirmed',new Date().toISOString());
+  store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify({stage:'aiQuestion'}),conversation.id);
+
+  const answer=await bot.respond(conversation.id,'quero lavar outra moto');
+  assert.match(answer.text,/Qual moto deseja atender\?/);
+  assert.match(answer.text,/NOVA · Cadastrar outra moto/);
+  assert.equal(JSON.parse(store.one('SELECT state_json FROM conversations WHERE id=?',conversation.id).state_json).serviceId,'wash');
+});
+
+test('a confirmed customer can register another motorcycle using a natural-language request',async t=>{
+  const {core,bot,store}=setup(t),cst=customer(core,'Marina Costa');
+  core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'});
+  store.run('INSERT INTO customer_profiles(customer_id,status,confirmed_at) VALUES(?,?,?)',cst.id,'confirmed',new Date().toISOString());
+  const conversation=bot.conversation(cst.id,'whatsapp');
+  store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify({stage:'aiQuestion'}),conversation.id);
+
+  const consent=await bot.respond(conversation.id,'quero cadastrar outra moto');
+  assert.match(consent.text,/registrar uma moto adicional/);
+  const modelPrompt=await bot.respond(conversation.id,'SIM');
+  assert.match(modelPrompt.text,/marca e o modelo da sua moto/);
+  await bot.respond(conversation.id,'Yamaha Factor 150 2024');
+  await bot.respond(conversation.id,'PULAR');
+  const saved=await bot.respond(conversation.id,'CONFIRMAR');
+
+  assert.match(saved.text,/Moto adicional registrada para Marina: Yamaha Factor 150 · 2024/);
+  assert.equal(store.one('SELECT COUNT(*) AS count FROM vehicles WHERE customer_id=?',cst.id).count,2);
 });
 
 test('free-question menu rejects side-effect plans and does not create service requests',async t=>{

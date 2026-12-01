@@ -9,9 +9,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   const registration=createRegistration(store,core,ai,growth);
   const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy);
   const menuBody='1 · Manutenção ou revisão\n2 · Orçamento de serviços\n3 · Informações sobre sua moto\n4 · Agendamento de atendimento\n5 · Lavagem\n6 · Outras dúvidas';
-  const command=text=>normalize(text).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
+  const command=text=>normalize(String(text).replace(/\p{Cf}/gu,'')).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
   const isGreeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
   const isMenu=text=>/^(menu|menu principal|menu inicial|inicio|reiniciar|voltar|voltar ao menu|voltar ao menu principal|voltar para o menu|voltar para o menu principal|voltar pro menu)$/.test(command(text));
+  const washBookingRequest=text=>/\b(?:quero|preciso|gostaria|agendar|marcar)\b.*\b(?:lavar|lavagem)\b/.test(command(text))&&!/\b(?:quanto|tempo|demora|preco|valor|custa|saber|informacao)\b/.test(command(text));
   const mainMenuChoice=text=>/^(1|2|3|4|5|6|manutencao|manutencao ou revisao|revisao|orcamento|orcamento de servicos|informacoes sobre sua moto|agendar|agendamento|agendamento de atendimento|lavagem|outras duvidas)$/.test(command(text));
   const menu=(c,s={})=>{
     const flow=serviceFlow.current(c);
@@ -127,6 +128,11 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     }
     s=JSON.parse(core.required('conversations',c.id).state_json);
     if(s.stage==='aiConfirm')return assistant.pending(c,raw,s);
+    if(s.stage==='aiQuestion'&&washBookingRequest(raw)){
+      const service=one("SELECT id FROM services WHERE id='wash' AND active=1");
+      if(!service)return {text:'A lavagem está indisponível. Peça ATENDENTE.',engine:'fluxo'};
+      return {text:vehiclePrompt(c,{purpose:'booking',serviceId:service.id}),engine:'fluxo'};
+    }
     if(n==='confirmar'&&!s.stage)return {text:'Não há solicitação pendente para confirmar. Descreva o que deseja fazer.',engine:'operação'};
     if(s.stage==='aiQuestion'){
       try{

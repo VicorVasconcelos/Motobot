@@ -27,7 +27,10 @@ export function createRegistration(store,core,ai,growth){
     const s={stage:'registrationConsent',draft:registrationFields.parse(draft),intent:resumeIntent(intent),resumeState,existingCustomer:confirmed,expiresAt:Date.now()+30*60000};
     if(confirmed)s.draft.name=customer.name;
     save(c,s);mark(c,'offered');
-    return {text:'Posso fazer um pré-cadastro com seu nome e sua moto para facilitar este atendimento? Vou perguntar os dados e mostrar um resumo antes de salvar. A placa é opcional.\n\nResponda SIM para autorizar ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
+    const prompt=confirmed
+      ?'Como seu cadastro já está confirmado, posso registrar uma moto adicional vinculada a ele? Vou pedir os dados e mostrar um resumo antes de salvar. A placa é opcional.'
+      :'Posso fazer um pré-cadastro com seu nome e sua moto para facilitar este atendimento? Vou perguntar os dados e mostrar um resumo antes de salvar. A placa é opcional.';
+    return {text:`${prompt}\n\nResponda SIM para autorizar ou NÃO para continuar sem cadastro.`,engine:'pré-cadastro'};
   }
   function prompt(c,s){
     const d=s.draft;let text;
@@ -92,15 +95,18 @@ export function createRegistration(store,core,ai,growth){
         store.audit('customer:'+c.customer_id,'registration_confirmed',c.id);
         const preference=growth?.preferences(c.customer_id);
         const askMarketing=!current.existingCustomer||!preference||preference.source==='default';
+        const savedText=current.existingCustomer
+          ?`Moto adicional registrada para ${d.name.split(' ')[0]}: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`
+          :`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`;
         if(askMarketing){
           save(c,{stage:'marketingConsent',intent:current.intent,resumeState:current.resumeState,vehicleId:vehicle.id,expiresAt:Date.now()+30*60000});
-          return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.\n\nVocê gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.`,engine:'pré-cadastro confirmado'};
+          return {text:`${savedText}\n\nVocê gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.`,engine:'pré-cadastro confirmado'};
         }
         save(c,{});
-        return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
+        return {text:savedText,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
       });
     }
-    if(/^(cadastro|pre[ -]?cadastro|cadastrar(?: minha moto| outra moto)?|quero (?:me cadastrar|fazer (?:um )?cadastro))$/.test(n))return start(c);
+    if(/^(cadastro|pre[ -]?cadastro|(?:quero )?(?:cadastrar|adicionar|incluir) (?:(?:minha|outra|mais uma|uma) )?moto|nova moto|quero (?:me cadastrar|fazer (?:um )?cadastro))$/.test(n))return start(c);
     if(!s.stage&&!profile(c)&&!store.one('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id)&&(greeting(text)||/^(quero|preciso|gostaria).*(revisao|agendar|orcamento|manutencao|lavagem)/.test(n)))return start(c,{intent:text});
     return null;
   }
