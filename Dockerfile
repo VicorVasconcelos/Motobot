@@ -14,7 +14,7 @@ RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 FROM node:24-bookworm-slim AS runtime
 
 ENV NODE_ENV=production \
-    PORT=3012 \
+    PORT=3000 \
     DATA_DIR=/app/data \
     ENABLE_WHATSAPP=true \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
@@ -32,5 +32,5 @@ COPY --from=build --chown=node:node /app/server ./server
 COPY --from=build --chown=node:node /app/dist ./dist
 
 USER node
-EXPOSE 3012
+EXPOSE 3000
 CMD ["npm", "start"]
