@@ -11,16 +11,17 @@ const providerSchema=['nvidia','anthropic','google','openai'];
 const providerName=provider=>providers[provider]?.name||'provedor selecionado';
 
 export class ProviderError extends Error{
-  constructor(provider,status){
+  constructor(provider,status,detail=''){
     const name=providerName(provider);
-    const message=status===401||status===403?`A chave ou a permissão da API ${name} foi recusada.`:status===404?`O modelo não está disponível na API ${name}. Confira o identificador selecionado.`:status===429?`A API ${name} atingiu o limite de requisições. Tente novamente em instantes.`:`A API ${name} retornou erro ${status}. Confira o provedor, a chave e o modelo.`;
-    super(message);this.status=status;this.provider=provider;
+    const message=status===401||status===403?`A chave ou a permissão da API ${name} foi recusada.`:status===404?`O modelo não está disponível na API ${name}. Confira o identificador selecionado.`:status===429?`A API ${name} atingiu o limite de requisições ou créditos. Confira o faturamento e tente novamente.`:`A API ${name} retornou erro ${status}. Confira o provedor, a chave e o modelo.`;
+    const safeDetail=String(detail||'').replace(/[\r\n\t]+/g,' ').trim().slice(0,300);
+    super(safeDetail?`${message} Detalhe do provedor: ${safeDetail}`:message);this.status=status;this.provider=provider;
   }
 }
 
 export function createAi(store,fetcher=fetch){
   function getProvider(value=store.settings().aiProvider){
-    if(!providerSchema.includes(value))throw Error('Selecione um provedor de IA válido.');
+    if(!providerSchema.includes(value))throw Error('O provedor de IA salvo ou informado é inválido. Selecione novamente a emissora da chave API.');
     return value;
   }
   function getApiKey(provider,apiKey,settings=store.settings()){
@@ -37,12 +38,18 @@ export function createAi(store,fetcher=fetch){
     }else if(provider==='google')headers['x-goog-api-key']=apiKey;
     else headers.Authorization='Bearer '+apiKey;
     const response=await fetcher(config.base+endpoint,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(timeout)});
-    if(!response.ok)throw new ProviderError(provider,response.status);
+    if(!response.ok){
+      const text=await response.text();
+      let payload={};
+      try{payload=JSON.parse(text);}catch{}
+      const detail=typeof payload.error==='string'?payload.error:payload.error?.message||payload.message||'';
+      throw new ProviderError(provider,response.status,detail);
+    }
     return response.json();
   }
   async function models(apiKey,provider){
     const settings=store.settings();provider=getProvider(provider||settings.aiProvider);const key=getApiKey(provider,apiKey,settings);
-    const response=await request(provider,'/models',{apiKey:key});
+    const response=await request(provider,provider==='anthropic'?'/models?limit=1000':'/models',{apiKey:key});
     if(provider==='google')return (response.models||[]).filter(model=>model.supportedGenerationMethods?.includes('generateContent')).map(model=>String(model.name||'').replace(/^models\//,'')).filter(Boolean).sort();
     return (response.data||[]).map(model=>model.id).filter(id=>typeof id==='string').sort();
   }
@@ -60,7 +67,8 @@ export function createAi(store,fetcher=fetch){
       finishReason=response.choices?.[0]?.finish_reason;
       content=response.choices?.[0]?.message?.content;
     }else if(provider==='anthropic'){
-      const body={model:chosen,messages:history.map(message=>({role:message.role,content:message.content})),temperature:0.2,max_tokens:1400};
+      const anthropicModel=chosen.replace(/^anthropic\//,'');
+      const body={model:anthropicModel,messages:history.map(message=>({role:message.role,content:message.content})),max_tokens:1400};
       if(system)body.system=system+(structured?'\n\nRetorne somente JSON válido, sem markdown nem texto adicional.':'');
       response=await request(provider,'/messages',{apiKey:key,body});
       finishReason=response.stop_reason;
