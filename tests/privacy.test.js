@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createServer} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import {createApp} from '../server/app.js';
 import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
 import {createGrowth} from '../server/growth.js';
@@ -34,6 +36,41 @@ test('consent invitation is reusable, encrypted at rest, and accepted only once'
   assert.equal(privacy.accepted(customer.id),true);
   assert.throws(()=>privacy.accept(token),/expirou ou já foi utilizado/);
   assert.equal(privacy.pending(token),null);
+});
+
+test('a pending WhatsApp consent can be accepted by customer without exposing its token',t=>{
+  const {privacy,customer}=setup(t);
+  privacy.invitation(customer.id);
+
+  assert.equal(privacy.acceptPending(customer.id),customer.id);
+  assert.equal(privacy.accepted(customer.id),true);
+  assert.equal(privacy.acceptPending(customer.id),null);
+});
+
+test('a pending WhatsApp consent can be declined by customer',t=>{
+  const {privacy,customer}=setup(t);
+  privacy.invitation(customer.id);
+
+  assert.equal(privacy.declinePending(customer.id),customer.id);
+  assert.equal(privacy.accepted(customer.id),false);
+  assert.equal(privacy.declinePending(customer.id),null);
+});
+
+test('public consent form accepts a valid token without an Origin header',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-consent-route-'));
+  const store=createStore(directory),core=createCore(store);
+  const customer=core.createCustomer({name:'Cliente Teste',phone:'5511999999999'});
+  const {app,privacy}=createApp(store,{publicUrl:'https://motobot.example.test'});
+  const server=createServer(app);
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  t.after(async()=>{await new Promise(resolve=>server.close(resolve));store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+
+  const link=privacy.invitation(customer.id),pathname=new URL(link).pathname;
+  const response=await fetch(`http://127.0.0.1:${server.address().port}${pathname}/accept`,{method:'POST'});
+
+  assert.equal(response.status,200);
+  assert.match(await response.text(),/Autorização registrada/);
+  assert.equal(privacy.accepted(customer.id),true);
 });
 
 test('declining prevents assistant access until the client requests a new consent link',t=>{

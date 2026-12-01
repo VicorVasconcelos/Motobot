@@ -5,6 +5,7 @@ import QRCode from 'qrcode';
 import {id,now} from './db.js';
 import {clearStaleBrowserLocks} from './profile-lock.js';
 const require=createRequire(import.meta.url);
+const normalizeReply=value=>String(value||'').trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toUpperCase();
 export function messageKey(message){const value=message.id;if(typeof value==='string'&&value)return value;if(typeof value?._serialized==='string'&&value._serialized)return value._serialized;if(typeof value?.id==='string'&&value.id&&typeof message.from==='string'&&message.from)return 'wa:'+message.from+':'+value.id;return null;}
 export async function customerPhone(client,message,contact){let value=contact.id?.server==='c.us'?contact.id.user:contact.number;if(message.from?.endsWith('@lid')){try{const mapping=await client.getContactLidAndPhone([message.from]);if(mapping?.[0]?.pn)value=mapping[0].pn.split('@')[0];else if(contact.id?.server!=='c.us')return null;}catch{if(contact.id?.server!=='c.us')return null;}}else value=value||message.from?.split('@')[0];const result=String(value||'').replace(/\D/g,'');return /^\d{10,15}$/.test(result)?result:null;}
 export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
@@ -34,10 +35,19 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
     receiveStage='phone';const number=await customerPhone(client,message,contact);if(!number){store.audit('system','whatsapp_phone_unresolved');return;}
     receiveStage='customer';const settings=store.settings();const demo=settings.demoWhatsApp&&settings.replyScope==='test'&&settings.testPhone===number?store.one('SELECT * FROM customers WHERE id=? AND is_demo=1',settings.demoCustomerId):null;
     let customer=demo||store.one('SELECT * FROM customers WHERE phone=?',number);if(!customer)customer=core.createCustomer({name:number,phone:number});
+    const consentChoice=normalizeReply(message.body);
+    if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='1'){
+      receiveStage='consent_accept';const acceptedCustomer=privacy?.acceptPending(customer.id);
+      if(acceptedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);await send(c,'Autorização registrada. Não é necessário abrir o link; agora você pode enviar sua mensagem por aqui.',{automated:true,privacyNotice:true});return;}
+    }
+    if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='2'){
+      receiveStage='consent_decline';const declinedCustomer=privacy?.declinePending(customer.id);
+      if(declinedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);const contactInfo=settings.phone?`Para atendimento humano, ligue para ${settings.phone}.`:'Para atendimento humano, ligue para o telefone comercial da oficina.';await send(c,`Você escolheu não aceitar. O atendimento automatizado não será iniciado. ${contactInfo}`,{automated:true,privacyNotice:true});return;}
+    }
     if(!demo&&!privacy?.accepted(customer.id)){
       receiveStage='consent';const link=privacy?.invitation(customer.id);if(!link)throw Error('Não foi possível iniciar o fluxo de consentimento.');
       const contactInfo=settings.phone?`Se preferir atendimento humano, ligue para ${settings.phone}.`:'Se preferir atendimento humano, ligue para o telefone comercial da oficina.';
-      const invitation=`Olá! Antes de iniciar o atendimento automatizado da ${settings.name||'oficina'}, leia as informações e aceite o termo:\n${link}\nSem o aceite, a Lara não iniciará o atendimento. ${contactInfo}`;
+      const invitation=`Olá! Antes de iniciar o atendimento automatizado da ${settings.name||'oficina'}, leia as informações e escolha:\n1 - ACEITAR\n2 - RECUSAR\nLink para consultar o termo completo: ${link}\nSem o aceite, a Lara não iniciará o atendimento. ${contactInfo}`;
       await client.sendMessage(message.from,invitation,{sendSeen:false});
       store.audit('system','privacy_consent_link_sent',customer.id);return;
     }

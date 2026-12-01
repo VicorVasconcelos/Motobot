@@ -50,6 +50,16 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
     });
     return row.customer_id;
   }
+  function acceptPending(customerId){
+    const row=one("SELECT token_cipher FROM customer_consents WHERE customer_id=? AND status='pending' AND terms_version=? AND expires_at>?",customerId,TERMS_VERSION,now());
+    if(!row?.token_cipher)return null;
+    return accept(store.decrypt(row.token_cipher));
+  }
+  function declinePending(customerId){
+    const row=one("SELECT token_cipher FROM customer_consents WHERE customer_id=? AND status='pending' AND terms_version=? AND expires_at>?",customerId,TERMS_VERSION,now());
+    if(!row?.token_cipher)return null;
+    return decline(store.decrypt(row.token_cipher));
+  }
   function decline(token){
     const row=pending(token);if(!row)throw Error('Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.');
     store.transaction(()=>{
@@ -99,5 +109,5 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
       <p class="muted">Versão ${TERMS_VERSION}. Este texto é uma explicação operacional do MotoBot e deve ser revisado pela oficina com orientação jurídica adequada antes do uso em produção.</p>
       <p><a href="${escapeHtml(consentPath(token))}">Voltar ao resumo e escolher</a></p>`);
   }
-  return {accepted,invitation,pending,accept,decline,revoke,renderConsent,renderTerms,unavailablePage,resultPage};
+  return {accepted,invitation,pending,accept,acceptPending,decline,declinePending,revoke,renderConsent,renderTerms,unavailablePage,resultPage};
 }

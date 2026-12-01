@@ -18,7 +18,7 @@ import {createMemory} from './memory.js';
 export function createApp(store,options={}){
   const hasFeature=key=>!options.features||options.features().includes(key);
   const effective={...store,features:()=>options.features?.()||['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','whatsapp','export'],settings:()=>{const s=store.settings();return {...s,aiEnabled:s.aiEnabled&&hasFeature('ai'),autoReply:s.autoReply&&hasFeature('whatsapp')};}};
-  const app=express(),core=createCore(store),auth=createAuth(store,options.auth),growth=createGrowth(store,core),privacy=createPrivacy(store,{basePath:options.auth?.cookiePath||'/'}),memory=createMemory(store,privacy),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature,privacy,memory),wa=createWhatsApp(effective,core,bot,{...options,privacy});
+  const app=express(),core=createCore(store),auth=createAuth(store,options.auth),growth=createGrowth(store,core),privacy=createPrivacy(store,{basePath:options.auth?.cookiePath||'/',publicUrl:options.publicUrl}),memory=createMemory(store,privacy),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature,privacy,memory),wa=createWhatsApp(effective,core,bot,{...options,privacy});
   const {one,all,run}=store;const management=auth.allow('admin','manager'),front=auth.allow('admin','manager','attendant'),inventory=auth.allow('admin','manager','stock'),admin=auth.allow('admin');
   app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
   app.use(express.json({limit:'256kb'}));app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin);
@@ -28,8 +28,9 @@ export function createApp(store,options={}){
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
   app.get('/consent/:token',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderConsent(req.params.token,store.settings()));});
   app.get('/consent/:token/terms',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderTerms(req.params.token,store.settings()));});
-  app.post('/consent/:token/accept',consentLimited,auth.origin,(req,res,next)=>{try{privacy.accept(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('accepted',store.settings()));}catch(e){next(e);}});
-  app.post('/consent/:token/decline',consentLimited,auth.origin,(req,res,next)=>{try{privacy.decline(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('declined',store.settings()));}catch(e){next(e);}});
+  // These public forms use a one-time bearer token, not a session cookie.
+  app.post('/consent/:token/accept',consentLimited,(req,res,next)=>{try{privacy.accept(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('accepted',store.settings()));}catch(e){next(e);}});
+  app.post('/consent/:token/decline',consentLimited,(req,res,next)=>{try{privacy.decline(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('declined',store.settings()));}catch(e){next(e);}});
   app.get('/api/health',(_,res)=>res.json({ok:true,service:'motobot'}));
   app.get('/api/session',(req,res)=>res.json({user:auth.user(req),setupNeeded:!one('SELECT id FROM users LIMIT 1')}));
   app.post('/api/setup',limited,wrap(req=>{const result=store.transaction(()=>{if(one('SELECT id FROM users LIMIT 1'))throw Error('O administrador já foi cadastrado.');if(!equalSecret(req.body.token,store.setupToken()))throw Error('Código de ativação inválido.');const u=auth.createUser({...req.body,role:'admin'});store.audit(u.id,'setup_completed');return u;});return {ok:true,user:result};}));
