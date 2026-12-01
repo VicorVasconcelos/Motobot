@@ -10,23 +10,24 @@ export const registrationFields=z.object({
   year:z.string().regex(/^\d{4}$|^$/).optional(),
   plate:z.string().trim().regex(/^[A-Za-z]{3}[0-9][A-Za-z0-9][0-9]{2}$|^$/).optional()
 });
-const greeting=text=>/^(oi|ola|bom dia|boa tarde|boa noite|inicio|menu)[!,.\s]*$/.test(normalize(text));
+const command=text=>normalize(text).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
+const greeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
 const declined=text=>/^(nao\b|cancelar\b|sem cadastro\b|depois\b|agora nao\b)/.test(normalize(text));
 const accepted=text=>/^(sim\b|aceito\b|claro\b|ok\b|pode(?: sim| cadastrar| fazer (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|quero(?: sim| me cadastrar| (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|vamos[.!\s]*$)/.test(normalize(text));
 const skip=text=>/^(pular|nao sei|nao lembro|nao informar|sem placa|nao tenho|nao|prefiro nao informar)[.!\s]*$/.test(normalize(text));
 const resumeIntent=text=>text&&!greeting(text)&&!/[a-z]*cadastr/.test(normalize(text))&&!/^[1-8]$/.test(normalize(text))?text:'';
 
-export function createRegistration(store,core,ai){
+export function createRegistration(store,core,ai,growth){
   const save=(c,s)=>store.run('UPDATE conversations SET state_json=?,updated_at=? WHERE id=?',JSON.stringify(s),now(),c.id);
   const profile=c=>store.one('SELECT * FROM customer_profiles WHERE customer_id=?',c.customer_id);
   const mark=(c,status)=>store.run('INSERT INTO customer_profiles(customer_id,status) VALUES(?,?) ON CONFLICT(customer_id) DO UPDATE SET status=CASE WHEN customer_profiles.status=\'confirmed\' THEN \'confirmed\' ELSE excluded.status END',c.customer_id,status);
   const real=c=>c.channel==='whatsapp'&&!core.required('customers',c.customer_id).is_demo;
   function start(c,{intent='',resumeState=null,draft={}}={}){
     const confirmed=profile(c)?.status==='confirmed',customer=core.required('customers',c.customer_id);
-    const s={stage:'registrationConsent',draft:registrationFields.parse(draft),intent:resumeIntent(intent),resumeState,expiresAt:Date.now()+30*60000};
+    const s={stage:'registrationConsent',draft:registrationFields.parse(draft),intent:resumeIntent(intent),resumeState,existingCustomer:confirmed,expiresAt:Date.now()+30*60000};
     if(confirmed)s.draft.name=customer.name;
     save(c,s);mark(c,'offered');
-    return {text:`${greeting(intent)?'Olá! Sou o MotoBot, assistente da oficina.\n\n':''}Posso fazer um pré-cadastro com seu nome e sua moto para facilitar este atendimento? Vou perguntar os dados e mostrar um resumo antes de salvar. A placa é opcional.\n\nResponda SIM ou NÃO. Você também pode tirar dúvidas sem se cadastrar.`,engine:'pré-cadastro'};
+    return {text:'Posso fazer um pré-cadastro com seu nome e sua moto para facilitar este atendimento? Vou perguntar os dados e mostrar um resumo antes de salvar. A placa é opcional.\n\nResponda SIM para autorizar ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
   }
   function prompt(c,s){
     const d=s.draft;let text;
@@ -34,7 +35,7 @@ export function createRegistration(store,core,ai){
     else if(!d.model){s.field='model';text=`Obrigado, ${d.name.split(' ')[0]}! Qual é a marca e o modelo da sua moto? Ex.: Honda Biz 125. Se quiser, já informe o ano também.`;}
     else if(d.year===undefined){s.field='year';text='Qual é o ano da moto? Se não souber, envie PULAR.';}
     else if(d.plate===undefined){s.field='plate';text='Qual é a placa? É opcional: envie PULAR se preferir não informar.';}
-    else{s.stage='registrationConfirm';delete s.field;text=`Confira seu pré-cadastro:\nNome: ${d.name}\nMoto: ${d.model}\nAno: ${d.year||'Não informado'}\nPlaca: ${d.plate?.toUpperCase()||'Não informada'}\n\nDigite CONFIRMAR para salvar, CORRIGIR para refazer os dados ou CANCELAR para descartar. Isso não agenda nem autoriza um serviço.`;}
+    else{s.stage='registrationConfirm';delete s.field;text=`Confira seu pré-cadastro:\nNome: ${d.name}\nMoto: ${d.model}\nAno: ${d.year||'Não informado'}\nPlaca: ${d.plate?.toUpperCase()||'Não informada'}\n\nDigite CONFIRMAR para salvar, CORRIGIR para rever os dados ou CANCELAR para descartar. Isso não agenda nem autoriza um serviço.`;}
     save(c,s);return {text,engine:'pré-cadastro'};
   }
   async function collect(c,s,text){
@@ -58,12 +59,20 @@ export function createRegistration(store,core,ai){
   }
   async function handle(c,text,s){
     if(!real(c))return null;
-    const n=normalize(text),active=s.stage?.startsWith('registration');
-    if(active&&Date.now()>s.expiresAt){save(c,{});return {text:'O rascunho do pré-cadastro expirou. Nenhum dado foi confirmado. Envie CADASTRO para recomeçar.',engine:'pré-cadastro'};}
+    const n=command(text),active=s.stage?.startsWith('registration')||s.stage==='marketingConsent';
+    if(active&&Date.now()>s.expiresAt){save(c,{});return s.stage==='marketingConsent'?{text:'Seu pré-cadastro continua salvo. Como você não autorizou promoções, não será inscrito na lista. Seu atendimento segue disponível.',engine:'preferências'}:{text:'O rascunho do pré-cadastro expirou. Nenhum dado foi confirmado. Envie CADASTRO para recomeçar.',engine:'pré-cadastro'};}
+    if(s.stage==='marketingConsent'){
+      const yes=/^(sim|aceito|quero|quero receber|pode enviar|autorizo|claro)$/.test(n);
+      const no=/^(nao|prefiro nao|nao quero|nao quero receber|sair|cancelar)$/.test(n);
+      if(!yes&&!no)return {text:'Você gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO. Escolher um número do menu não autoriza o envio de promoções.',engine:'preferências'};
+      growth?.preference(c.customer_id,{marketing:yes},'whatsapp');
+      save(c,{});
+      return {text:yes?'Obrigado! Você autorizou receber promoções. Para sair da lista a qualquer momento, envie SAIR.':'Tudo bem, você não receberá promoções. Seu atendimento continua disponível.',engine:'preferências',vehicleId:s.vehicleId,resumeState:s.resumeState,resume:s.intent};
+    }
     if(active){
       if((s.field!=='plate'&&s.field!=='year'&&declined(text))||n==='cancelar'||(s.stage==='registrationConsent'&&declined(text))){save(c,{});mark(c,'declined');return {text:'Rascunho descartado. Podemos continuar sem pré-cadastro. O que sua moto precisa?',engine:'pré-cadastro',resume:s.stage==='registrationConsent'?s.intent:''};}
       if(s.stage==='registrationConsent'){
-        if(!accepted(text)){save(c,{});return null;}
+        if(!accepted(text))return {text:'Responda SIM para autorizar o pré-cadastro ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
         s.stage='registrationCollect';
         // The first request may already contain the name/model, but extraction
         // and persistence only proceed after the customer's consent.
@@ -71,7 +80,7 @@ export function createRegistration(store,core,ai){
       }
       if(s.stage==='registrationCollect')return collect(c,s,text);
       if(n==='corrigir'){s.draft={};s.stage='registrationCollect';return prompt(c,s);}
-      if(n!=='confirmar')return {text:'Digite CONFIRMAR para salvar o resumo, CORRIGIR para refazer os dados ou CANCELAR para descartar.',engine:'pré-cadastro'};
+      if(n!=='confirmar')return {text:'Digite CONFIRMAR para salvar, CORRIGIR para rever os dados ou CANCELAR para descartar.',engine:'pré-cadastro'};
       return store.transaction(()=>{
         const current=JSON.parse(core.required('conversations',c.id).state_json);
         if(current.stage!=='registrationConfirm')return {text:'Não há pré-cadastro pendente.',engine:'pré-cadastro'};
@@ -80,13 +89,26 @@ export function createRegistration(store,core,ai){
         const existing=store.all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id).find(v=>normalize(v.model)===normalize(d.model)&&v.year===d.year&&normalize(v.plate)===normalize(d.plate));
         const vehicle=existing||core.createVehicle({customer_id:c.customer_id,model:d.model,year:d.year,plate:d.plate});
         store.run("INSERT INTO customer_profiles VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET status='confirmed',confirmed_at=excluded.confirmed_at",c.customer_id,'confirmed',now());
-        save(c,{});store.audit('customer:'+c.customer_id,'registration_confirmed',c.id);
-        return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.\n\n${current.resumeState||current.intent?'Vamos continuar seu atendimento.':'O que sua moto precisa: revisão, manutenção, lavagem ou orçamento?'}`,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
+        store.audit('customer:'+c.customer_id,'registration_confirmed',c.id);
+        const preference=growth?.preferences(c.customer_id);
+        const askMarketing=!current.existingCustomer||!preference||preference.source==='default';
+        if(askMarketing){
+          save(c,{stage:'marketingConsent',intent:current.intent,resumeState:current.resumeState,vehicleId:vehicle.id,expiresAt:Date.now()+30*60000});
+          return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.\n\nVocê gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.`,engine:'pré-cadastro confirmado'};
+        }
+        save(c,{});
+        return {text:`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
       });
     }
     if(/^(cadastro|pre[ -]?cadastro|cadastrar(?: minha moto| outra moto)?|quero (?:me cadastrar|fazer (?:um )?cadastro))$/.test(n))return start(c);
     if(!s.stage&&!profile(c)&&!store.one('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id)&&(greeting(text)||/^(quero|preciso|gostaria).*(revisao|agendar|orcamento|manutencao|lavagem)/.test(n)))return start(c,{intent:text});
     return null;
   }
-  return {handle,start,real};
+  function repeat(c,s){
+    if(s.stage==='registrationConsent')return {text:'Responda SIM para autorizar o pré-cadastro ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
+    if(s.stage==='registrationCollect'||s.stage==='registrationConfirm')return prompt(c,s);
+    if(s.stage==='marketingConsent')return {text:'Você gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.',engine:'preferências'};
+    return null;
+  }
+  return {handle,start,real,repeat};
 }

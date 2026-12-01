@@ -41,6 +41,10 @@ export function createStore(directory) {
     CREATE TABLE IF NOT EXISTS media (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), conversation_id TEXT REFERENCES conversations(id), quote_id TEXT REFERENCES quotes(id), mime TEXT NOT NULL, filename TEXT NOT NULL, size INTEGER NOT NULL, storage_name TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id), external_id TEXT UNIQUE, direction TEXT NOT NULL, body TEXT NOT NULL, media_id TEXT REFERENCES media(id), engine TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS messages_conversation ON messages(conversation_id,created_at);
+    CREATE TABLE IF NOT EXISTS customer_consents (customer_id TEXT PRIMARY KEY REFERENCES customers(id), status TEXT NOT NULL CHECK(status IN ('pending','accepted','declined','revoked')), terms_version TEXT NOT NULL, token_hash TEXT, token_cipher TEXT, expires_at TEXT, offered_at TEXT NOT NULL, accepted_at TEXT, memory_enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS customer_memories (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), fingerprint TEXT NOT NULL, fact TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(customer_id,fingerprint));
+    CREATE TABLE IF NOT EXISTS knowledge_candidates (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), fingerprint TEXT NOT NULL, fact TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(customer_id,fingerprint));
+    CREATE TABLE IF NOT EXISTS workshop_knowledge (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, fact TEXT NOT NULL, approved_at TEXT NOT NULL, approved_by TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, dedupe TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, customer_id TEXT NOT NULL REFERENCES customers(id), body TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, created_at TEXT NOT NULL);
   `);
@@ -61,5 +65,5 @@ export function createStore(directory) {
     for (const row of [['mechanics','Bancadas de manutenção',2],['wash','Lavagem',1],['reception','Recepção / diagnóstico',1]]) run('INSERT INTO resources VALUES(?,?,?)',...row);
     for (const row of [['oil','Troca de óleo',60,8000,'mechanics'],['review','Revisão',120,45000,'mechanics'],['maintenance','Manutenção simples',60,15000,'mechanics'],['complex','Manutenção complexa',180,35000,'mechanics'],['wash','Lavagem',30,4500,'wash'],['estimate','Avaliação para orçamento',30,8000,'reception'],['tires','Troca de pneus',60,9000,'mechanics']]) run('INSERT INTO services(id,name,duration,price,resource_id) VALUES(?,?,?,?,?)',...row);
   });
-  return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
+  return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,encrypt,decrypt,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
 }

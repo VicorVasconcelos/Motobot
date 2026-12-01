@@ -4,7 +4,7 @@ import rateLimit from 'express-rate-limit';
 import {z} from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
-import {backup} from 'node:sqlite';
+import {backupDatabase} from './sqlite-backup.js';
 import {id,now} from './db.js';
 import {createCore,serviceSchema,partSchema,orderStatuses,localClock,timeLabel,statusLabels} from './core.js';
 import {createAuth,equalSecret,hashToken} from './auth.js';
@@ -12,24 +12,35 @@ import {createAi} from './ai.js';
 import {createBot} from './bot.js';
 import {createWhatsApp} from './whatsapp.js';
 import {createGrowth} from './growth.js';
+import {createPrivacy} from './privacy.js';
+import {createMemory} from './memory.js';
 
 export function createApp(store,options={}){
   const hasFeature=key=>!options.features||options.features().includes(key);
   const effective={...store,features:()=>options.features?.()||['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','whatsapp','export'],settings:()=>{const s=store.settings();return {...s,aiEnabled:s.aiEnabled&&hasFeature('ai'),autoReply:s.autoReply&&hasFeature('whatsapp')};}};
-  const app=express(),core=createCore(store),auth=createAuth(store,options.auth),growth=createGrowth(store,core),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature),wa=createWhatsApp(effective,core,bot,options);
+  const app=express(),core=createCore(store),auth=createAuth(store,options.auth),growth=createGrowth(store,core),privacy=createPrivacy(store,{basePath:options.auth?.cookiePath||'/'}),memory=createMemory(store,privacy),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature,privacy,memory),wa=createWhatsApp(effective,core,bot,{...options,privacy});
   const {one,all,run}=store;const management=auth.allow('admin','manager'),front=auth.allow('admin','manager','attendant'),inventory=auth.allow('admin','manager','stock'),admin=auth.allow('admin');
   app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
-  app.use(express.json({limit:'256kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin);
+  app.use(express.json({limit:'256kb'}));app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin);
   const limited=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos.'}});
+  const consentLimited=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:'Muitas tentativas. Aguarde alguns minutos.'});
   const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
+  app.get('/consent/:token',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderConsent(req.params.token,store.settings()));});
+  app.get('/consent/:token/terms',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderTerms(req.params.token,store.settings()));});
+  app.post('/consent/:token/accept',consentLimited,auth.origin,(req,res,next)=>{try{privacy.accept(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('accepted',store.settings()));}catch(e){next(e);}});
+  app.post('/consent/:token/decline',consentLimited,auth.origin,(req,res,next)=>{try{privacy.decline(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('declined',store.settings()));}catch(e){next(e);}});
   app.get('/api/health',(_,res)=>res.json({ok:true,service:'motobot'}));
   app.get('/api/session',(req,res)=>res.json({user:auth.user(req),setupNeeded:!one('SELECT id FROM users LIMIT 1')}));
   app.post('/api/setup',limited,wrap(req=>{const result=store.transaction(()=>{if(one('SELECT id FROM users LIMIT 1'))throw Error('O administrador já foi cadastrado.');if(!equalSecret(req.body.token,store.setupToken()))throw Error('Código de ativação inválido.');const u=auth.createUser({...req.body,role:'admin'});store.audit(u.id,'setup_completed');return u;});return {ok:true,user:result};}));
   app.post('/api/login',limited,wrap((req,res)=>{const result=auth.login(req.body.email,req.body.password);if(!result)return res.status(401).json({error:'E-mail ou senha inválidos.'});auth.cookie(res,result.token);return {user:result.user};}));
   app.use('/api',auth.requireUser);
-  app.use('/api',(req,res,next)=>{const routes={inbox:['/conversations','/simulator','/service-flow'],agenda:['/appointments','/slots'],workshop:['/quotes','/orders'],stock:['/parts','/reservations'],maintenance:['/oil-changes'],campaigns:['/campaigns'],insights:['/insights'],ai:['/ai'],whatsapp:['/whatsapp'],export:['/export','/backup']};const module=Object.entries(routes).find(([,paths])=>paths.some(p=>req.path===p||req.path.startsWith(p+'/')))?.[0];if(module&&!hasFeature(module))return res.status(403).json({error:'Este módulo não está incluído no plano da oficina.'});next();});
+  app.use('/api',(req,res,next)=>{const routes={inbox:['/conversations','/simulator','/service-flow'],agenda:['/appointments','/slots'],workshop:['/quotes','/orders'],stock:['/parts','/reservations'],maintenance:['/oil-changes'],campaigns:['/campaigns'],insights:['/insights'],ai:['/ai','/memory'],whatsapp:['/whatsapp'],export:['/export','/backup']};const module=Object.entries(routes).find(([,paths])=>paths.some(p=>req.path===p||req.path.startsWith(p+'/')))?.[0];if(module&&!hasFeature(module))return res.status(403).json({error:'Este módulo não está incluído no plano da oficina.'});next();});
   app.post('/api/logout',(req,res)=>{auth.logout(req,res);res.json({ok:true});});
+  app.get('/api/memory',management,wrap(()=>memory.listForStaff()));
+  app.patch('/api/memory/candidates/:id',management,wrap(req=>{const decision=z.enum(['approved','rejected']).parse(req.body.status);return memory.reviewCandidate(req.params.id,decision,req.user.id);}));
+  app.delete('/api/memory/customers/:id',management,wrap(req=>{core.required('customers',req.params.id);memory.clearCustomer(req.params.id,req.user.id);return {ok:true};}));
+  app.delete('/api/memory/knowledge/:id',management,wrap(req=>memory.deleteKnowledge(req.params.id,req.user.id)));
   app.get('/api/state',wrap(req=>licenseState({user:req.user,today:localClock().day,settings:req.user.role==='admin'?store.publicSettings():{name:store.settings().name,address:store.settings().address},
     customers:all('SELECT c.*,p.status registration_status FROM customers c LEFT JOIN customer_profiles p ON p.customer_id=c.id ORDER BY c.name'),vehicles:all('SELECT * FROM vehicles ORDER BY model'),resources:all('SELECT * FROM resources'),services:all('SELECT * FROM services ORDER BY name'),parts:all('SELECT * FROM parts ORDER BY name').map(p=>({...p,available:core.availableStock(p.id,!!p.is_demo)})),
     appointments:all('SELECT a.*,c.name customer,v.model vehicle,s.name service,r.name resource FROM appointments a JOIN customers c ON c.id=a.customer_id JOIN vehicles v ON v.id=a.vehicle_id JOIN services s ON s.id=a.service_id JOIN resources r ON r.id=a.resource_id ORDER BY a.day,a.start'),
@@ -91,7 +102,7 @@ export function createApp(store,options={}){
   app.post('/api/users',admin,wrap(req=>{const u=auth.createUser(req.body);audit(req,'user_created',u.id);return u;}));
   app.patch('/api/users/:id',admin,wrap(req=>{const active=z.boolean().parse(req.body.active);if(req.params.id===req.user.id)throw Error('Não é possível desativar seu próprio acesso.');run('UPDATE users SET active=? WHERE id=?',Number(active),req.params.id);run('DELETE FROM sessions WHERE user_id=?',req.params.id);audit(req,'user_access_changed',req.params.id);}));
   app.get('/api/export',management,wrap((req,res)=>{audit(req,'business_export');res.attachment('motobot-export.json');res.json({exportedAt:now(),version:1,settings:store.publicSettings(),customers:all('SELECT * FROM customers'),vehicles:all('SELECT * FROM vehicles'),services:all('SELECT * FROM services'),appointments:all('SELECT * FROM appointments'),parts:all('SELECT * FROM parts'),quotes:all('SELECT * FROM quotes'),orders:all('SELECT * FROM orders'),reservations:all('SELECT * FROM reservations')});}));
-  app.get('/api/backup',admin,wrap(async(req,res)=>{const file=path.join(store.dir,'backups',id()+'.sqlite');await backup(store.db,file);fs.chmodSync(file,0o600);audit(req,'database_backup');res.download(file,'motobot.sqlite',()=>fs.unlink(file,()=>{}));}));
+  app.get('/api/backup',admin,wrap(async(req,res)=>{const file=path.join(store.dir,'backups',id()+'.sqlite');await backupDatabase(store.db,file);fs.chmodSync(file,0o600);audit(req,'database_backup');res.download(file,'motobot.sqlite',()=>fs.unlink(file,()=>{}));}));
   app.use('/api',(_,res)=>res.status(404).json({error:'Rota não encontrada.'}));
   const dist=path.resolve(options.dist||'dist');if(fs.existsSync(dist)){app.use(express.static(dist,{index:false}));app.get('/{*path}',(_,res)=>res.sendFile(path.join(dist,'index.html')));}
   app.use((e,req,res,next)=>{if(res.headersSent)return next(e);const validation=e instanceof z.ZodError;const safe=e.code?.includes('SQLITE')?'Não foi possível salvar. Confira duplicidades e vínculos do registro.':['TimeoutError','AbortError'].includes(e.name)?'O provedor demorou a responder. Tente novamente.':e.message;res.status(validation||e.code?.includes('SQLITE')?400:400).json({error:validation?e.issues.map(i=>`${i.path.join('.')}: ${i.message}`).join('; '):safe||'Não foi possível concluir a ação.'});});
@@ -103,5 +114,5 @@ export function createApp(store,options={}){
     for(const o of all("SELECT * FROM orders WHERE status='delivered' AND is_demo=0")){const due=new Date(new Date(o.delivered_at||o.updated_at).valueOf()+settings.followupDays*86400000);if(due<=new Date())enqueue('followup:'+o.id,'followup',o.customer_id,`Olá! Como ficou sua moto após o serviço ${o.code}? Se precisar, estamos à disposição.`,now());}
     for(const j of all("SELECT * FROM jobs WHERE status='pending' AND due_at<=? LIMIT 10",now())){if(j.kind==='oil'){const latest=growth.oilList(j.customer_id);if(!hasFeature('maintenance')||!growth.preferences(j.customer_id).service_reminders||!latest.some(x=>'oil:'+x.id===j.dedupe)){run("UPDATE jobs SET status='cancelled' WHERE id=?",j.id);continue;}}const pieces=j.dedupe.split(':');const a=j.kind==='reminder'?one('SELECT * FROM appointments WHERE id=?',pieces[1]):null;const o=j.kind!=='reminder'?one('SELECT * FROM orders WHERE id=?',pieces[1]):null;if((a&&(a.status!=='confirmed'||a.day!==pieces[2]||String(a.start)!==pieces[3]||new Date(a.day+'T'+timeLabel(a.start)+':00-03:00')<=new Date()))||(j.kind==='reminder'&&!a)||(j.kind==='ready'&&o?.status!=='ready')||(j.kind==='followup'&&o?.status!=='delivered')){run("UPDATE jobs SET status='cancelled' WHERE id=?",j.id);continue;}const customer=core.required('customers',j.customer_id);if(!wa.eligible(customer))continue;const c=bot.conversation(j.customer_id,'whatsapp');if(c.human)continue;run("UPDATE jobs SET status='sending' WHERE id=? AND status='pending'",j.id);try{const result=await wa.send(c,j.body,{automated:true});run('UPDATE jobs SET status=? WHERE id=?',result.skipped?'pending':'sent',j.id);}catch{run("UPDATE jobs SET status='failed',error='Falha no envio; revise o WhatsApp antes de reenviar manualmente.' WHERE id=?",j.id);}}
   }finally{ticking=false;}}
-  return {app,core,auth,ai,bot,wa,growth,tick};
+  return {app,core,auth,ai,bot,wa,growth,privacy,memory,tick};
 }
