@@ -14,7 +14,8 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
   const queue=new Map();
   const errorInfo=e=>JSON.stringify({stage:e?.motobotStage||'receive',name:e?.name||'Error',code:e?.code,at:e?.stack?.split('\n').find(x=>x.includes('/app/server/'))?.trim()}).slice(0,600);
   function update(value){state={...state,...value,updatedAt:now()};}
-  function eligible(customer){const s=store.settings();return !customer.is_demo&&privacy?.accepted(customer.id)&&s.autoReply&&(s.replyScope==='all'||(s.testPhone&&customer.phone===s.testPhone));}
+  function withinReplyScope(phone,settings){return settings.replyScope==='all'||(settings.replyScope==='test'&&!!settings.testPhone&&phone===settings.testPhone);}
+  function eligible(customer){const s=store.settings();return !!(!customer.is_demo&&privacy?.accepted(customer.id)&&s.autoReply&&withinReplyScope(customer.phone,s));}
   function demoRoute(c,customer){const s=store.settings();return c.channel==='whatsapp_demo'&&!!customer.is_demo&&s.demoWhatsApp&&s.replyScope==='test'&&!!s.testPhone&&s.demoCustomerId===customer.id&&c.external_id===`demo:${customer.id}:${s.testPhone}`;}
   async function start(){if(process.env.ENABLE_WHATSAPP==='false'){update({error:'WhatsApp desativado pela variável ENABLE_WHATSAPP.'});return state;}if(starting||state.status==='ready'||state.status==='qr')return state;starting=true;stopping=false;const current=++epoch;update({status:'starting',qr:null,error:null});
     try{clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
@@ -36,6 +37,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
     receiveStage='customer';const settings=store.settings();const demo=settings.demoWhatsApp&&settings.replyScope==='test'&&settings.testPhone===number?store.one('SELECT * FROM customers WHERE id=? AND is_demo=1',settings.demoCustomerId):null;
     let customer=demo||store.one('SELECT * FROM customers WHERE phone=?',number);if(!customer)customer=core.createCustomer({name:number,phone:number});
     const consentChoice=normalizeReply(message.body);
+    if(!demo&&!privacy?.accepted(customer.id)&&(!settings.autoReply||!withinReplyScope(number,settings)))return;
     if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='1'){
       receiveStage='consent_accept';const acceptedCustomer=privacy?.acceptPending(customer.id);
       if(acceptedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);await send(c,'Autorização registrada. Não é necessário abrir o link; agora você pode enviar sua mensagem por aqui.',{automated:true,privacyNotice:true});return;}
