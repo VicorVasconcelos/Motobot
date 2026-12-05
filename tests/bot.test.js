@@ -33,11 +33,11 @@ test('welcome is personalized once and greetings return the numbered menu',async
   const first=await bot.respond(conversation.id,'Olá, bom dia');
   assert.match(first.text,/Olá, Marina! Seja bem-vindo\(a\) à/);
   assert.match(first.text,/Sou a Lara/);
-  assert.match(first.text,/1 · Manutenção ou revisão[\s\S]*6 · Outras dúvidas/);
+  assert.match(first.text,/1 · 🔧 Manutenção ou revisão[\s\S]*6 · 💬 Outras dúvidas/);
   bot.message(conversation.id,'out',first.text,{engine:first.engine});
 
   const repeat=await bot.respond(conversation.id,'Oi, Lara!');
-  assert.match(repeat.text,/1 · Manutenção ou revisão/);
+  assert.match(repeat.text,/1 · 🔧 Manutenção ou revisão/);
   assert.doesNotMatch(repeat.text,/Sou a Lara|Seja bem-vindo/);
 });
 
@@ -48,7 +48,7 @@ test('MENU preserves an in-progress booking and cancellation remains explicit',a
 
   for(const text of ['menu','Menu',' MENU!!! ','m\u200Benu']){
     const menu=await bot.respond(conversation.id,text);
-    assert.match(menu.text,/1 · Manutenção ou revisão/);
+    assert.match(menu.text,/1 · 🔧 Manutenção ou revisão/);
   }
   assert.equal(JSON.parse(store.one('SELECT state_json FROM conversations WHERE id=?',conversation.id).state_json).stage,'day');
 
@@ -99,7 +99,7 @@ test('a human request works during a pending step and greeting exposes the menu 
   assert.match(pending.text,/equipe vai conferir/);
   assert.doesNotMatch(pending.text,/Sou a Lara/);
   const greeting=await bot.respond(conversation.id,'Oi, Lara');
-  assert.match(greeting.text,/1 · Manutenção ou revisão/);
+  assert.match(greeting.text,/1 · 🔧 Manutenção ou revisão/);
   assert.match(greeting.text,/pendente de conferência/);
   const flow=bot.serviceFlow.current(core.required('conversations',conversation.id));
   assert.equal(flow.status,'stock_pending');
@@ -437,6 +437,20 @@ test('the MENU reminder is not repeated in every reply',async t=>{
   bot.message(conversation.id,'out',first.text,{engine:first.engine});
   const second=await bot.respond(conversation.id,'agenda');
   assert.doesNotMatch(second.text,/Envie MENU/);
+});
+
+test('every reply and the MENU carry an emoji, including plain AI answers',async t=>{
+  const {core,bot}=setup(t,{plan:async()=>({action:'reply',text:'A revisão cadastrada custa R$ 450,00.'})}),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
+  const emoji=/\p{Extended_Pictographic}/u;
+
+  const menu=await bot.respond(conversation.id,'menu');
+  assert.equal(emoji.test(menu.text),true);
+  assert.match(menu.text,/5 · 🧼 Lavagem/);
+  bot.message(conversation.id,'out',menu.text,{engine:menu.engine});
+
+  const answer=await bot.respond(conversation.id,'Quanto custa a revisão?');
+  assert.match(answer.text,/R\$ 450,00/);
+  assert.equal(emoji.test(answer.text),true);
 });
 
 test('customers waiting for the stock review are reminded once after ten minutes',async t=>{

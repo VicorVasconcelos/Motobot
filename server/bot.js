@@ -8,7 +8,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   const serviceFlow=createServiceFlow(store,core);
   const registration=createRegistration(store,core,ai,growth);
   const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy,{marketingPrompt:c=>registration.marketingPrompt(c)});
-  const menuBody='1 · Manutenção ou revisão\n2 · Orçamento de serviços\n3 · Informações sobre sua moto\n4 · Agendamento de atendimento\n5 · Lavagem\n6 · Outras dúvidas';
+  const menuBody='1 · 🔧 Manutenção ou revisão\n2 · 📝 Orçamento de serviços\n3 · 🏍️ Informações sobre sua moto\n4 · 📅 Agendamento de atendimento\n5 · 🧼 Lavagem\n6 · 💬 Outras dúvidas';
   const command=text=>normalize(String(text).replace(/\p{Cf}/gu,'')).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
   const isGreeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
   const isMenu=text=>/^(menu|menu principal|menu inicial|inicio|reiniciar|voltar|voltar ao menu|voltar ao menu principal|voltar para o menu|voltar para o menu principal|voltar pro menu)$/.test(command(text));
@@ -17,7 +17,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   const menu=(c,s={})=>{
     const flow=serviceFlow.current(c);
     const pending=flow?.status==='stock_pending'?'Sua solicitação continua pendente de conferência pela equipe. Para desistir, envie CANCELAR.':flow?.status==='stock_unavailable'?'A equipe informou que não temos o produto desejado. Para combinar alternativas, envie ATENDENTE; para encerrar, envie CANCELAR.':s.stage?'Seu atendimento continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.':flow?.status==='awaiting_booking'?'Sua solicitação segue pendente. Para continuar, envie AGENDAR; para desistir, envie CANCELAR.':'';
-    return `${menuBody}\n\nDigite o número desejado ou escreva sua dúvida. Para voltar a este menu, envie MENU.${pending?`\n\n${pending}`:''}`;
+    return `${menuBody}\n\nDigite o número desejado ou escreva sua dúvida. 💬 Para voltar a este menu, envie MENU. 📋${pending?`\n\n${pending}`:''}`;
   };
   function welcome(c){
     const settings=store.settings(),profile=one('SELECT status FROM customer_profiles WHERE customer_id=?',c.customer_id);
@@ -39,7 +39,9 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     // The MENU reminder appears only when it has not been shown recently, or after a failure.
     const hintShown=all("SELECT body FROM messages WHERE conversation_id=? AND direction='out' ORDER BY rowid DESC LIMIT 6",c.id).some(m=>/envie menu/i.test(m.body));
     const failed=/indispon|retrata/.test(response.engine||'');
-    if((failed||!hintShown)&&!/\bmenu\b/i.test(response.text)&&!response.text.includes('atendimento automático está pausado'))response={...response,text:`${response.text}\n\nEnvie MENU para ver as opções principais.`};
+    if((failed||!hintShown)&&!/\bmenu\b/i.test(response.text)&&!response.text.includes('atendimento automático está pausado'))response={...response,text:`${response.text}\n\nEnvie MENU para ver as opções principais. 📋`};
+    // Every reply carries at least one emoji, including those written by the AI.
+    if(!/\p{Extended_Pictographic}/u.test(response.text))response={...response,text:response.text.replace(/^[^\n]*/,line=>`${line} ${failed?'🙏':'🏍️'}`)};
     return response;
   }
   function lastBotMessage(c){return one("SELECT body,engine FROM messages WHERE conversation_id=? AND direction='out' ORDER BY rowid DESC LIMIT 1",c.id);}
