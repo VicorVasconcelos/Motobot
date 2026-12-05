@@ -47,7 +47,11 @@ export function createStore(directory) {
     CREATE TABLE IF NOT EXISTS workshop_knowledge (id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, fact TEXT NOT NULL, approved_at TEXT NOT NULL, approved_by TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, dedupe TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, customer_id TEXT NOT NULL REFERENCES customers(id), body TEXT NOT NULL, due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS learning_reviews (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', customer_id TEXT, fingerprint TEXT NOT NULL, trigger_text TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', suggested_lesson TEXT NOT NULL DEFAULT '', lesson TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by TEXT);
+    CREATE INDEX IF NOT EXISTS learning_reviews_status ON learning_reviews(status,created_at);
   `);
+  // Individual memories now require human approval; rows saved earlier are held for review.
+  if(!db.prepare('PRAGMA table_info(customer_memories)').all().some(c=>c.name==='status')){db.exec("ALTER TABLE customer_memories ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");db.exec('ALTER TABLE customer_memories ADD COLUMN approved_by TEXT');db.exec('ALTER TABLE customer_memories ADD COLUMN approved_at TEXT');}
   if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
   if(!db.prepare('PRAGMA table_info(orders)').all().some(c=>c.name==='delivered_at')){db.exec('ALTER TABLE orders ADD COLUMN delivered_at TEXT');db.exec("UPDATE orders SET delivered_at=updated_at WHERE status='delivered'");}
   const one = (sql,...params) => db.prepare(sql).get(...params);

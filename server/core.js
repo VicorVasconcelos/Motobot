@@ -2,6 +2,15 @@ import { z } from 'zod';
 import { id, now } from './db.js';
 export const money = cents => new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100);
 export const normalize = text => String(text).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+// Punctuation and short courtesy words around CONFIRMAR are tolerated; a bare "sim" is not enough for a booking.
+export const isConfirmation = text => /^(?:(?:ok|sim|pode)\s+)?(?:confirmar|confirmo|confirmado)(?:\s+(?:sim|agora))?$/.test(normalize(text).replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim());
+// Accepts 16:30, 16h30, 16h, 9 and "às 9h" and returns HH:MM, or null when the text is not a time.
+export function parseTime(text) {
+  const clean=normalize(text).replace(/[.!?]+$/,'').trim(),m=/^(as\s+|a\s+)?(\d{1,2})(?:\s*(?::|h|horas?)\s*([0-5]\d)?)?\s*(?:h|horas?)?$/.exec(clean);
+  // A lone digit is ambiguous with menu options; it needs "às", "h" or ":".
+  if(!m||(m[2].length===1&&!m[1]&&!/[:h]/.test(clean)))return null; const hour=Number(m[2]),minute=Number(m[3]||0);
+  return hour>23?null:`${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}`;
+}
 export const digits = text => String(text).replace(/\D/g,'');
 export function phone(value) { const p=digits(value); if (!/^\d{10,15}$/.test(p)) throw Error('Informe um telefone válido com DDI e DDD.'); return p; }
 export function localClock(date=new Date()) { const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value])); return {day:`${parts.year}-${parts.month}-${parts.day}`,minute:Number(parts.hour)*60+Number(parts.minute)}; }
@@ -12,6 +21,8 @@ export const code = prefix => `${prefix}-${id().slice(0,8).toUpperCase()}`;
 const text=z.string().trim().min(1).max(200);
 export const customerSchema=z.object({name:text,phone:z.string().transform(phone),notes:z.string().max(3000).default(''),is_demo:z.boolean().default(false)});
 export const vehicleSchema=z.object({customer_id:z.string(),model:text,plate:z.string().trim().max(12).default(''),year:z.string().max(4).default(''),notes:z.string().max(3000).default('')});
+export const MAX_VEHICLES_PER_CUSTOMER=3;
+export const normalizePlate=value=>String(value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
 export const serviceSchema=z.object({name:text,duration:z.number().int().min(15).max(480),price:z.number().int().min(0).max(100000000),resource_id:text,active:z.boolean().default(true)});
 export const partSchema=z.object({name:text,sku:text,compatibility:z.string().max(500).default(''),stock:z.number().int().min(0).max(1000000),price:z.number().int().min(0).max(100000000),minimum:z.number().int().min(0).max(10000).default(2),is_demo:z.boolean().default(false)});
 export const lineSchema=z.object({kind:z.enum(['service','part','labor']),partId:z.string().optional(),description:text,quantity:z.number().int().min(1).max(1000),unitPrice:z.number().int().min(0).max(10000000)});
@@ -23,16 +34,23 @@ export function createCore(store) {
   const {one,all,run,transaction}=store;
   function required(table,key) { const allowed=['customers','vehicles','services','quotes','orders','parts','resources','conversations','appointments']; if(!allowed.includes(table))throw Error('Recurso inválido.'); const row=one(`SELECT * FROM ${table} WHERE id=?`,key); if(!row)throw Error('Registro não encontrado.'); return row; }
   function createCustomer(input) { const p=customerSchema.parse(input); const row={id:id(),...p,is_demo:Number(p.is_demo),created_at:now()}; run('INSERT INTO customers VALUES(?,?,?,?,?,?)',row.id,row.name,row.phone,row.notes,row.is_demo,row.created_at); return row; }
-  function createVehicle(input) { const p=vehicleSchema.parse(input); required('customers',p.customer_id); const row={id:id(),...p,plate:p.plate.toUpperCase(),created_at:now()}; run('INSERT INTO vehicles VALUES(?,?,?,?,?,?,?)',row.id,row.customer_id,row.model,row.plate,row.year,row.notes,row.created_at); return row; }
+  function createVehicle(input) { const p=vehicleSchema.parse(input); required('customers',p.customer_id); const plate=normalizePlate(p.plate);
+    if(one('SELECT COUNT(*) AS n FROM vehicles WHERE customer_id=?',p.customer_id).n>=MAX_VEHICLES_PER_CUSTOMER)throw Error(`Cada cliente pode ter até ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas.`);
+    // The plate identifies a motorcycle: it cannot be registered twice, for any customer.
+    if(plate){const owner=all("SELECT customer_id,plate FROM vehicles WHERE plate<>''").find(v=>normalizePlate(v.plate)===plate);if(owner)throw Error(owner.customer_id===p.customer_id?'Você já tem uma moto cadastrada com essa placa.':'Essa placa já está cadastrada. Se a moto é sua, fale com a equipe: envie ATENDENTE.');}
+    const row={id:id(),...p,plate,created_at:now()}; run('INSERT INTO vehicles VALUES(?,?,?,?,?,?,?)',row.id,row.customer_id,row.model,row.plate,row.year,row.notes,row.created_at); return row; }
   function availableStock(partId,demo=false) { const p=required('parts',partId);if(p.is_demo&&!demo)return 0;const reserved=one("SELECT COALESCE(SUM(quantity),0) AS n FROM reservations WHERE part_id=? AND status='active' AND expires_at>? AND is_demo=?",partId,now(),Number(demo)).n; return Math.max(0,p.stock-reserved); }
-  function slots(serviceId,day,{excludeId='',allowPast=false,demo=false}={}) {
+  function slots(serviceId,day,{excludeId='',allowPast=false,demo=false,vehicleId=''}={}) {
     dateDay(day); const svc=required('services',serviceId); if(!svc.active)throw Error('Serviço inativo.'); const resource=required('resources',svc.resource_id); const settings=store.settings();
     const weekday=new Date(day+'T12:00:00Z').getUTCDay(); if(!settings.workingDays.includes(weekday))return [];
     const clock=localClock(); if(!allowPast&&day<clock.day)return [];
       const booked=all("SELECT start,end FROM appointments WHERE resource_id=? AND day=? AND status='confirmed' AND id<>? AND is_demo=?",svc.resource_id,day,excludeId,Number(demo));
+    // A motorcycle cannot be in two services at once, so its own bookings block overlapping times.
+    const mine=vehicleId?all("SELECT start,end FROM appointments WHERE vehicle_id=? AND day=? AND status='confirmed' AND id<>?",vehicleId,day,excludeId):[];
     const result=[];
     for(let start=settings.opening;start+svc.duration<=settings.closing;start+=30){
       const end=start+svc.duration;
+      if(mine.some(x=>x.start<end&&x.end>start))continue;
       if(!allowPast&&day===clock.day&&start<=clock.minute)continue;
       if(settings.lunchEnd>settings.lunchStart&&start<settings.lunchEnd&&end>settings.lunchStart)continue;
       // Check every occupancy boundary: counting all overlapping rows would wrongly reject non-overlapping bookings.
@@ -48,6 +66,7 @@ export function createCore(store) {
     if(vehicle.customer_id!==customer.id)throw Error('A moto não pertence a este cliente.');
     if(existingId){const old=required('appointments',existingId);if(old.customer_id!==customer.id||old.status!=='confirmed')throw Error('Agendamento não pode ser alterado.');}
     const slot=slots(svc.id,p.day,{excludeId:existingId||'',demo:!!customer.is_demo}).find(s=>s.time===p.time); if(!slot)throw Error('Este horário não está mais disponível. Escolha outro.');
+    if(one("SELECT id FROM appointments WHERE vehicle_id=? AND day=? AND status='confirmed' AND id<>? AND start<? AND end>?",p.vehicle_id,p.day,existingId||'',slot.end,slot.start))throw Error('Esta moto já tem outro serviço agendado nesse horário. Escolha outro horário.');
     const row={id:existingId||id(),code:existingId?required('appointments',existingId).code:code('AG'),...p,resource_id:svc.resource_id,start:slot.start,end:slot.end,status:'confirmed',is_demo:customer.is_demo,created_at:now()};
     if(existingId)run('UPDATE appointments SET service_id=?,resource_id=?,day=?,start=?,end=?,vehicle_id=?,notes=? WHERE id=?',svc.id,svc.resource_id,p.day,slot.start,slot.end,p.vehicle_id,p.notes,row.id);
     else run('INSERT INTO appointments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',row.id,row.code,row.customer_id,row.vehicle_id,row.service_id,row.resource_id,row.day,row.start,row.end,row.status,row.notes,row.is_demo,row.created_at);

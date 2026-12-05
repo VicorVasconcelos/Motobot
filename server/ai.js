@@ -9,6 +9,8 @@ const providers={
 };
 const providerSchema=['nvidia','anthropic','google','openai'];
 const providerName=provider=>providers[provider]?.name||'provedor selecionado';
+// Safety classifiers, embeddings and rerankers cannot follow the assistant protocol.
+export const isNonChatModel=model=>/llama-guard|prompt-guard|shield-?gemma|(?:^|[\/_-])(?:guard|moderation|embed\w*|rerank\w*|reward\w*)(?:[\/_.-]|$)/i.test(String(model||''));
 
 export class ProviderError extends Error{
   constructor(provider,status,detail=''){
@@ -51,12 +53,13 @@ export function createAi(store,fetcher=fetch){
     const settings=store.settings();provider=getProvider(provider||settings.aiProvider);const key=getApiKey(provider,apiKey,settings);
     const response=await request(provider,provider==='anthropic'?'/models?limit=1000':'/models',{apiKey:key});
     if(provider==='google')return (response.models||[]).filter(model=>model.supportedGenerationMethods?.includes('generateContent')).map(model=>String(model.name||'').replace(/^models\//,'')).filter(Boolean).sort();
-    return (response.data||[]).map(model=>model.id).filter(id=>typeof id==='string').sort();
+    return (response.data||[]).map(model=>model.id).filter(id=>typeof id==='string'&&!isNonChatModel(id)).sort();
   }
   async function complete(messages,{apiKey,model,provider,structured=false}={}){
     const settings=store.settings();provider=getProvider(provider||settings.aiProvider);
     const key=getApiKey(provider,apiKey,settings),chosen=model||settings.aiModel;
     if(!chosen)throw Error(`Selecione um modelo da API ${providerName(provider)}.`);
+    if(isNonChatModel(chosen))throw Error(`O modelo "${chosen}" é um classificador de segurança ou de embeddings, não um modelo de conversa. Selecione um modelo de chat em WhatsApp e IA.`);
     const system=messages.filter(message=>message.role==='system').map(message=>message.content).join('\n\n');
     const history=messages.filter(message=>message.role!=='system');let response,content,finishReason;
     if(providers[provider].format==='openai'){
@@ -91,7 +94,16 @@ export function createAi(store,fetcher=fetch){
   async function plan(conversation,text,core,memory){const s=store.settings();if(!s.aiEnabled||!s.aiKey||!s.aiModel)return null;
     const history=store.all('SELECT direction,body FROM messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT 16',conversation.id).reverse().map(m=>({role:m.direction==='in'?'user':'assistant',content:m.body.slice(0,2200)}));
     if(history.at(-1)?.role!=='user'||history.at(-1)?.content!==text.slice(0,2200))history.push({role:'user',content:text.slice(0,2200)});
-    return decode(await complete([{role:'system',content:assistantInstructions+'\nPREFERÊNCIA DE TOM (subordinada às regras): '+s.personality+'\nCONTEXTO OPERACIONAL:\n'+JSON.stringify(customerContext(store,core,conversation,memory))},...history],{structured:true}));
+    const messages=[{role:'system',content:assistantInstructions+'\nPREFERÊNCIA DE TOM (subordinada às regras): '+s.personality+'\nCONTEXTO OPERACIONAL:\n'+JSON.stringify(customerContext(store,core,conversation,memory))},...history];
+    let raw='';
+    try{raw=await complete(messages,{structured:true});return decode(raw);}
+    catch(e){
+      if(!(e instanceof SyntaxError||Array.isArray(e?.issues)))throw e;
+      // One corrective retry: the model is told why its answer was rejected.
+      const reason=e instanceof SyntaxError?'a resposta não era um JSON válido':'campos inválidos: '+e.issues.slice(0,5).map(x=>`${x.path.join('.')||'raiz'} (${x.code})`).join(', ');
+      try{return decode(await complete([...messages,{role:'assistant',content:raw.slice(0,1500)},{role:'user',content:`Sua resposta anterior foi rejeitada: ${reason}. Responda novamente SOMENTE com um objeto JSON válido no formato definido nas instruções, sem texto fora do JSON.`}],{structured:true}));}
+      catch(second){second.retried=true;throw second;}
+    }
   }
   async function operationalTest(options={}){const started=Date.now();const p=decode(await complete([{role:'system',content:'Devolva SOMENTE o JSON {"action":"reply","text":"OK"}. Não use markdown.'},{role:'user',content:'Teste fictício do protocolo operacional MotoBot.'}],{...options,structured:true}));if(p.action!=='reply')throw Error('Este modelo não seguiu o protocolo operacional. Selecione outro e teste novamente.');return {ok:true,model:options.model||store.settings().aiModel,response:'Protocolo operacional validado · '+p.text,latency:Date.now()-started};}
   async function flowTest(options={}){const started=Date.now();const context={customer:{name:'Cliente de teste',registrationStatus:'confirmed'},vehicles:[{id:'vehicle-qa',model:'Honda CG 160',year:'2024',plate:''}],services:[{id:'oil',name:'Troca de óleo',duration:30,price:6000}],serviceFlow:null,appointments:[],orders:[],enabledModules:['agenda','workshop','stock']};const p=decode(await complete([{role:'system',content:assistantInstructions+'\nCENÁRIO SINTÉTICO DE TESTE. CONTEXTO OPERACIONAL:\n'+JSON.stringify(context)},{role:'user',content:'Quero agendar a troca de óleo da minha moto cadastrada.'}],{...options,structured:true}));if(p.action!=='service_request'||p.serviceId!=='oil'||p.vehicleId!=='vehicle-qa')throw Error('O modelo não seguiu a etapa de conferência humana (ação: '+p.action+'). Revise o modelo antes de atender.');return {ok:true,model:options.model||store.settings().aiModel,response:'Lara validada: solicitou conferência humana antes de agendar. Teste sintético, sem mensagem ao cliente.',latency:Date.now()-started};}

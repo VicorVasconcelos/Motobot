@@ -76,6 +76,7 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
       run("UPDATE customer_consents SET status='revoked',token_hash=NULL,token_cipher=NULL,expires_at=NULL,memory_enabled=0,updated_at=? WHERE customer_id=?",now(),customerId);
       run('DELETE FROM customer_memories WHERE customer_id=?',customerId);
       run('DELETE FROM knowledge_candidates WHERE customer_id=?',customerId);
+      run("DELETE FROM learning_reviews WHERE customer_id=? AND status='pending'",customerId);
       store.audit('customer:'+customerId,'privacy_consent_revoked',TERMS_VERSION);
     });
     return true;

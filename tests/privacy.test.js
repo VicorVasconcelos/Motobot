@@ -84,7 +84,7 @@ test('declining prevents assistant access until the client requests a new consen
   assert.equal(privacy.accepted(customer.id),true);
 });
 
-test('assistant stores individual memories and queues general knowledge for human approval',async t=>{
+test('individual memories wait for human approval while shared knowledge is learned automatically',async t=>{
   const {store,core,privacy,memory,customer}=setup(t);
   privacy.accept(tokenFrom(privacy.invitation(customer.id)));
   store.saveSettings({aiEnabled:true,aiKey:'test',aiModel:'test'});
@@ -93,27 +93,69 @@ test('assistant stores individual memories and queues general knowledge for huma
     plan:async()=>({action:'reply',text:'Entendi.',memoryUpdates:[
       {scope:'customer',fact:'Prefere receber mensagens no período da manhã.'},
       {scope:'general',fact:'A oficina confirma a compatibilidade das peças com a equipe antes de reservar.'},
-      {scope:'general',fact:'Telefone do cliente: +55 11 99999-9999'}
+      {scope:'review',fact:'Depois de consultar horários, usar o serviço e a data da consulta ao receber só um horário.'}
     ]})
   },growth,()=>true,privacy,memory);
   const conversation=bot.conversation(customer.id,'whatsapp');
 
   await bot.respond(conversation.id,'Prefiro resolver pela manhã.');
-  assert.equal(memory.customerFacts(customer.id).length,1);
-  assert.equal(memory.listForStaff().candidates.length,1);
-  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[]);
+  const pending=memory.customerFacts(customer.id);
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].status,'pending');
+  assert.deepEqual(memory.context(customer.id).customerMemories,[]);
 
-  const candidate=memory.listForStaff().candidates[0];
-  memory.reviewCandidate(candidate.id,'approved','manager-1');
-  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[candidate.fact]);
-  assert.equal(memory.listForStaff().candidates.length,0);
+  const shared=memory.listForStaff().knowledge;
+  assert.equal(shared.length,1);
+  assert.equal(shared[0].approved_by,'auto');
+  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[shared[0].fact]);
+
+  const review=memory.listForStaff().reviews[0];
+  assert.equal(review.kind,'lesson_suggestion');
+  assert.deepEqual(memory.context(customer.id).lessons,[]);
+
+  memory.reviewMemory(pending[0].id,'approved','manager-1');
+  assert.deepEqual(memory.context(customer.id).customerMemories,[pending[0].fact]);
+  memory.reviewIssue(review.id,'approved','','manager-1');
+  assert.deepEqual(memory.context(customer.id).lessons,[review.suggested_lesson]);
+  assert.equal(store.one('SELECT customer_id FROM learning_reviews WHERE id=?',review.id).customer_id,null);
 
   memory.clearCustomer(customer.id);
   assert.equal(memory.customerFacts(customer.id).length,0);
-  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[candidate.fact]);
+  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[shared[0].fact]);
 });
 
-test('revoking consent clears personal memory and pending suggestions, but approved knowledge stays anonymous',t=>{
+test('rejecting an individual memory or a review discards it, and lessons need a safe text',t=>{
+  const {core,store,privacy,memory,customer}=setup(t);
+  privacy.accept(tokenFrom(privacy.invitation(customer.id)));
+  memory.record({customer_id:customer.id},[{scope:'customer',fact:'Prefere atendimento no período da tarde.'}]);
+  const [fact]=memory.customerFacts(customer.id);
+  memory.reviewMemory(fact.id,'rejected','manager-1');
+  assert.equal(memory.customerFacts(customer.id).length,0);
+
+  memory.reportIssue({customer_id:customer.id},{kind:'unmatched',detail:'Sem regra.',text:'mensagem estranha'});
+  const [review]=memory.listForStaff().reviews;
+  assert.throws(()=>memory.reviewIssue(review.id,'approved','curta','manager-1'),/10 a 400 caracteres/);
+  assert.throws(()=>memory.reviewIssue(review.id,'approved','Ligue para 11 99999-9999 sempre.','manager-1'),/sem dados pessoais/);
+  memory.reviewIssue(review.id,'rejected','','manager-1');
+  assert.equal(store.one('SELECT COUNT(*) count FROM learning_reviews').count,0);
+});
+
+test('review excerpts are redacted, kept only with consent, and removed when consent is revoked',t=>{
+  const {core,store,privacy,memory,customer}=setup(t);
+  memory.reportIssue({customer_id:customer.id},{kind:'ai_failure',detail:'Falha',text:'Meu e-mail é ana@example.com e o telefone 11 99999-9999'});
+  assert.equal(memory.listForStaff().reviews[0].trigger_text,'');
+
+  privacy.accept(tokenFrom(privacy.invitation(customer.id)));
+  memory.reportIssue({customer_id:customer.id},{kind:'ai_failure',detail:'Outra falha',text:'Meu e-mail é ana@example.com e o telefone 11 99999-9999',reply:'Não consegui entender'});
+  const withExcerpt=memory.listForStaff().reviews.find(item=>item.trigger_text);
+  assert.match(withExcerpt.trigger_text,/\[removido\]/);
+  assert.doesNotMatch(withExcerpt.trigger_text,/ana@example|99999/);
+
+  privacy.revoke(customer.id);
+  assert.equal(memory.listForStaff().reviews.some(item=>item.trigger_text),false);
+});
+
+test('revoking consent clears personal memory and pending suggestions, but shared knowledge stays anonymous',t=>{
   const {store,core,privacy,memory,customer}=setup(t);
   privacy.accept(tokenFrom(privacy.invitation(customer.id)));
   const conversation={customer_id:customer.id};
@@ -121,12 +163,11 @@ test('revoking consent clears personal memory and pending suggestions, but appro
     {scope:'customer',fact:'Prefere receber mensagens no período da manhã.'},
     {scope:'general',fact:'A oficina confirma a compatibilidade das peças com a equipe antes de reservar.'}
   ]);
-  const candidate=memory.listForStaff().candidates[0];
-  memory.reviewCandidate(candidate.id,'approved','manager-1');
+  const [shared]=memory.listForStaff().knowledge;
 
   assert.equal(privacy.revoke(customer.id),true);
   assert.equal(privacy.accepted(customer.id),false);
   assert.equal(memory.customerFacts(customer.id).length,0);
   assert.equal(memory.listForStaff().candidates.length,0);
-  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[candidate.fact]);
+  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[shared.fact]);
 });

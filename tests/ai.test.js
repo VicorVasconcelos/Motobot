@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
-import {createAi} from '../server/ai.js';
+import {createAi,isNonChatModel} from '../server/ai.js';
+import {assistantInstructions} from '../server/assistant.js';
+import {createCore} from '../server/core.js';
+import {createStore} from '../server/db.js';
 
 function createTestAi(){
   const calls=[];
@@ -100,4 +106,52 @@ test('model catalog reports when no provider API key is configured',async()=>{
 test('invalid legacy provider settings fail before any provider request',async()=>{
   const ai=createAi({settings:()=>({aiProvider:'NVIDIA',aiKey:'local-test-key'})},async()=>{throw Error('Network access should not be used');});
   await assert.rejects(ai.models(),/provedor de IA salvo ou informado é inválido/);
+});
+
+test('safety classifiers and embedding models are rejected as chat models',async()=>{
+  assert.equal(isNonChatModel('meta/llama-guard-4-12b'),true);
+  assert.equal(isNonChatModel('nvidia/nv-embedqa-e5-v5'),true);
+  assert.equal(isNonChatModel('meta/llama-3.3-70b-instruct'),false);
+  assert.equal(isNonChatModel('gpt-5.3-codex'),false);
+  const ai=createAi({settings:()=>({aiProvider:'openai',aiKey:'local-test-key',aiModel:'meta/llama-guard-4-12b'})},async()=>{throw Error('Network access should not be used');});
+  await assert.rejects(ai.test({}),/classificador de segurança ou de embeddings/);
+});
+
+function planSetup(t,answers){
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-ai-'));
+  const store=createStore(directory),core=createCore(store),requests=[];
+  t.after(()=>{store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+  store.saveSettings({aiEnabled:true,aiProvider:'openai',aiKey:'local-test-key',aiModel:'chat-model'});
+  const customer=core.createCustomer({name:'Cliente',phone:'5511999999999'});
+  const ai=createAi(store,async(url,options)=>{
+    requests.push(JSON.parse(options.body));
+    return Response.json({choices:[{finish_reason:'stop',message:{content:answers[requests.length-1]}}]});
+  });
+  return {ai,core,requests,conversation:{id:'conversation-1',customer_id:customer.id}};
+}
+
+test('an answer that is not valid JSON is retried once with the rejection reason',async t=>{
+  const {ai,core,requests,conversation}=planSetup(t,['Claro, posso ajudar!',JSON.stringify({action:'reply',text:'Olá! Como posso ajudar?'})]);
+  const plan=await ai.plan(conversation,'oi',core,null);
+
+  assert.equal(plan.action,'reply');
+  assert.equal(requests.length,2);
+  const retry=requests[1].messages;
+  assert.equal(retry.at(-2).content,'Claro, posso ajudar!');
+  assert.match(retry.at(-1).content,/Sua resposta anterior foi rejeitada: a resposta não era um JSON válido/);
+});
+
+test('a second invalid answer is reported as a retried failure with the field issues',async t=>{
+  const {ai,core,requests,conversation}=planSetup(t,[JSON.stringify({action:'dança'}),JSON.stringify({action:'reply'})]);
+  await assert.rejects(ai.plan(conversation,'oi',core,null),error=>error.retried===true&&Array.isArray(error.issues));
+  assert.equal(requests.length,2);
+  assert.match(requests[1].messages.at(-1).content,/campos inválidos/);
+});
+
+test('the prompt teaches the three learning scopes and the motorcycle rules',()=>{
+  assert.match(assistantInstructions,/scope general:[^.]*aprendido automaticamente/);
+  assert.match(assistantInstructions,/scope customer:[^.]*pendente de aprovação humana/);
+  assert.match(assistantInstructions,/scope review:[^.]*pendente de revisão humana/);
+  assert.match(assistantInstructions,/placa identifica uma moto/);
+  assert.match(assistantInstructions,/até 3 motos/);
 });

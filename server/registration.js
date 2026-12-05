@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {normalize} from './core.js';
+import {normalize,normalizePlate,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
 import {now} from './db.js';
 
 // Contact rows associate the WhatsApp conversation with its phone. A confirmed
@@ -16,6 +16,11 @@ const declined=text=>/^(nao\b|cancelar\b|sem cadastro\b|depois\b|agora nao\b)/.t
 const accepted=text=>/^(sim\b|aceito\b|claro\b|ok\b|pode(?: sim| cadastrar| fazer (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|quero(?: sim| me cadastrar| (?:o |um )?(?:pre[ -]?)?cadastro)?[.!\s]*$|vamos[.!\s]*$)/.test(normalize(text));
 const skip=text=>/^(pular|nao sei|nao lembro|nao informar|sem placa|nao tenho|nao|prefiro nao informar)[.!\s]*$/.test(normalize(text));
 const resumeIntent=text=>text&&!greeting(text)&&!/[a-z]*cadastr/.test(normalize(text))&&!/^[1-8]$/.test(normalize(text))?text:'';
+const marketingYes=text=>/^(sim|aceito|quero|quero receber|pode enviar|autorizo|claro)$/.test(command(text));
+const marketingNo=text=>/^(nao|prefiro nao|nao quero|nao quero receber|sair|cancelar)$/.test(command(text));
+const knownBrands=/\b(?:honda|yamaha|suzuki|kawasaki|bmw|ducati|triumph|harley(?:[ -]davidson)?|royal enfield|shineray|dafra|haojue|kasinski|avelloz|mottu|vespa|piaggio|ktm|benelli|mvk|bajaj|zontes|voltz|sundown|traxx)\b/gi;
+// A brand plus engine size ("Yamaha 150 CC") does not identify a model.
+const incompleteModel=model=>model.replace(knownBrands,' ').replace(/\b\d{2,4}\s*(?:cc|c\.c\.?|cilindradas?)?(?=\s|$)/gi,' ').replace(/\b(?:cc|c\.c\.?|cilindradas?|moto|motocicleta|ano|da|de|do)\b/gi,' ').replace(/[^\p{L}\p{N}]+/gu,' ').trim().length<2;
 
 export function createRegistration(store,core,ai,growth){
   const save=(c,s)=>store.run('UPDATE conversations SET state_json=?,updated_at=? WHERE id=?',JSON.stringify(s),now(),c.id);
@@ -24,6 +29,10 @@ export function createRegistration(store,core,ai,growth){
   const real=c=>c.channel==='whatsapp'&&!core.required('customers',c.customer_id).is_demo;
   function start(c,{intent='',resumeState=null,draft={}}={}){
     const confirmed=profile(c)?.status==='confirmed',customer=core.required('customers',c.customer_id);
+    if(store.one('SELECT COUNT(*) AS n FROM vehicles WHERE customer_id=?',c.customer_id).n>=MAX_VEHICLES_PER_CUSTOMER){
+      save(c,{});
+      return {text:`Você já tem ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas, que é o limite por cliente. Para trocar uma delas, envie ATENDENTE e a equipe ajuda.`,engine:'pré-cadastro'};
+    }
     const s={stage:'registrationConsent',draft:registrationFields.parse(draft),intent:resumeIntent(intent),resumeState,existingCustomer:confirmed,expiresAt:Date.now()+30*60000};
     if(confirmed)s.draft.name=customer.name;
     save(c,s);mark(c,'offered');
@@ -56,21 +65,30 @@ export function createRegistration(store,core,ai,growth){
     // Only the pending field and later motorcycle fields can be collected;
     // providers cannot change an already accepted name while collecting a plate.
     const order=['name','model','year','plate'],from=s.field?order.indexOf(s.field):0;
+    if(s.field==='model'&&s.pendingModel&&skip(raw)){extracted.model=s.pendingModel;s.modelUnconfirmed=true;}
     for(const field of order.slice(from)){if(extracted[field]!==undefined)s.draft[field]=extracted[field];}
     if(s.draft.year&&(+s.draft.year<1900||+s.draft.year>new Date().getFullYear()+1)){delete s.draft.year;}
+    if(s.draft.model&&incompleteModel(s.draft.model)){
+      if(!s.modelAsked){
+        const given=s.draft.model;
+        s.modelAsked=true;s.pendingModel=given;delete s.draft.model;s.field='model';s.stage='registrationCollect';save(c,s);
+        return {text:`Só com a marca e a cilindrada (${given}) não consigo identificar a moto. Qual é o modelo? Ex.: Yamaha Factor 150 ou Honda CG 160. Se não souber, envie PULAR e a equipe confirma depois.`,engine:'pré-cadastro'};
+      }
+      s.modelUnconfirmed=true;
+    }
     s.stage='registrationCollect';return prompt(c,s);
   }
   async function handle(c,text,s){
     if(!real(c))return null;
     const n=command(text),active=s.stage?.startsWith('registration')||s.stage==='marketingConsent';
-    if(active&&Date.now()>s.expiresAt){save(c,{});return s.stage==='marketingConsent'?{text:'Seu pré-cadastro continua salvo. Como você não autorizou promoções, não será inscrito na lista. Seu atendimento segue disponível.',engine:'preferências'}:{text:'O rascunho do pré-cadastro expirou. Nenhum dado foi confirmado. Envie CADASTRO para recomeçar.',engine:'pré-cadastro'};}
+    if(active&&Date.now()>s.expiresAt){save(c,{});if(s.stage==='marketingConsent')return null;return {text:'O rascunho do pré-cadastro expirou. Nenhum dado foi confirmado. Envie CADASTRO para recomeçar.',engine:'pré-cadastro'};}
     if(s.stage==='marketingConsent'){
-      const yes=/^(sim|aceito|quero|quero receber|pode enviar|autorizo|claro)$/.test(n);
-      const no=/^(nao|prefiro nao|nao quero|nao quero receber|sair|cancelar)$/.test(n);
-      if(!yes&&!no)return {text:'Você gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO. Escolher um número do menu não autoriza o envio de promoções.',engine:'preferências'};
+      const yes=marketingYes(text),no=marketingNo(text);
+      // The promotions question is optional: anything else simply continues the conversation.
+      if(!yes&&!no){save(c,{});return null;}
       growth?.preference(c.customer_id,{marketing:yes},'whatsapp');
       save(c,{});
-      return {text:yes?'Obrigado! Você autorizou receber promoções. Para sair da lista a qualquer momento, envie SAIR.':'Tudo bem, você não receberá promoções. Seu atendimento continua disponível.',engine:'preferências',vehicleId:s.vehicleId,resumeState:s.resumeState,resume:s.intent};
+      return {text:yes?'Obrigado! Você autorizou receber promoções. Para sair da lista a qualquer momento, envie SAIR.':'Tudo bem, você não receberá promoções. Seu atendimento continua disponível.',engine:'preferências'};
     }
     if(active){
       if((s.field!=='plate'&&s.field!=='year'&&declined(text))||n==='cancelar'||(s.stage==='registrationConsent'&&declined(text))){save(c,{});mark(c,'declined');return {text:'Rascunho descartado. Podemos continuar sem pré-cadastro. O que sua moto precisa?',engine:'pré-cadastro',resume:s.stage==='registrationConsent'?s.intent:''};}
@@ -84,27 +102,28 @@ export function createRegistration(store,core,ai,growth){
       if(s.stage==='registrationCollect')return collect(c,s,text);
       if(n==='corrigir'){s.draft={};s.stage='registrationCollect';return prompt(c,s);}
       if(n!=='confirmar')return {text:'Digite CONFIRMAR para salvar, CORRIGIR para rever os dados ou CANCELAR para descartar.',engine:'pré-cadastro'};
-      return store.transaction(()=>{
+      try{return store.transaction(()=>{
         const current=JSON.parse(core.required('conversations',c.id).state_json);
         if(current.stage!=='registrationConfirm')return {text:'Não há pré-cadastro pendente.',engine:'pré-cadastro'};
         const d=registrationFields.required().parse(current.draft);
         store.run('UPDATE customers SET name=? WHERE id=?',d.name,c.customer_id);
-        const existing=store.all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id).find(v=>normalize(v.model)===normalize(d.model)&&v.year===d.year&&normalize(v.plate)===normalize(d.plate));
-        const vehicle=existing||core.createVehicle({customer_id:c.customer_id,model:d.model,year:d.year,plate:d.plate});
+        // The plate identifies a motorcycle; without one, the same model and year are treated as the same bike.
+        const existing=store.all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id).find(v=>d.plate?normalizePlate(v.plate)===normalizePlate(d.plate):!v.plate&&normalize(v.model)===normalize(d.model)&&v.year===d.year);
+        const vehicle=existing||core.createVehicle({customer_id:c.customer_id,model:d.model,year:d.year,plate:d.plate,notes:current.modelUnconfirmed?'Modelo informado de forma incompleta; confirmar com o cliente.':''});
         store.run("INSERT INTO customer_profiles VALUES(?,?,?) ON CONFLICT(customer_id) DO UPDATE SET status='confirmed',confirmed_at=excluded.confirmed_at",c.customer_id,'confirmed',now());
         store.audit('customer:'+c.customer_id,'registration_confirmed',c.id);
-        const preference=growth?.preferences(c.customer_id);
-        const askMarketing=!current.existingCustomer||!preference||preference.source==='default';
         const savedText=current.existingCustomer
           ?`Moto adicional registrada para ${d.name.split(' ')[0]}: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`
           :`Pré-cadastro de ${d.name.split(' ')[0]} salvo! Moto: ${vehicle.model}${vehicle.year?' · '+vehicle.year:''}.`;
-        if(askMarketing){
-          save(c,{stage:'marketingConsent',intent:current.intent,resumeState:current.resumeState,vehicleId:vehicle.id,expiresAt:Date.now()+30*60000});
-          return {text:`${savedText}\n\nVocê gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.`,engine:'pré-cadastro confirmado'};
-        }
         save(c,{});
         return {text:savedText,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
-      });
+      });}catch(e){
+        // Limits and duplicate plates are explained and the plate can be corrected.
+        const latest=JSON.parse(core.required('conversations',c.id).state_json);
+        if(/placa/i.test(e.message)){delete latest.draft.plate;latest.stage='registrationCollect';save(c,latest);return {text:`${e.message}\n\n${prompt(c,latest).text}`,engine:'pré-cadastro'};}
+        save(c,{});
+        return {text:`${e.message} Nenhum dado foi salvo. Envie ATENDENTE se precisar de ajuda.`,engine:'pré-cadastro'};
+      }
     }
     if(/^(cadastro|pre[ -]?cadastro|(?:quero )?(?:cadastrar|adicionar|incluir) (?:(?:minha|outra|mais uma|uma) )?moto|nova moto|quero (?:me cadastrar|fazer (?:um )?cadastro))$/.test(n))return start(c);
     if(!s.stage&&!profile(c)&&!store.one('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id)&&(greeting(text)||/^(quero|preciso|gostaria).*(revisao|agendar|orcamento|manutencao|lavagem)/.test(n)))return start(c,{intent:text});
@@ -116,5 +135,15 @@ export function createRegistration(store,core,ai,growth){
     if(s.stage==='marketingConsent')return {text:'Você gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.',engine:'preferências'};
     return null;
   }
-  return {handle,start,real,repeat};
+  // Asked once, after the first confirmed booking, so it never interrupts a request.
+  function marketingPrompt(c){
+    if(!real(c)||!growth||growth.preferences(c.customer_id).source!=='default')return '';
+    const key='marketing_asked:'+c.customer_id;
+    if(store.one('SELECT value FROM settings WHERE key=?',key))return '';
+    store.run('INSERT INTO settings(key,value) VALUES(?,?)',key,now());
+    save(c,{stage:'marketingConsent',expiresAt:Date.now()+30*60000});
+    return 'Você gostaria de receber promoções da oficina pelo WhatsApp? Responda SIM ou NÃO.';
+  }
+  const marketingAnswer=text=>marketingYes(text)?'yes':marketingNo(text)?'no':null;
+  return {handle,start,real,repeat,marketingPrompt,marketingAnswer};
 }
