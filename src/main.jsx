@@ -16,6 +16,7 @@ import {Button,Badge,Demo,Field,Empty,Panel,Table,Modal,Form,Option,Jump,Toast,L
 import {Connections,SettingsPage} from './settings';
 import './styles.css';
 import './operations.css';
+import './kodex-theme.css';
 import {Motorbike} from './Motorbike';
 const customerOptions=d=>d.customers.map(c=>Option(c.id,c.name+(c.is_demo?' · demonstração':'')));
 function App(){const [session,setSession]=useState(null),[data,setData]=useState(null),[page,setPage]=useState('overview'),[mode,setMode]=useState('real'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[fatal,setFatal]=useState('');

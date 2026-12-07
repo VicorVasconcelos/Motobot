@@ -19,8 +19,11 @@ test('every icon referenced by index.html ships in public/ and is a valid image'
   }
 });
 
-test('the Kodex logo files used by the interface exist and the Docker build copies them',()=>{
-  for(const file of ['kodex-mark.png','kodex-logo.png'])assert.deepEqual(read(path.join('public',file)).subarray(0,8),pngSignature,file);
-  for(const source of ['src/AppShell.jsx','src/Auth.jsx'])assert.match(read(source).toString('utf8'),/\/kodex-(?:mark|logo)\.png/);
+test('the Kodex logo and theme are wired into the interface and the Docker build copies public/',()=>{
+  assert.deepEqual(read(path.join('public','logo-kodex.png')).subarray(0,8),pngSignature);
+  for(const source of ['src/AppShell.jsx','src/Auth.jsx'])assert.match(read(source).toString('utf8'),/\/logo-kodex\.png/);
+  assert.match(read('src/main.jsx').toString('utf8'),/import '\.\/kodex-theme\.css';/);
+  const theme=read('src/kodex-theme.css').toString('utf8');
+  for(const token of ['--bg-base:#1E2226','--bg-chrome:#23272B','--bg-surface:#262B30','--bg-input:#1B1F23','--lime:#76D600','--lime-hover:#84E800'])assert.ok(theme.includes(token),token);
   assert.match(read('Dockerfile').toString('utf8'),/^COPY public \.\/public$/m);
 });
