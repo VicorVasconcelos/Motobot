@@ -7,6 +7,7 @@ COPY package.json ./
 RUN npm install --no-audit --no-fund
 
 COPY index.html vite.config.js ./
+COPY public ./public
 COPY src ./src
 COPY server ./server
 RUN npm run build && npm prune --omit=dev --no-audit --no-fund
