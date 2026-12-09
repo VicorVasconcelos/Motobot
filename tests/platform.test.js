@@ -118,9 +118,12 @@ test('workshops carry segment and plan, are provisioned with their segment, and 
   t.after(async()=>{await server.close();await platform.close();fs.rmSync(dir,{recursive:true,force:true});});
   const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 
-  const created=platform.provision({name:'Oficina Teste',slug:'oficina-teste',joined_on:today,monthly:9900,setup_fee:0,modules:['inbox','agenda'],plan_name:'Essencial',trial_ends_on:null});
+  const plan=platform.plans.create({name:'Essencial',monthly:9900,setup_fee:0,trial_days:0,modules:['inbox','agenda']});
+  const created=platform.provision({name:'Oficina Teste',slug:'oficina-teste',joined_on:today,plan_id:plan.id,trial_ends_on:null});
   assert.equal(created.segment,'oficina');
   assert.equal(created.plan_name,'Essencial');
+  assert.equal(created.monthly,9900);
+  assert.equal(created.lifecycle,'active');
   const tenant=platform.getRuntime(created.id);
   assert.equal(tenant.store.settings().business.segment,'oficina');
   assert.equal(platform.getRuntime('legacy').store.settings().business.segment,'oficina');
@@ -144,7 +147,9 @@ test('workshops carry segment and plan, are provisioned with their segment, and 
 
   platform.update(created.id,{status:'active'});
   assert.equal((await fetch(server.base+'/w/oficina-teste/api/health')).status,200);
-  assert.throws(()=>platform.provision({name:'Outra',slug:'outra',joined_on:today,monthly:0,setup_fee:0,modules:[],segment:'salao'}));
+  assert.throws(()=>platform.provision({name:'Outra',slug:'outra',joined_on:today,segment:'salao',plan_id:plan.id}));
+  assert.throws(()=>platform.provision({name:'Sem plano',slug:'sem-plano',joined_on:today}),'uma empresa só nasce com plano do catálogo');
+  assert.throws(()=>platform.provision({name:'Plano falso',slug:'plano-falso',joined_on:today,plan_id:'texto-livre'}),/Plano não encontrado/);
 });
 
 test('the legacy workshop database is migrated additively and keeps its data',t=>{
