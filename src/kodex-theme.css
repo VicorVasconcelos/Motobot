@@ -427,3 +427,8 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .sync-note{display:flex;gap:6px;align-items:center;padding:8px 10px;border:1px solid var(--lime);border-radius:10px;color:var(--text);font-size:12.5px}
 :root[data-theme="light"] .breadcrumb>span.system-title{background:none;-webkit-text-fill-color:currentColor;color:var(--text)}
 :root[data-theme="light"] .signal-text,:root[data-theme="light"] .eyebrow{color:var(--text-2)}
+/* Menu groups: the legacy light hover (#f5f7fc) must never reach the dark theme. */
+.sidebar .nav-group button:hover{background:var(--bg-hover);color:var(--text)}
+.sidebar .nav-group .group-toggle:hover{background:none;color:var(--text)}
+.sidebar .nav-group .group-toggle.has-active:hover{color:var(--lime)}
+.sidebar .nav-group button.active:hover{background:var(--bg-hover);color:var(--lime)}
