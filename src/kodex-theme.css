@@ -351,3 +351,5 @@ code.mono{padding:2px 6px;border-radius:6px;background:var(--bg-input);overflow-
   .tabs>button{flex:1;justify-content:center}
   .auth-story .brand-wordmark{width:120px}
 }
+.auth-done{background:rgba(118,214,0,.12);border:1px solid rgba(118,214,0,.4);border-radius:10px;padding:10px 12px;color:#F2F4F7}
+.auth-card .text-button{margin-top:12px}
