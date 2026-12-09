@@ -192,7 +192,7 @@ th{background:var(--bg-chrome);color:var(--text-2)}
 .conversation-heading{border-bottom-color:var(--line-surface)}
 .conversation{position:relative;background:transparent;border-bottom:1px solid var(--line-surface);color:var(--text)}
 .conversation:hover{background:var(--bg-hover)}
-.conversation.selected{background:#2E343A;box-shadow:none}
+.conversation.selected{background:var(--bg-hover);box-shadow:none}
 .conversation.selected:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--lime);box-shadow:0 0 10px rgba(118,214,0,.45)}
 .conversation>div>span{color:var(--text-2)}
 .conv-channel{color:var(--lime);margin-left:6px;vertical-align:-2px}
@@ -432,3 +432,13 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .sidebar .nav-group .group-toggle:hover{background:none;color:var(--text)}
 .sidebar .nav-group .group-toggle.has-active:hover{color:var(--lime)}
 .sidebar .nav-group button.active:hover{background:var(--bg-hover);color:var(--lime)}
+
+/* Light theme: blocks that keep a navy brand background re-scope the text tokens to the dark palette,
+   so their text stays light; tinted strips and avatars get light backgrounds. */
+:root[data-theme="light"] .message{border-color:var(--line-input)}
+:root[data-theme="light"] .message.out,
+:root[data-theme="light"] .auth-story{--text:#F2F4F7;--text-2:#B8C2CE;--lime:#76D600;--lime-hover:#84E800;--ink:#F2F4F7;--muted:#B8C2CE;--accent:#76D600}
+:root[data-theme="light"] .message.out{color:var(--text)}
+:root[data-theme="light"] .policy-line,:root[data-theme="light"] .draft-banner,:root[data-theme="light"] .chat-state{background:#E8F0FA;border-color:#C6D6EA}
+:root[data-theme="light"] .avatar{background:#DCE9F7;color:#0A2540}
+:root[data-theme="light"] .avatar.round{background:linear-gradient(135deg,#133152,#0A2540);color:#fff}
