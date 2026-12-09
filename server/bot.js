@@ -3,6 +3,7 @@ import {normalize,localClock,timeLabel,money,statusLabels,parseTime,isConfirmati
 import {createAssistant} from './assistant.js';
 import {createRegistration} from './registration.js';
 import {createServiceFlow} from './service-flow.js';
+import {resolveProfile} from './segments.js';
 export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memory){
   const {one,all,run}=store;
   const serviceFlow=createServiceFlow(store,core);
@@ -23,7 +24,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const settings=store.settings(),profile=one('SELECT status FROM customer_profiles WHERE customer_id=?',c.customer_id);
     const name=profile?.status==='confirmed'?core.required('customers',c.customer_id).name.split(/\s+/)[0]:'';
     const configured=String(settings.welcome||'').trim().replace(/^ol[aá][!.,]?\s*/i,'').replace(/\bsou (?:o )?(?:motobot|lara)[^.!?\n]*[.!?]?/gi,'').replace(/\bcomo posso ajudar[?!]?/gi,'').trim();
-    return `Olá${name?`, ${name}`:''}! Seja bem-vindo(a) à ${settings.name||'nossa oficina'}! 🏍️\nSou a Lara, assistente virtual da equipe. Como posso ajudar? 😊${configured?`\n${configured}`:''}`;
+    return `Olá${name?`, ${name}`:''}! Seja bem-vindo(a) à ${settings.name||'nossa oficina'}! 🏍️\nSou a ${resolveProfile(settings.business).assistantName}, assistente virtual da equipe. Como posso ajudar? 😊${configured?`\n${configured}`:''}`;
   }
   async function respond(conversationId,text){
     const c=core.required('conversations',conversationId),firstResponse=!one("SELECT id FROM messages WHERE conversation_id=? AND direction='out' AND COALESCE(engine,'')<>'equipe' LIMIT 1",c.id);

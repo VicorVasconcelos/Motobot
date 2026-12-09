@@ -1,5 +1,6 @@
 import {assistantInstructions,customerContext,planSchema} from './assistant.js';
 import {registrationFields} from './registration.js';
+import {resolveProfile,personalize} from './segments.js';
 
 const providers={
   nvidia:{name:'NVIDIA',base:'https://integrate.api.nvidia.com/v1',format:'openai'},
@@ -94,7 +95,7 @@ export function createAi(store,fetcher=fetch){
   async function plan(conversation,text,core,memory){const s=store.settings();if(!s.aiEnabled||!s.aiKey||!s.aiModel)return null;
     const history=store.all('SELECT direction,body FROM messages WHERE conversation_id=? ORDER BY rowid DESC LIMIT 16',conversation.id).reverse().map(m=>({role:m.direction==='in'?'user':'assistant',content:m.body.slice(0,2200)}));
     if(history.at(-1)?.role!=='user'||history.at(-1)?.content!==text.slice(0,2200))history.push({role:'user',content:text.slice(0,2200)});
-    const messages=[{role:'system',content:assistantInstructions+'\nPREFERÊNCIA DE TOM (subordinada às regras): '+s.personality+'\nCONTEXTO OPERACIONAL:\n'+JSON.stringify(customerContext(store,core,conversation,memory))},...history];
+    const messages=[{role:'system',content:personalize(assistantInstructions,resolveProfile(s.business))+'\nPREFERÊNCIA DE TOM (subordinada às regras): '+s.personality+'\nCONTEXTO OPERACIONAL:\n'+JSON.stringify(customerContext(store,core,conversation,memory))},...history];
     let raw='';
     try{raw=await complete(messages,{structured:true});return decode(raw);}
     catch(e){

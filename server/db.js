@@ -2,12 +2,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveProfile } from './segments.js';
 
 export const id = () => randomUUID();
 export const now = () => new Date().toISOString();
 export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', address: '', welcome: 'Olá! Sou o MotoBot, assistente da oficina. Como posso ajudar?',
   opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6],
   autoReply: false, replyScope: 'test', testPhone: '', demoWhatsApp: false, demoCustomerId: '', aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
+  business: { segment: 'oficina' },
   personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false });
 
 export function createStore(directory) {
@@ -63,7 +65,7 @@ export function createStore(directory) {
   function decrypt(value) { if (!value) return ''; const [iv,tag,data]=value.split('.').map(x=>Buffer.from(x,'base64')); const cipher=createDecipheriv('aes-256-gcm',masterKey,iv); cipher.setAuthTag(tag); return Buffer.concat([cipher.update(data),cipher.final()]).toString('utf8'); }
   function settings() { const row=one('SELECT value FROM settings WHERE key=?','workshop'); const value={...defaultSettings(), ...(row ? JSON.parse(row.value):{})}; value.aiKey=decrypt(value.aiKey); return value; }
   function saveSettings(value) { const current=settings(); const next={...current,...value}; const stored={...next,aiKey:encrypt(next.aiKey)}; run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','workshop',JSON.stringify(stored)); return next; }
-  function publicSettings() { const {aiKey,...value}=settings(); return {...value,hasApiKey:!!aiKey}; }
+  function publicSettings() { const {aiKey,...value}=settings(); return {...value,hasApiKey:!!aiKey,profile:resolveProfile(value.business)}; }
   function audit(actor,action,entity='') { run('INSERT INTO audit VALUES(?,?,?,?,?)',id(),actor,action,entity,now()); }
   if (!one('SELECT id FROM resources LIMIT 1')) transaction(()=>{
     for (const row of [['mechanics','Bancadas de manutenção',2],['wash','Lavagem',1],['reception','Recepção / diagnóstico',1]]) run('INSERT INTO resources VALUES(?,?,?)',...row);

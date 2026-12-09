@@ -252,6 +252,74 @@ dialog>header{border-bottom-color:var(--line-surface)}
 .auth-entry>footer span{border-left-color:var(--line-surface);color:var(--text-2)}
 .auth-entry>footer .kodex-credit{height:44px;border-radius:0}
 
+/* ---------- Navigation groups ---------- */
+.sidebar nav{gap:2px}
+.nav-group{display:grid;gap:2px;margin-top:6px}
+.group-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:34px;padding:6px 12px;border:0;border-radius:8px;background:none;color:var(--text-2);font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase}
+.group-toggle:hover{color:var(--text)}
+.group-toggle.has-active{color:var(--lime)}
+.group-toggle svg{transition:transform .15s}
+.group-toggle svg.open{transform:rotate(180deg)}
+.group-items{display:grid;gap:2px}
+.group-items>button{padding-left:16px}
+
+/* ---------- Notifications ---------- */
+.notify{position:relative}
+.notify-panel{position:absolute;right:0;top:calc(100% + 8px);z-index:80;width:min(380px,calc(100vw - 24px));max-height:min(480px,70dvh);overflow:auto;background:var(--bg-surface);border:1px solid var(--line-surface);border-radius:12px;box-shadow:0 18px 60px rgba(0,0,0,.55)}
+.notify-panel>header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line-surface);position:sticky;top:0;background:var(--bg-surface)}
+.notify-panel>header b{font-size:13px}
+.notify-panel ul{list-style:none;margin:0;padding:0}
+.notify-panel li+li{border-top:1px solid var(--line-surface)}
+.notify-panel li>button{display:flex;gap:10px;width:100%;padding:12px 14px;border:0;background:none;color:var(--text);text-align:left}
+.notify-panel li>button:hover{background:var(--bg-hover)}
+.notify-panel li>button b{display:block;font-size:12.5px}
+.notify-panel li>button small{margin-top:2px;overflow-wrap:anywhere}
+.notify-dot{flex:none;width:8px;height:8px;margin-top:5px;border-radius:50%;background:var(--lime);box-shadow:0 0 8px rgba(118,214,0,.5)}
+.notify-panel li.read .notify-dot{background:transparent;box-shadow:none;border:1px solid var(--line-input)}
+.notify-panel li.read b{color:var(--text-2);font-weight:500}
+.notify-empty{padding:22px 16px;font-size:12.5px;color:var(--text-2)}
+
+/* ---------- Banners ---------- */
+.draft-banner,.stock-alert{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;margin:0 0 16px;border-radius:10px;font-size:12.5px}
+.draft-banner{background:rgba(19,49,82,.55);border:1px solid #1F4A78}
+.draft-banner>span{flex:1;min-width:200px}
+.stock-alert{background:rgba(245,185,66,.08);border:1px solid rgba(245,185,66,.4);color:var(--warn)}
+.stock-alert>div{flex:1;min-width:200px}
+.stock-alert b{display:block;color:var(--text)}
+.stock-alert span{color:var(--text-2)}
+.attendance-numbers{border-top-color:var(--navy-3);grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:12px}
+.attendance-numbers strong{font-size:28px}
+.attendance-note{margin:0 0 24px}
+
+/* ---------- Agenda ---------- */
+.agenda-toolbar{align-items:flex-end}
+.segmented{display:inline-flex;border:1px solid var(--line-input);border-radius:10px;overflow:hidden;background:var(--bg-input)}
+.segmented>button{min-height:42px;padding:8px 14px;border:0;background:none;color:var(--text-2);font-size:12px;font-weight:650}
+.segmented>button+button{border-left:1px solid var(--line-input)}
+.segmented>button:hover{color:var(--text)}
+.segmented>button.active{background:var(--navy-3);color:#fff}
+.date-stepper{display:flex;align-items:center;gap:4px}
+.date-stepper input{min-width:150px}
+.agenda-count{margin:0 0 12px}
+.agenda-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start}
+.agenda-card{display:grid;gap:5px;padding:14px;margin-bottom:10px;background:var(--bg-surface);border:1px solid var(--line-surface);border-radius:10px}
+.agenda-card .mono{color:var(--lime);font-size:12px}
+.agenda-card strong{font-size:13px}
+.agenda-card .row-actions{margin-top:6px}
+
+/* ---------- Settings tabs ---------- */
+.settings-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 20px;border-bottom:1px solid var(--line-chrome)}
+.settings-tabs>button{position:relative;min-height:42px;padding:8px 14px;border:0;background:none;color:var(--text-2);font-size:12.5px;font-weight:650}
+.settings-tabs>button:hover{color:var(--text)}
+.settings-tabs>button.active{color:var(--text)}
+.settings-tabs>button.active:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--lime)}
+
+/* ---------- Master panel ---------- */
+.module-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin:20px 0 0;padding:14px;border:1px solid var(--line-input);border-radius:10px;background:var(--bg-input)}
+.module-picker legend{padding:0 6px;font-size:12px;font-weight:650;color:var(--text)}
+.module-picker label{display:flex;align-items:center;gap:8px;font-size:12.5px}
+code.mono{padding:2px 6px;border-radius:6px;background:var(--bg-input);overflow-wrap:anywhere}
+
 /* ---------- Responsive ---------- */
 @media(max-width:1380px){
   .inbox{grid-template-columns:300px minmax(0,1fr)}
@@ -270,6 +338,12 @@ dialog>header{border-bottom-color:var(--line-surface)}
   .top-user>div{display:none}
 }
 @media(max-width:767px){
+  .attendance-numbers{grid-template-columns:1fr 1fr}
+  .attendance-numbers>div,.attendance-numbers>div:first-child,.attendance-numbers>div:last-child{grid-column:auto;padding:16px 14px;border:0;border-bottom:1px solid var(--line-surface)}
+  .agenda-board{grid-template-columns:1fr}
+  .date-stepper input{min-width:0;flex:1}
+  .notify-panel{position:fixed;left:12px;right:12px;top:68px;width:auto}
+  .settings-tabs>button{flex:1 1 auto}
   .subnav{flex-direction:column;align-items:stretch}
   .subnav-actions .button{width:100%}
   .inbox{display:block;gap:0}
