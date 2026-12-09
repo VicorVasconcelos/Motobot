@@ -10,6 +10,7 @@ import {id,now} from './db.js';
 import {createCore,serviceSchema,partSchema,orderStatuses,localClock,timeLabel,statusLabels} from './core.js';
 import {createAuth,equalSecret,hashToken,hashPassword,isKodex} from './auth.js';
 import {createMailer} from './mailer.js';
+import {kodexContact} from './contact.js';
 import {renderPresentation} from './presentation.js';
 import {businessSchema,segmentOptions} from './segments.js';
 import {attendanceSummary} from './attendance.js';
@@ -27,8 +28,8 @@ export function createApp(store,options={}){
   const {one,all,run}=store;const management=auth.allow('admin','manager'),front=auth.allow('admin','manager','attendant'),inventory=auth.allow('admin','manager','stock'),admin=auth.allow('admin'),kodex=auth.kodex;
   app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
   app.use(express.json({limit:'256kb'}));app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin);
-  const limited=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos.'}});
-  const consentLimited=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:'Muitas tentativas. Aguarde alguns minutos.'});
+  const limited=rateLimit({validate:{creationStack:false},windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos.'}});
+  const consentLimited=rateLimit({validate:{creationStack:false},windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:'Muitas tentativas. Aguarde alguns minutos.'});
   const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
   app.get('/apresentacao',consentLimited,(req,res)=>{res.set('Cache-Control','no-store').type('html').send(renderPresentation({settings:store.publicSettings(),services:all('SELECT name,duration,price FROM services WHERE active=1 ORDER BY name')}));});
@@ -39,7 +40,7 @@ export function createApp(store,options={}){
   app.post('/consent/:token/decline',consentLimited,(req,res,next)=>{try{privacy.decline(req.params.token);res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('declined',store.settings()));}catch(e){next(e);}});
   app.get('/api/health',(_,res)=>res.json({ok:true,service:'motobot'}));
   const mailer=options.mailer||createMailer();
-  app.get('/api/session',(req,res)=>res.json({user:auth.user(req),setupNeeded:!one('SELECT id FROM users LIMIT 1'),recovery:mailer.configured}));
+  app.get('/api/session',(req,res)=>res.json({user:auth.user(req),setupNeeded:!one('SELECT id FROM users LIMIT 1'),recovery:mailer.configured,signupUrl:options.signupUrl||null,contact:kodexContact()}));
   // Recovery never reveals whether an e-mail exists; the token is single-use, hashed at rest and expires in 30 minutes.
   app.post('/api/password/forgot',limited,wrap(async(req)=>{const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():'';if(mailer.configured&&/^\S+@\S+\.\S+$/.test(email)&&email.length<=254){const u=one('SELECT id,name,email FROM users WHERE email=? AND active=1',email);if(u){const raw=randomBytes(32).toString('hex');run('DELETE FROM password_resets WHERE user_id=? OR expires_at<?',u.id,now());run('INSERT INTO password_resets VALUES(?,?,?)',hashToken(raw),u.id,new Date(Date.now()+30*60000).toISOString());const base=(process.env.PUBLIC_URL?new URL(process.env.PUBLIC_URL).origin:`${req.protocol}://${req.get('host')}`)+req.baseUrl;try{await mailer.send({to:u.email,subject:'Redefinição de senha — MotoBot',text:`Olá, ${u.name}!\n\nPara criar uma nova senha, abra o link abaixo (válido por 30 minutos):\n${base}/#reset=${raw}\n\nSe você não pediu a redefinição, ignore esta mensagem.`});}catch(e){console.error('Falha ao enviar e-mail de recuperação:',e.message);}}}return {ok:true};}));
   app.post('/api/password/reset',limited,wrap(req=>{const raw=req.body.token;if(typeof raw!=='string'||!/^[a-f0-9]{64}$/.test(raw))throw Error('Link inválido ou expirado.');const row=one('SELECT * FROM password_resets WHERE hash=? AND expires_at>?',hashToken(raw),now());if(!row)throw Error('Link inválido ou expirado.');const hash=hashPassword(req.body.password);store.transaction(()=>{run('UPDATE users SET password_hash=? WHERE id=?',hash,row.user_id);run('DELETE FROM password_resets WHERE user_id=?',row.user_id);run('DELETE FROM sessions WHERE user_id=?',row.user_id);store.audit(row.user_id,'password_reset');});return {ok:true};}));

@@ -161,3 +161,56 @@ test('the legacy workshop database is migrated additively and keeps its data',t=
     assert.equal(second.masterStore.one("SELECT segment FROM workshops WHERE id='legacy'").segment,'oficina');
   });
 });
+
+test('open signup creates an isolated workshop with a trial, logs the owner in and blocks bots and weak passwords',async t=>{
+  const dir=tmp('motobot-signup-'),platform=createPlatform(dir,{noAutoStart:true,env:{SIGNUP_TRIAL_DAYS:'7'}}),server=await listen(platform.app);
+  t.after(async()=>{await server.close();await platform.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const send=body=>fetch(server.base+'/cadastro',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});
+  const form={company:'Moto Peças São João',name:'João',email:'joao@oficina.test',password:'senha-bem-longa-1'};
+
+  const page=await fetch(server.base+'/cadastro');
+  assert.equal(page.status,200);
+  const html=await page.text();
+  assert.ok(html.includes('(61) 9-8277-5972')&&html.includes('instagram.com/kodexsoftwarehouse'));
+
+  assert.equal((await send({...form,password:'curta'})).status,400);
+  assert.equal((await send({...form,website:'http://spam'})).status,400);
+  assert.equal(platform.masterStore.all("SELECT id FROM workshops WHERE id<>'legacy'").length,0);
+
+  const ok=await send(form);
+  assert.equal(ok.status,303);
+  assert.equal(ok.headers.get('location'),'/w/moto-pecas-sao-joao/');
+  const cookie=ok.headers.get('set-cookie').split(';')[0];
+  const session=await (await fetch(server.base+'/w/moto-pecas-sao-joao/api/session',{headers:{Cookie:cookie}})).json();
+  assert.equal(session.user.email,'joao@oficina.test');
+  assert.equal(session.user.role,'admin');
+  assert.equal(session.signupUrl,null);
+
+  const w=platform.masterStore.one("SELECT * FROM workshops WHERE slug='moto-pecas-sao-joao'");
+  assert.equal(w.plan_name,'Teste gratuito');
+  assert.ok(w.trial_ends_on>w.joined_on);
+  assert.ok(!JSON.parse(w.modules_json).includes('whatsapp'));
+
+  const again=await send(form);
+  assert.equal(again.status,303);
+  assert.notEqual(again.headers.get('location'),'/w/moto-pecas-sao-joao/');
+  assert.equal(platform.masterStore.all("SELECT id FROM workshops WHERE id<>'legacy'").length,2);
+});
+
+test('signup can be disabled and the SMTP mailer is configured only with every setting',async t=>{
+  const dir=tmp('motobot-signup-off-'),platform=createPlatform(dir,{noAutoStart:true,env:{SIGNUP_ENABLED:'false'}}),server=await listen(platform.app);
+  t.after(async()=>{await server.close();await platform.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const response=await fetch(server.base+'/cadastro',{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({company:'X Oficina',name:'Ana',email:'a@b.co',password:'senha-bem-longa-1'})});
+  assert.notEqual(response.status,303);
+  assert.equal(platform.masterStore.all("SELECT id FROM workshops WHERE id<>'legacy'").length,0);
+
+  const {createMailer}=await import('../server/mailer.js');
+  const calls=[],factory=options=>{calls.push(options);return {sendMail:async m=>{calls.push(m);}};};
+  assert.equal(createMailer({SMTP_HOST:'smtp.gmail.com',SMTP_USER:'u@gmail.com',MAIL_FROM:'u@gmail.com'},fetch,factory).configured,false);
+  const mailer=createMailer({SMTP_HOST:'smtp.gmail.com',SMTP_USER:'u@gmail.com',SMTP_PASS:'abcd efgh ijkl mnop',MAIL_FROM:'MotoBot <u@gmail.com>'},fetch,factory);
+  assert.equal(mailer.configured,true);
+  await mailer.send({to:'x@y.co',subject:'Oi',text:'Olá'});
+  assert.equal(calls[0].port,465);
+  assert.equal(calls[0].secure,true);
+  assert.equal(calls[1].to,'x@y.co');
+});

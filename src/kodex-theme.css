@@ -353,3 +353,5 @@ code.mono{padding:2px 6px;border-radius:6px;background:var(--bg-input);overflow-
 }
 .auth-done{background:rgba(118,214,0,.12);border:1px solid rgba(118,214,0,.4);border-radius:10px;padding:10px 12px;color:#F2F4F7}
 .auth-card .text-button{margin-top:12px}
+.auth-signup{display:block;text-align:center;color:#76D600}
+.auth-contact{display:block;font-size:.85rem}.auth-contact a{color:#76D600}
