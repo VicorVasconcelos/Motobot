@@ -154,7 +154,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(growth&&hasFeature('maintenance')&&/oleo/.test(n)&&/(proxim|quando|data|vence|prazo)/.test(n))return {text:growth.oilAnswer(c.customer_id),engine:'histórico de manutenção'};
     const stageModule=['service','vehicle','newVehicle','day','time','confirm'].includes(s.stage)?(s.purpose==='quote'?'workshop':'agenda'):s.stage==='quoteDescription'?'workshop':null;
     const requestModule=stageModule||(!s.stage&&/^(1|4|5|agendar|agendamento|agendamento de atendimento|manutencao|manutencao ou revisao|revisao|lavagem|agenda|reagendar|cancelar ag)/.test(cmd)?'agenda':!s.stage&&/^(2|7|orcamento|orcamento de servicos|status|aprovar|recusar)/.test(cmd)?'workshop':!s.stage&&/^(pecas|reservar)/.test(cmd)?'stock':null);
-    if(requestModule&&!hasFeature(requestModule))return {text:'Este recurso não está disponível nesta oficina. Envie ATENDENTE para falar com a equipe.',engine:'plano da oficina'};
+    if(requestModule&&!hasFeature(requestModule))return {text:'Esta função não está disponível nesta oficina. Envie ATENDENTE para falar com a equipe.',engine:'plano da oficina'};
     const onboarding=await registration.handle(c,raw,s);
     if(onboarding){
       if(onboarding.vehicleId&&onboarding.resumeState)onboarding.text+='\n\n'+afterVehicle(c,onboarding.resumeState,onboarding.vehicleId);

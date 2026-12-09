@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {auditLabel,auditActor,groupAudit} from '../src/auditLabels.js';
+import {labelNames,UNNAMED_LABEL,isUnnamed} from '../src/names.js';
+import {renderSignup,signupHeaders} from '../server/signup.js';
+
+const serverDir=path.resolve('server');
+
+test('every audit event the server can write has a plain-language label',()=>{
+  const codes=new Set();
+  for(const file of fs.readdirSync(serverDir).filter(f=>f.endsWith('.js'))){
+    const source=fs.readFileSync(path.join(serverDir,file),'utf8');
+    for(const m of source.matchAll(/audit\((?:req|actor|userId|row\.user_id|u\.id|'[a-z]+'|[a-zA-Z.]+),\s*(?:[a-z]+\?\s*)?'([a-z_]+)'/g))codes.add(m[1]);
+    for(const m of source.matchAll(/audit\([^)]*?,\s*'([a-z_]+_(?:by_console|failed|unresolved|fallback))'/g))codes.add(m[1]);
+  }
+  codes.delete('appointment_');codes.delete('order_');codes.delete('assistant_');
+  const missing=[...codes].filter(code=>auditLabel(code)==='Evento do sistema');
+  assert.deepEqual(missing,[],'eventos sem tradução: '+missing.join(', '));
+  assert.equal(auditLabel('whatsapp_phone_unresolved'),'Número de WhatsApp não identificado');
+  assert.equal(auditLabel('user_deleted_by_console'),'Usuário removido pelo painel do servidor');
+  assert.equal(auditLabel('order_ready'),'Ordem de serviço: Pronta para retirada');
+  assert.equal(auditLabel('algo_novo'),'Evento do sistema');
+});
+
+test('repeated audit events collapse into one row with a counter, keeping the original codes',()=>{
+  const rows=[
+    {id:'5',action:'whatsapp_phone_unresolved',actor:'system',created_at:'2026-12-09T12:00:00Z'},
+    {id:'4',action:'whatsapp_phone_unresolved',actor:'system',created_at:'2026-12-09T11:00:00Z'},
+    {id:'3',action:'whatsapp_phone_unresolved',actor:'system',created_at:'2026-12-09T10:00:00Z'},
+    {id:'2',action:'settings_saved',actor:'u1',created_at:'2026-12-09T09:00:00Z'},
+    {id:'1',action:'whatsapp_phone_unresolved',actor:'system',created_at:'2026-12-09T08:00:00Z'}
+  ];
+  const groups=groupAudit(rows);
+  assert.deepEqual(groups.map(g=>[g.action,g.count]),[['whatsapp_phone_unresolved',3],['settings_saved',1],['whatsapp_phone_unresolved',1]]);
+  assert.equal(groups[0].since,'2026-12-09T10:00:00Z');
+  assert.equal(auditActor('u1',[{id:'u1',name:'Ana'}]),'Ana');
+  assert.equal(auditActor('system'),'Sistema');
+  assert.equal(auditActor('customer:abc'),'Cliente');
+});
+
+test('customers stored with their phone as name are shown as "Cliente sem nome" everywhere',()=>{
+  assert.equal(isUnnamed('5561982775972'),true);
+  assert.equal(isUnnamed('+55 (61) 98277-5972'),true);
+  assert.equal(isUnnamed('Cliente Real'),false);
+  assert.equal(isUnnamed('Moto 125'),false);
+  const state={customers:[{id:'a',name:'5561982775972',phone:'5561982775972'},{id:'b',name:'Maria Souza',phone:'5511999999999'}],
+    appointments:[{id:'1',customer_id:'a',customer:'5561982775972'},{id:'2',customer_id:'b',customer:'Maria Souza'}],
+    conversations:[{id:'c1',customer_id:'a',customer:'5561982775972',phone:'5561982775972'}],modules:['inbox']};
+  const out=labelNames(state);
+  assert.equal(out.customers[0].name,UNNAMED_LABEL);
+  assert.equal(out.customers[0].phone,'5561982775972','o telefone continua como dado secundário');
+  assert.equal(out.customers[1].name,'Maria Souza');
+  assert.equal(out.appointments[0].customer,UNNAMED_LABEL);
+  assert.equal(out.appointments[1].customer,'Maria Souza');
+  assert.equal(out.conversations[0].customer,UNNAMED_LABEL);
+  assert.deepEqual(out.modules,['inbox']);
+  assert.equal(state.customers[0].name,'5561982775972','o dado original não é alterado');
+});
+
+test('the public signup page allows only its own theme script and offers a single theme button',()=>{
+  const html=renderSignup({trialDays:7}),csp=signupHeaders['Content-Security-Policy'];
+  const script=/<script>([\s\S]*?)<\/script>/.exec(html)[1];
+  assert.ok(csp.includes(`'sha256-${createHash('sha256').update(script).digest('base64')}'`),'o hash da política deve ser o do script embutido');
+  assert.equal([...html.matchAll(/<script/g)].length,1);
+  assert.equal([...html.matchAll(/id="theme-toggle"/g)].length,1);
+  assert.ok(html.includes('data-theme="dark"'),'o tema padrão é escuro');
+  assert.ok(html.includes(':root[data-theme="light"]'));
+  assert.ok(!/default-src (?!'none')/.test(csp));
+});

@@ -1,0 +1,102 @@
+import {labels} from './api.js';
+
+// Plain-language names for the audit trail. The technical code is kept as a detail, never lost.
+const LABELS={
+  ai_reply_failed:'A assistente não conseguiu responder uma mensagem',
+  appointment_saved:'Agendamento salvo',
+  appointment_cancelled:'Agendamento cancelado',
+  appointment_completed:'Agendamento concluído',
+  appointment_no_show:'Cliente não compareceu ao agendamento',
+  bot_created:'Bot criado',
+  bot_updated:'Bot atualizado',
+  bot_key_created:'Chave de API de bot gerada',
+  bot_key_rotated:'Chave de API de bot rotacionada',
+  bot_key_revoked:'Chave de API de bot revogada',
+  bot_settings_changed_by_master:'Configuração do bot alterada pelo painel mestre',
+  bot_resumed:'Atendimento automático retomado',
+  human_takeover:'Conversa assumida pela equipe',
+  business_export:'Dados da oficina exportados',
+  campaign_cancelled:'Campanha cancelada',
+  campaign_confirmed:'Campanha confirmada para envio',
+  campaign_draft_created:'Rascunho de campanha criado',
+  contact_preferences_changed:'Preferências de contato do cliente alteradas',
+  customer_memory_approved:'Memória do cliente aprovada',
+  customer_memory_rejected:'Memória do cliente recusada',
+  customer_memory_cleared:'Memória do cliente apagada',
+  learning_lesson_deleted:'Aprendizado da assistente removido',
+  workshop_knowledge_deleted:'Conhecimento da oficina removido',
+  database_backup:'Cópia de segurança gerada',
+  demo_loaded:'Dados de demonstração carregados',
+  google_calendar_connected:'Google Calendar conectado',
+  google_calendar_configured:'Google Calendar configurado',
+  google_calendar_disconnected:'Google Calendar desconectado',
+  google_sync_failed:'Falha ao sincronizar com o Google Calendar',
+  media_receive_failed:'Não foi possível receber um arquivo enviado pelo cliente',
+  oil_change_recorded:'Troca de óleo registrada',
+  part_saved:'Peça de estoque salva',
+  payment_recorded:'Pagamento registrado',
+  pillar_report_failed:'Falha ao enviar o relatório para a central',
+  plan_created:'Plano criado',
+  plan_updated:'Plano atualizado',
+  platform_activated:'Painel mestre ativado',
+  platform_charge_created:'Cobrança lançada',
+  platform_receipt_recorded:'Recebimento registrado',
+  platform_billing_link_created:'Link de cobrança gerado',
+  privacy_consent_link_sent:'Link de consentimento enviado ao cliente',
+  quote_saved:'Orçamento salvo',
+  quote_sent:'Orçamento enviado ao cliente',
+  registration_extraction_failed:'Não foi possível ler o cadastro enviado pelo cliente',
+  reservation_cancelled:'Reserva de peça cancelada',
+  resource_saved:'Tipo de agendamento configurado',
+  service_saved:'Serviço salvo',
+  scheduler_failed:'Falha em uma rotina automática',
+  workshop_scheduler_failed:'Falha em uma rotina automática da empresa',
+  settings_saved:'Configurações salvas',
+  setup_completed:'Primeiro acesso concluído (administrador criado)',
+  user_created:'Usuário criado',
+  user_access_changed:'Acesso de usuário alterado',
+  user_created_by_console:'Usuário criado pelo servidor',
+  user_deleted_by_console:'Usuário removido pelo painel do servidor',
+  user_email_changed_by_console:'E-mail de usuário alterado pelo servidor',
+  password_reset:'Senha redefinida',
+  whatsapp_start:'WhatsApp: conexão iniciada',
+  whatsapp_restart:'WhatsApp: conexão reiniciada',
+  whatsapp_disconnect:'WhatsApp desconectado',
+  whatsapp_init_failed:'WhatsApp: falha ao preparar a conexão',
+  whatsapp_start_failed:'WhatsApp: falha ao conectar',
+  whatsapp_restore_failed:'WhatsApp: não foi possível restaurar a sessão salva',
+  whatsapp_receive_failed:'WhatsApp: falha ao receber uma mensagem',
+  whatsapp_phone_unresolved:'Número de WhatsApp não identificado',
+  whatsapp_message_id_unresolved:'WhatsApp: mensagem sem identificador',
+  whatsapp_contact_fallback:'WhatsApp: contato identificado por método alternativo',
+  workshop_created:'Empresa criada',
+  workshop_updated:'Empresa atualizada',
+  workshop_activation_viewed:'Código de ativação da empresa consultado',
+  workshop_self_signup:'Empresa criada pelo cadastro aberto'
+};
+
+export function auditLabel(action){
+  if(LABELS[action])return LABELS[action];
+  if(action?.startsWith('order_'))return 'Ordem de serviço: '+(labels[action.slice(6)]||action.slice(6));
+  if(action?.startsWith('assistant_'))return 'A assistente executou uma ação para o cliente';
+  return 'Evento do sistema';
+}
+
+export function auditActor(actor,users=[]){
+  if(!actor)return 'Sistema';
+  if(actor==='system')return 'Sistema';
+  if(actor==='setup')return 'Instalação';
+  if(actor.startsWith('customer:'))return 'Cliente';
+  return users.find(u=>u.id===actor)?.name||'Usuário removido';
+}
+
+// Consecutive identical events by the same actor collapse into one row with a counter.
+export function groupAudit(rows){
+  const groups=[];
+  for(const row of rows){
+    const last=groups[groups.length-1];
+    if(last&&last.action===row.action&&last.actor===row.actor)last.count+=1,last.since=row.created_at;
+    else groups.push({...row,count:1,since:row.created_at});
+  }
+  return groups;
+}

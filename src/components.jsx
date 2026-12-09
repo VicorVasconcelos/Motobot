@@ -2,8 +2,9 @@ import React,{useEffect,useId,useRef,useState} from 'react';
 import {X,ArrowUpRight,Inbox,Eye,EyeOff,AlertCircle,CheckCircle2} from 'lucide-react';
 import {m} from 'motion/react';
 import {labels} from './api';
-export function Button({children,secondary=false,small=false,busy=false,disabled=false,className='',...props}){
-  return <button className={`button ${secondary?'secondary':''} ${small?'small':''} ${className}`} disabled={busy||disabled} aria-busy={busy||undefined} {...props}>{busy&&<span className="busy-dots" aria-hidden="true"><i/><i/><i/></span>}{children}</button>;
+export function Button({children,secondary=false,small=false,busy=false,disabled=false,reason='',className='',...props}){
+  const reasonId=useId(),why=disabled&&!busy&&reason?reason:undefined;
+  return <button className={`button ${secondary?'secondary':''} ${small?'small':''} ${className}`} disabled={busy||disabled} aria-busy={busy||undefined} title={why||props.title} aria-describedby={why?reasonId:props['aria-describedby']} {...props}>{busy&&<span className="busy-dots" aria-hidden="true"><i/><i/><i/></span>}{children}{why&&<span id={reasonId} className="sr-only">{why}</span>}</button>;
 }
 export function Badge({value,children}){return <span className={`badge b-${value}`}><i aria-hidden="true"/>{children||labels[value]||value}</span>;}
 export function Demo({value}){return value?<span className="demo-tag">Demonstração</span>:null;}

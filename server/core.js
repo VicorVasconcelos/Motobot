@@ -32,7 +32,7 @@ export const statusLabels={waiting:'Aguardando execução',in_progress:'Em execu
 
 export function createCore(store) {
   const {one,all,run,transaction}=store;
-  function required(table,key) { const allowed=['customers','vehicles','services','quotes','orders','parts','resources','conversations','appointments']; if(!allowed.includes(table))throw Error('Recurso inválido.'); const row=one(`SELECT * FROM ${table} WHERE id=?`,key); if(!row)throw Error('Registro não encontrado.'); return row; }
+  function required(table,key) { const allowed=['customers','vehicles','services','quotes','orders','parts','resources','conversations','appointments']; if(!allowed.includes(table))throw Error('Registro inválido.'); const row=one(`SELECT * FROM ${table} WHERE id=?`,key); if(!row)throw Error('Registro não encontrado.'); return row; }
   function createCustomer(input) { const p=customerSchema.parse(input); const row={id:id(),...p,is_demo:Number(p.is_demo),created_at:now()}; run('INSERT INTO customers VALUES(?,?,?,?,?,?)',row.id,row.name,row.phone,row.notes,row.is_demo,row.created_at); return row; }
   function createVehicle(input) { const p=vehicleSchema.parse(input); required('customers',p.customer_id); const plate=normalizePlate(p.plate);
     if(one('SELECT COUNT(*) AS n FROM vehicles WHERE customer_id=?',p.customer_id).n>=MAX_VEHICLES_PER_CUSTOMER)throw Error(`Cada cliente pode ter até ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas.`);
