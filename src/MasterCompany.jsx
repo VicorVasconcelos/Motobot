@@ -1,14 +1,21 @@
-import React,{useCallback,useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {Bot,Copy,KeyRound,Plug,RefreshCw,Plus} from 'lucide-react';
-import {Badge,Button,Empty,Form,Option,Panel,Table} from './components';
+import {Badge,Button,ConfirmAction,Empty,Form,Option,Panel,Table} from './components';
 import {api,brl,date,stamp} from './api';
-import {masterPath} from './masterRoutes';
+import {masterPath,seg} from './masterRoutes';
+import {safeUrl} from './safeUrl';
 import {KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,WorkshopForm} from './MasterForms';
 
 const DIRECTION_LABELS={both:'Nos dois sentidos',to_google:'Somente do MotoBot para o Google',from_google:'Somente do Google para o MotoBot'};
 
-export function Link({to,go,children,...props}){
-  return <a href={to} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.button!==0)return;e.preventDefault();go(to);}} {...props}>{children}</a>;
+// Router link: a plain <a href> (new tab, copy link) that navigates in-app only on a normal left click.
+export function Link({to,go,children,onClick,target,download,...props}){
+  function click(e){
+    onClick?.(e);
+    if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||(target&&target!=='_self')||download!==undefined)return;
+    e.preventDefault();go(to);
+  }
+  return <a href={to} target={target} download={download} onClick={click} {...props}>{children}</a>;
 }
 
 function Tabs({id,tab,go}){
@@ -16,28 +23,51 @@ function Tabs({id,tab,go}){
   return <nav className="settings-tabs" aria-label="Seções da empresa">{items.map(([key,label,to])=><Link key={key} to={to} go={go} className={key===tab?'active':''} aria-current={key===tab?'page':undefined}>{label}</Link>)}</nav>;
 }
 
-function useDetail(id){
-  const [detail,setDetail]=useState(null),[error,setError]=useState('');
-  const reload=useCallback(()=>api('/workshops/'+id).then(d=>{setDetail(d);setError('');}).catch(e=>setError(e.message)),[id]);
-  useEffect(()=>{setDetail(null);reload();},[reload]);
+// Loads the company and reloads it whenever `version` changes (the panel bumps it after every action and
+// every refresh). A failed reload keeps the last good data; the error is shown next to it.
+function useDetail(id,version){
+  const [detail,setDetail]=useState(null),[error,setError]=useState(''),latest=useRef(0);
+  const reload=useCallback(()=>{
+    const mine=++latest.current;
+    return api('/workshops/'+seg(id)).then(d=>{if(mine===latest.current){setDetail(d);setError('');}}).catch(e=>{if(mine===latest.current)setError(e.message);});
+  },[id]);
+  useEffect(()=>{setDetail(null);setError('');},[id]);
+  useEffect(()=>{reload();},[reload,version]);
   return {detail,error,reload};
 }
 
-// Shows the plain key exactly once, in a modal that exists only while this component is mounted.
-function KeyReveal({secret}){
-  const [copied,setCopied]=useState(false);
+function LoadError({message,retry}){
+  return <div role="alert" className="error load-error"><span>{message}</span><Button small secondary onClick={retry}><RefreshCw size={15}/> Tentar novamente</Button></div>;
+}
+
+const Banner=({error,retry})=>error?<LoadError message={error} retry={retry}/>:null;
+
+// Shows the plain key exactly once. The key lives only in this dialog's props: closing the dialog (or leaving
+// the route, or losing the session) drops it, and the server never returns it again.
+function KeyReveal({secret,onDone}){
+  const [copied,setCopied]=useState(false),[failed,setFailed]=useState(false),code=useRef(null);
+  function selectKey(){
+    const selection=window.getSelection?.();
+    if(!selection||!code.current)return;
+    const range=document.createRange();range.selectNodeContents(code.current);selection.removeAllRanges();selection.addRange(range);
+  }
+  async function copy(){
+    try{await navigator.clipboard.writeText(secret);setCopied(true);setFailed(false);}
+    catch{setCopied(false);setFailed(true);selectKey();}
+  }
   return <>
     <p role="alert" className="key-warning"><b>Copie agora.</b> Esta chave não será exibida novamente. Depois só ficam o prefixo e os últimos caracteres.</p>
-    <p><code className="mono key-secret" data-testid="api-key-once">{secret}</code></p>
-    <div className="form-actions"><Button onClick={async()=>{try{await navigator.clipboard.writeText(secret);setCopied(true);}catch{setCopied(false);}}}><Copy size={16}/> {copied?'Copiado':'Copiar chave'}</Button></div>
+    <p><code ref={code} className="mono key-secret" data-testid="api-key-once">{secret}</code></p>
+    {failed&&<p role="alert" className="error">Não foi possível copiar automaticamente. A chave está selecionada: copie manualmente (Ctrl+C) antes de fechar.</p>}
+    <p role="status" className="sr-only">{copied?'Chave copiada.':''}</p>
+    <div className="form-actions"><Button secondary onClick={onDone}>Já copiei</Button><Button data-autofocus onClick={copy}><Copy size={16}/> {copied?'Copiado':'Copiar chave'}</Button></div>
   </>;
 }
 
-function SummaryTab({detail,ctx,reload}){
+function SummaryTab({detail,ctx}){
   const {data,act,setModal,openCharge}=ctx,w=detail.workshop,life=LIFECYCLE[w.lifecycle]||LIFECYCLE.active;
-  const run=(fn,message,close)=>act(fn,message,close).then(r=>{reload();return r;});
-  function edit(){setModal({title:'Editar '+w.name,body:<WorkshopForm data={data} workshop={w} onSubmit={v=>run(()=>api('/workshops/'+w.id,v,'PATCH'),'Empresa atualizada')}/>});}
-  function activation(){act(()=>api('/workshops/'+w.id+'/activation'),'',false).then(a=>setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para criar o administrador.</p><p><b>Link:</b> <a href={a.url} target="_blank" rel="noreferrer">{location.origin+a.url}</a></p><p><b>Código:</b> <code className="mono">{a.token}</code></p></>})).catch(()=>{});}
+  function edit(){setModal({title:'Editar '+w.name,body:data=><WorkshopForm data={data} workshop={w} onSubmit={v=>act(()=>api('/workshops/'+seg(w.id),v,'PATCH'),'Empresa atualizada')}/>});}
+  function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para criar o administrador.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
   return <>
     <Panel title="Plano e acesso" detail="O plano vem do catálogo e define valor, módulos, teste e limites." action={<div className="row-actions"><Button small secondary onClick={edit}>Editar empresa</Button>{w.id!=='legacy'&&<Button small secondary onClick={activation}>Código de ativação</Button>}</div>}>
       <dl className="detail-list">
@@ -57,25 +87,32 @@ function SummaryTab({detail,ctx,reload}){
   </>;
 }
 
+// Creating a bot sends only name, provider, model, reply scope and test phone; the key, the rules and the
+// switches are set when editing the bot, so the create form does not offer fields that would be discarded.
 function BotForm({bot,onSubmit}){
   const fields=[
     {key:'name',label:'Nome do bot'},
     {key:'provider',label:'Provedor de IA',options:Object.entries(PROVIDER_LABELS).map(([v,l])=>Option(v,l))},
     {key:'model',label:'Modelo',required:false,hint:'Use um modelo de conversa. Classificadores e embeddings são recusados.'},
-    {key:'provider_key',label:'Chave do provedor',type:'password',required:false,autoComplete:'off',hint:bot?.is_primary?'Deixe vazio para manter a atual. Ela é guardada criptografada e nunca é exibida.':'Só o bot principal usa a chave no atendimento.'},
-    {key:'personality',label:'Regras e personalidade da assistente',type:'textarea',required:false},
-    {key:'ai_enabled',label:'IA ativada',type:'checkbox'},
-    {key:'auto_reply',label:'Resposta automática ligada',type:'checkbox'},
+    ...(bot?[
+      {key:'provider_key',label:'Chave do provedor',type:'password',required:false,autoComplete:'off',hint:bot.is_primary?'Deixe vazio para manter a atual. Ela é guardada criptografada e nunca é exibida.':'Só o bot principal usa a chave no atendimento.'},
+      {key:'personality',label:'Regras e personalidade da assistente',type:'textarea',required:false},
+      {key:'ai_enabled',label:'IA ativada',type:'checkbox'},
+      {key:'auto_reply',label:'Resposta automática ligada',type:'checkbox'}
+    ]:[]),
     {key:'reply_scope',label:'Escopo da resposta automática',options:[Option('test','Somente o número de teste'),Option('all','Todos os clientes')]},
     {key:'test_phone',label:'Telefone de teste (DDI + DDD)',required:false,placeholder:'5561999999999'}
   ];
   return <Form initial={bot||{provider:'anthropic',reply_scope:'test'}} fields={fields} label={bot?'Salvar bot':'Criar bot'} onSubmit={onSubmit}/>;
 }
 
-function BotsTab({detail,ctx,reload}){
+function BotsTab({detail,ctx}){
   const {act,setModal,go}=ctx,w=detail.workshop;
-  const run=(fn,message)=>act(fn,message).then(r=>{reload();return r;});
-  const open=bot=>setModal({title:bot?'Configurar '+bot.name:'Novo bot',body:<BotForm bot={bot} onSubmit={v=>run(()=>bot?api(`/workshops/${w.id}/bots/${bot.id}`,v,'PATCH'):api(`/workshops/${w.id}/bots`,{name:v.name,provider:v.provider,model:v.model,reply_scope:v.reply_scope,test_phone:v.test_phone}),bot?'Bot atualizado':'Bot criado')}/>});
+  const open=bot=>setModal({title:bot?'Configurar '+bot.name:'Novo bot',body:<BotForm bot={bot} onSubmit={v=>{
+    if(!bot)return act(()=>api(`/workshops/${seg(w.id)}/bots`,{name:v.name,provider:v.provider,model:v.model,reply_scope:v.reply_scope,test_phone:v.test_phone}),'Bot criado');
+    const {provider_key,...rest}=v;
+    return act(()=>api(`/workshops/${seg(w.id)}/bots/${seg(bot.id)}`,provider_key?{...rest,provider_key}:rest,'PATCH'),'Bot atualizado');
+  }}/>});
   return <Panel title="Bots da empresa" detail="Provedor, modelo, regras e chaves de API de cada bot são definidos só aqui. O cliente nunca recebe esses dados." action={<Button small onClick={()=>open()}><Plus size={15}/> Novo bot</Button>}>
     <div className="bot-list">{detail.bots.map(bot=>{const active=bot.keys.filter(k=>k.status==='active').length;return <article className="bot-card" key={bot.id} aria-label={'Bot '+bot.name}>
       <header><Bot size={20}/><div><b>{bot.name}</b>{bot.is_primary&&<span className="demo-tag">Principal · responde no WhatsApp</span>}</div></header>
@@ -86,18 +123,21 @@ function BotsTab({detail,ctx,reload}){
 }
 
 export function KeysPage({id,botId,ctx}){
-  const {act,setModal,go}=ctx,{detail,error,reload}=useDetail(id);
-  if(error)return <p role="alert" className="error">{error}</p>;
-  if(!detail)return <p role="status">Carregando…</p>;
+  const {act,setModal,go}=ctx,{detail,error,reload}=useDetail(id,ctx.version);
+  if(!detail)return error?<LoadError message={error} retry={reload}/>:<p role="status">Carregando…</p>;
   const bot=detail.bots.find(b=>b.id===botId);
-  if(!bot)return <Empty title="Bot não encontrado">Volte para a lista de bots da empresa.</Empty>;
-  const reveal=(title,secret)=>setModal({title,body:<KeyReveal secret={secret}/>});
-  const issue=rotate=>act(()=>api(`/workshops/${id}/bots/${botId}/keys`,{rotate}),'',false).then(r=>{reload();reveal(rotate?'Nova chave (rotacionada)':'Chave gerada',r.key);}).catch(()=>{});
-  const askRotate=()=>setModal({title:'Rotacionar chave',body:<><p>Uma nova chave será gerada e <b>todas as chaves ativas deste bot serão revogadas na hora</b>. Integrações que usam a chave antiga deixam de funcionar.</p><div className="form-actions"><Button onClick={()=>{setModal(null);issue(true);}}>Rotacionar agora</Button></div></>});
-  const askRevoke=key=>setModal({title:'Revogar chave',body:<><p>A chave <code className="mono">{key.masked}</code> deixará de autenticar imediatamente. Não dá para desfazer.</p><div className="form-actions"><Button onClick={()=>act(()=>api(`/workshops/${id}/bots/${botId}/keys/${key.id}/revoke`,{}),'Chave revogada').then(reload).catch(()=>{})}>Revogar chave</Button></div></>});
+  if(!bot)return <><Banner error={error} retry={reload}/><Empty title="Bot não encontrado">Volte para a lista de bots da empresa.</Empty></>;
+  const keysPath=`/workshops/${seg(id)}/bots/${seg(botId)}/keys`;
+  const done=()=>setModal(null);
+  const reveal=(title,secret)=>setModal({title,locked:true,body:<KeyReveal secret={secret} onDone={done}/>});
+  // Resolves after the key is shown and rejects when the server refuses (the caller decides where to show it).
+  const issue=rotate=>act(()=>api(keysPath,{rotate}),'',false).then(r=>reveal(rotate?'Nova chave (rotacionada)':'Chave gerada',r.key));
+  const askRotate=()=>setModal({title:'Rotacionar chave',body:<ConfirmAction label="Rotacionar agora" onConfirm={()=>issue(true)}><p>Uma nova chave será gerada e <b>todas as chaves ativas deste bot serão revogadas na hora</b>. Integrações que usam a chave antiga deixam de funcionar.</p></ConfirmAction>});
+  const askRevoke=key=>setModal({title:'Revogar chave',body:<ConfirmAction label="Revogar chave" onConfirm={()=>act(()=>api(`${keysPath}/${seg(key.id)}/revoke`,{}),'Chave revogada')}><p>A chave <code className="mono">{key.masked}</code> deixará de autenticar imediatamente. Não dá para desfazer.</p></ConfirmAction>});
   return <>
+    <Banner error={error} retry={reload}/>
     <p><Link to={masterPath.bots(id)} go={go}>← Bots de {detail.workshop.name}</Link></p>
-    <Panel title={`Chaves de API · ${bot.name}`} detail="A chave completa aparece uma única vez, ao ser criada. Depois só o prefixo e os últimos caracteres." action={<div className="row-actions"><Button small onClick={()=>issue(false)}><Plus size={15}/> Gerar nova chave</Button><Button small secondary onClick={askRotate}><RefreshCw size={15}/> Rotacionar</Button></div>}>
+    <Panel title={`Chaves de API · ${bot.name}`} detail="A chave completa aparece uma única vez, ao ser criada. Depois só o prefixo e os últimos caracteres." action={<div className="row-actions"><Button small onClick={()=>issue(false).catch(()=>{})}><Plus size={15}/> Gerar nova chave</Button><Button small secondary onClick={askRotate}><RefreshCw size={15}/> Rotacionar</Button></div>}>
       {bot.keys.length?<Table rows={bot.keys} columns={[["Chave",k=><code className="mono">{k.masked}</code>],["Situação",k=><Badge value={k.status==='active'?'active':'failed'}>{k.status==='active'?'Ativa':'Revogada'}</Badge>],["Criada",k=><>{stamp(k.created_at)}<small>por {k.created_by}</small></>],["Último uso",k=>k.last_used_at?stamp(k.last_used_at):'Nunca usada'],["Ações",k=>k.status==='active'&&<Button small secondary onClick={()=>askRevoke(k)}>Revogar</Button>]]}/>:<Empty title="Nenhuma chave gerada">Gere uma chave para este bot autenticar integrações.</Empty>}
       <p className="muted">Uso: <code className="mono">GET {location.origin}/bot-api/{detail.workshop.slug}/{bot.id}/status</code> com o cabeçalho <code className="mono">Authorization: Bearer &lt;chave&gt;</code>.</p>
     </Panel>
@@ -105,21 +145,36 @@ export function KeysPage({id,botId,ctx}){
 }
 
 function IntegrationsTab({id,ctx}){
-  const {act,setModal,setToast}=ctx,[google,setGoogle]=useState(null),[calendars,setCalendars]=useState([]),[error,setError]=useState('');
-  const load=useCallback(async()=>{try{const g=await api(`/workshops/${id}/google`);setGoogle(g);setError('');if(g.connected)setCalendars((await api(`/workshops/${id}/google/calendars`).catch(()=>({calendars:[]}))).calendars);}catch(e){setError(e.message);}},[id]);
+  const {act,setModal,setToast}=ctx,[google,setGoogle]=useState(null),[calendars,setCalendars]=useState([]),[error,setError]=useState(''),[calendarsError,setCalendarsError]=useState(''),latest=useRef(0);
+  const load=useCallback(async()=>{
+    const mine=++latest.current;
+    try{
+      const g=await api(`/workshops/${seg(id)}/google`);
+      if(mine!==latest.current)return;
+      setGoogle(g);setError('');
+      if(!g.connected){setCalendars([]);setCalendarsError('');return;}
+      // A failed calendar list is reported, never turned into an empty list: the current calendar stays selectable.
+      try{const list=await api(`/workshops/${seg(id)}/google/calendars`);if(mine===latest.current){setCalendars(list.calendars||[]);setCalendarsError('');}}
+      catch(e){if(mine===latest.current)setCalendarsError(e.message);}
+    }catch(e){if(mine===latest.current)setError(e.message);}
+  },[id]);
   useEffect(()=>{load();},[load]);
-  useEffect(()=>{if(new URLSearchParams(location.search).get('google')==='conectado'){setToast('Conta Google conectada. Escolha o calendário e a direção.');history.replaceState(null,'',location.pathname);}},[setToast]);
-  if(error)return <p role="alert" className="error">{error}</p>;
-  if(!google)return <p role="status">Carregando…</p>;
-  const connect=()=>act(()=>api(`/workshops/${id}/google/connect`,{}),'',false).then(r=>{location.href=r.url;}).catch(()=>{});
-  const save=change=>act(()=>api(`/workshops/${id}/google`,change,'PATCH'),'Integração atualizada',false).then(load).catch(()=>{});
-  const sync=()=>act(()=>api(`/workshops/${id}/google/sync`,{}),'',false).then(r=>{setToast(`Sincronizado: ${r.pushed??0} enviados, ${r.pulled??0} recebidos${r.conflicts?`, ${r.conflicts} conflitos (valeu o MotoBot)`:''}.`);load();}).catch(()=>load());
-  const disconnect=()=>setModal({title:'Desconectar Google Calendar',body:<><p>O acesso é revogado e os vínculos entre agendamentos e eventos são apagados. Os eventos já criados no Google permanecem.</p><div className="form-actions"><Button onClick={()=>act(()=>api(`/workshops/${id}/google/disconnect`,{}),'Google Calendar desconectado').then(load).catch(()=>{})}>Desconectar</Button></div></>});
+  if(!google)return error?<LoadError message={error} retry={load}/>:<p role="status">Carregando…</p>;
+  const connect=()=>act(()=>api(`/workshops/${seg(id)}/google/connect`,{}),'',false).then(r=>{
+    const url=safeUrl(r.url,{allowRelative:false});
+    if(!url){setToast({message:'O servidor devolveu um endereço de autorização inválido. A conexão com o Google não foi aberta.',tone:'error'});return;}
+    location.href=url;
+  }).catch(()=>{});
+  const save=change=>act(()=>api(`/workshops/${seg(id)}/google`,change,'PATCH'),'Integração atualizada',false).then(load).catch(()=>{});
+  const sync=()=>act(()=>api(`/workshops/${seg(id)}/google/sync`,{}),'',false).then(r=>{if(r.skipped){setToast('Já há uma sincronização em andamento.');return load();}setToast(`Sincronizado: ${r.pushed??0} enviados, ${r.pulled??0} recebidos${r.conflicts?`, ${r.conflicts} conflitos (valeu o MotoBot)`:''}${r.failed?`, ${r.failed} com falha`:''}.`);return load();}).catch(()=>load());
+  const disconnect=()=>setModal({title:'Desconectar Google Calendar',body:<ConfirmAction label="Desconectar" onConfirm={()=>act(()=>api(`/workshops/${seg(id)}/google/disconnect`,{}),'').then(r=>{setToast(r?.revoked===false?{message:'Google Calendar desconectado, mas o Google não confirmou a revogação. Remova o acesso do MotoBot em myaccount.google.com/permissions.',tone:'error'}:'Google Calendar desconectado');return load();})}><p>O acesso é revogado e os vínculos entre agendamentos e eventos são apagados. Os eventos já criados no Google permanecem.</p></ConfirmAction>});
   return <Panel title="Google Calendar" detail="Conta, calendário e direção da sincronização são configurados só aqui, por empresa.">
+    <Banner error={error} retry={load}/>
     {!google.configured&&<p role="alert" className="error">O servidor não tem as credenciais do Google (GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET). Configure-as para poder conectar.</p>}
     {google.connected?<>
       <dl className="detail-list"><div><dt>Situação</dt><dd><Badge value="active">Conectado</Badge></dd></div><div><dt>Conta</dt><dd>{google.account}</dd></div><div><dt>Calendário</dt><dd>{google.calendar}</dd></div><div><dt>Direção</dt><dd>{DIRECTION_LABELS[google.direction]}</dd></div><div><dt>Última sincronização</dt><dd>{google.last_sync_at?stamp(google.last_sync_at):'Ainda não sincronizado'}</dd></div></dl>
       {google.last_error&&<p role="alert" className="error">Última falha: {google.last_error}</p>}
+      {calendarsError&&<div role="alert" className="error load-error"><span>Não foi possível listar os calendários do Google: {calendarsError}</span><Button small secondary onClick={load}><RefreshCw size={15}/> Tentar novamente</Button></div>}
       <Form key={google.calendar_id+google.direction} initial={{calendar_id:google.calendar_id,direction:google.direction}} label="Salvar escolha" fields={[{key:'calendar_id',label:'Calendário',options:(calendars.length?calendars:[{id:google.calendar_id,name:google.calendar}]).map(c=>Option(c.id,c.name))},{key:'direction',label:'Direção da sincronização',options:Object.entries(DIRECTION_LABELS).map(([v,l])=>Option(v,l))}]} onSubmit={v=>save({calendar_id:v.calendar_id,calendar_name:(calendars.find(c=>c.id===v.calendar_id)||{}).name,direction:v.direction})}/>
       <div className="row-actions"><Button secondary onClick={sync}><RefreshCw size={16}/> Sincronizar agora</Button><Button secondary onClick={disconnect}>Desconectar</Button></div>
       <p className="muted">Mudanças feitas nos agendamentos criados pelo MotoBot voltam do Google. Eventos criados direto no Google não viram agendamento. Se os dois lados mudarem o mesmo horário, vale a versão do MotoBot.</p>
@@ -132,14 +187,14 @@ function IntegrationsTab({id,ctx}){
 }
 
 export function CompanyPage({id,tab,ctx}){
-  const {detail,error,reload}=useDetail(id);
-  if(error)return <p role="alert" className="error">{error}</p>;
-  if(!detail)return <p role="status">Carregando…</p>;
+  const {detail,error,reload}=useDetail(id,ctx.version);
+  if(!detail)return error?<LoadError message={error} retry={reload}/>:<p role="status">Carregando…</p>;
   return <>
+    <Banner error={error} retry={reload}/>
     <p><Link to={masterPath.workshops()} go={ctx.go}>← Empresas</Link></p>
     <Tabs id={id} tab={tab} go={ctx.go}/>
-    {tab==='summary'&&<SummaryTab detail={detail} ctx={ctx} reload={reload}/>}
-    {tab==='bots'&&<BotsTab detail={detail} ctx={ctx} reload={reload}/>}
+    {tab==='summary'&&<SummaryTab detail={detail} ctx={ctx}/>}
+    {tab==='bots'&&<BotsTab detail={detail} ctx={ctx}/>}
     {tab==='integrations'&&<IntegrationsTab id={id} ctx={ctx}/>}
   </>;
 }

@@ -1,13 +1,14 @@
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {kodexContact} from './contact.js';
+import {isValidEmail} from './auth.js';
 
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export const signupSchema=z.object({
   company:z.string().trim().min(2,'Informe o nome da oficina.').max(120),
   name:z.string().trim().min(2,'Informe seu nome.').max(200),
-  email:z.string().trim().toLowerCase().max(254).regex(/^\S+@\S+\.\S+$/,'Informe um e-mail válido.'),
+  email:z.string().trim().toLowerCase().max(254).refine(isValidEmail,'Informe um e-mail válido.'),
   password:z.string().min(12,'A senha precisa ter pelo menos 12 caracteres.').max(256),
   website:z.string().max(0).optional()
 });
@@ -19,6 +20,12 @@ export function slugify(name){
 
 export function trialEnd(today,days){
   const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);
+}
+
+// The welcome e-mail is fixed text: nothing typed in the signup form (company, name) is ever copied
+// into it, so the open form cannot be used to send arbitrary content from the KodeX sender.
+export function welcomeText({url,planName,trialDays,phone}){
+  return `Olá!\n\nSua conta no MotoBot foi criada no plano ${planName}${trialDays>0?' com '+trialDays+' dias de teste gratuito':''}.\nAcesse: ${url}\n\nPrecisa de algo personalizado? Fale com a KodeX: ${phone}\n\nSe você não criou esta conta, ignore esta mensagem.`;
 }
 
 // The only script of this page: it applies the saved theme and wires the single theme button.

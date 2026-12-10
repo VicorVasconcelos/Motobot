@@ -16,7 +16,7 @@ async function boot(t){
   t.after(()=>{delete process.env.KODEX_ADMIN_EMAILS;});
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-sep-')),store=createStore(dir),auth=createAuth(store);
   store.saveSettings({aiProvider:'anthropic',aiModel:'claude-secreto-modelo',aiKey:SECRET,personality:'REGRA-SECRETA-DA-ASSISTENTE',aiEnabled:false});
-  auth.createUser({name:'Equipe KodeX',email:'kodex@kodex.test',password:PASSWORD,role:'admin'});
+  auth.createUser({name:'Equipe KodeX',email:'kodex@kodex.test',password:PASSWORD,role:'admin'},{allowKodex:true});
   auth.createUser({name:'Dono da Oficina',email:'dono@oficina.test',password:PASSWORD,role:'admin'});
   auth.createUser({name:'Atendente',email:'atendente@oficina.test',password:PASSWORD,role:'attendant'});
   const {app}=createApp(store),server=createServer(app);

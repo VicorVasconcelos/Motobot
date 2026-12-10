@@ -2,6 +2,7 @@ import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {z} from 'zod';
 import {id,now} from './db.js';
 import {isNonChatModel} from './ai.js';
+import {MAX_BOTS_PER_WORKSHOP} from './plans.js';
 
 export const PROVIDERS=['nvidia','anthropic','google','openai'];
 export const hashKey=key=>createHash('sha256').update(String(key)).digest('hex');
@@ -23,11 +24,21 @@ const botSchema=z.object({
 // created; afterwards only its prefix and last characters. Only the SHA-256 hash is stored.
 export function createBots({masterStore,getTenantStore,planLimits}){
   const {one,all,run}=masterStore;
-  masterStore.db.exec(`CREATE TABLE IF NOT EXISTS bots(id TEXT PRIMARY KEY,workshop_id TEXT NOT NULL REFERENCES workshops(id),name TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL DEFAULT '',personality TEXT NOT NULL DEFAULT '',ai_enabled INTEGER NOT NULL DEFAULT 0,auto_reply INTEGER NOT NULL DEFAULT 0,reply_scope TEXT NOT NULL DEFAULT 'test',test_phone TEXT NOT NULL DEFAULT '',is_primary INTEGER NOT NULL DEFAULT 0,created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS bot_keys(id TEXT PRIMARY KEY,bot_id TEXT NOT NULL REFERENCES bots(id),workshop_id TEXT NOT NULL REFERENCES workshops(id),prefix TEXT NOT NULL,last4 TEXT NOT NULL,key_hash TEXT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'active',created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,revoked_by TEXT);
-    CREATE INDEX IF NOT EXISTS bot_keys_bot ON bot_keys(bot_id);`);
+  const quoted=values=>values.map(v=>`'${v}'`).join(',');
+  // The CHECKs below exist only in databases created by this version: CREATE TABLE IF NOT EXISTS never alters an older table,
+  // so botSchema (above) is the validation that always applies, including on tables created before the CHECKs.
+  masterStore.db.exec(`CREATE TABLE IF NOT EXISTS bots(id TEXT PRIMARY KEY,workshop_id TEXT NOT NULL REFERENCES workshops(id),name TEXT NOT NULL,provider TEXT NOT NULL CHECK(provider IN(${quoted(PROVIDERS)})),model TEXT NOT NULL DEFAULT '',personality TEXT NOT NULL DEFAULT '',ai_enabled INTEGER NOT NULL DEFAULT 0 CHECK(ai_enabled IN(0,1)),auto_reply INTEGER NOT NULL DEFAULT 0 CHECK(auto_reply IN(0,1)),reply_scope TEXT NOT NULL DEFAULT 'test' CHECK(reply_scope IN('test','all')),test_phone TEXT NOT NULL DEFAULT '',is_primary INTEGER NOT NULL DEFAULT 0 CHECK(is_primary IN(0,1)),created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS bot_keys(id TEXT PRIMARY KEY,bot_id TEXT NOT NULL REFERENCES bots(id),workshop_id TEXT NOT NULL REFERENCES workshops(id),prefix TEXT NOT NULL,last4 TEXT NOT NULL,key_hash TEXT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'active' CHECK(status IN('active','revoked')),created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,revoked_by TEXT);
+    CREATE INDEX IF NOT EXISTS bot_keys_bot ON bot_keys(bot_id);
+    CREATE INDEX IF NOT EXISTS bot_keys_workshop ON bot_keys(workshop_id);
+    CREATE INDEX IF NOT EXISTS bot_keys_bot_active ON bot_keys(bot_id) WHERE status='active';
+    CREATE INDEX IF NOT EXISTS bots_workshop ON bots(workshop_id,is_primary DESC,created_at);
+    UPDATE bots SET is_primary=0 WHERE is_primary=1 AND rowid NOT IN(SELECT MIN(rowid) FROM bots WHERE is_primary=1 GROUP BY workshop_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS bots_one_primary ON bots(workshop_id) WHERE is_primary=1;`);
 
   const actorName=actor=>one('SELECT name FROM users WHERE id=?',actor)?.name||'Sistema';
+  // What the tenant's own settings say about its attendant, in the column order of the primary bot row.
+  const primaryFields=tenant=>[PROVIDERS.includes(tenant.aiProvider)?tenant.aiProvider:'nvidia',tenant.aiModel||'',tenant.personality||'',tenant.aiEnabled?1:0,tenant.autoReply?1:0,['test','all'].includes(tenant.replyScope)?tenant.replyScope:'test',tenant.testPhone||''];
   const keyView=k=>({id:k.id,masked:`${k.prefix}…${k.last4}`,status:k.status,created_at:k.created_at,created_by:actorName(k.created_by),last_used_at:k.last_used_at,revoked_at:k.revoked_at});
   const botView=b=>({id:b.id,workshop_id:b.workshop_id,name:b.name,provider:b.provider,model:b.model,personality:b.personality,ai_enabled:!!b.ai_enabled,auto_reply:!!b.auto_reply,reply_scope:b.reply_scope,test_phone:b.test_phone,is_primary:!!b.is_primary,created_at:b.created_at,created_by:actorName(b.created_by),
     keys:all('SELECT * FROM bot_keys WHERE bot_id=? ORDER BY created_at DESC',b.id).map(keyView)});
@@ -35,12 +46,17 @@ export function createBots({masterStore,getTenantStore,planLimits}){
   // The primary bot mirrors the attendant that really answers on the workshop's WhatsApp: its
   // settings live in the tenant store, so they are read from there and never invented.
   function ensurePrimary(workshopId,actor='system'){
-    const tenant=getTenantStore(workshopId).settings(),existing=one('SELECT * FROM bots WHERE workshop_id=? AND is_primary=1',workshopId),stamp=now();
-    const fields=[tenant.aiProvider||'nvidia',tenant.aiModel||'',tenant.personality||'',tenant.aiEnabled?1:0,tenant.autoReply?1:0,tenant.replyScope||'test',tenant.testPhone||''];
-    if(existing){run('UPDATE bots SET provider=?,model=?,personality=?,ai_enabled=?,auto_reply=?,reply_scope=?,test_phone=?,updated_at=? WHERE id=?',...fields,stamp,existing.id);return existing.id;}
-    const key=id();
-    run('INSERT INTO bots(id,workshop_id,name,provider,model,personality,ai_enabled,auto_reply,reply_scope,test_phone,is_primary,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?)',key,workshopId,'Assistente principal',...fields,actor,stamp,stamp);
-    return key;
+    const fields=primaryFields(getTenantStore(workshopId).settings()),found=one('SELECT * FROM bots WHERE workshop_id=? AND is_primary=1',workshopId);
+    const differs=row=>[row.provider,row.model,row.personality,row.ai_enabled,row.auto_reply,row.reply_scope,row.test_phone].some((v,i)=>v!==fields[i]);
+    if(found&&!differs(found))return found.id;
+    // Re-read inside the write lock: two processes can both see "no primary" and the unique index lets only one insert win.
+    return masterStore.transaction(()=>{
+      const key=id(),stamp=now();
+      run('INSERT INTO bots(id,workshop_id,name,provider,model,personality,ai_enabled,auto_reply,reply_scope,test_phone,is_primary,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?) ON CONFLICT(workshop_id) WHERE is_primary=1 DO NOTHING',key,workshopId,'Assistente principal',...fields,actor,stamp,stamp);
+      const primary=one('SELECT * FROM bots WHERE workshop_id=? AND is_primary=1',workshopId);
+      if(primary.id!==key&&differs(primary))run('UPDATE bots SET provider=?,model=?,personality=?,ai_enabled=?,auto_reply=?,reply_scope=?,test_phone=?,updated_at=? WHERE id=?',...fields,stamp,primary.id);
+      return primary.id;
+    });
   }
 
   function list(workshopId,actor){ensurePrimary(workshopId,actor);return all('SELECT * FROM bots WHERE workshop_id=? ORDER BY is_primary DESC,created_at',workshopId).map(botView);}
@@ -48,19 +64,34 @@ export function createBots({masterStore,getTenantStore,planLimits}){
   const get=(workshopId,botId)=>botView(required(workshopId,botId));
 
   function create(workshopId,input,actor){
-    const p=botSchema.parse(input),limit=planLimits(workshopId).bots;
+    const p=botSchema.parse(input);
     ensurePrimary(workshopId,actor);
-    if(limit!=null&&one('SELECT COUNT(*) n FROM bots WHERE workshop_id=?',workshopId).n>=limit)throw Error(`O plano permite até ${limit} ${limit===1?'bot':'bots'} por empresa.`);
-    const key=id(),stamp=now();
-    run('INSERT INTO bots(id,workshop_id,name,provider,model,personality,ai_enabled,auto_reply,reply_scope,test_phone,is_primary,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?)',key,workshopId,p.name,p.provider,p.model,p.personality,0,0,p.reply_scope,p.test_phone,actor,stamp,stamp);
-    return get(workshopId,key);
+    // The count and the insert share one write lock, so two requests cannot both pass the limit. A plan without a bot limit is still capped.
+    const created=masterStore.transaction(()=>{
+      const planLimit=planLimits(workshopId).bots,limit=planLimit==null?MAX_BOTS_PER_WORKSHOP:Math.min(planLimit,MAX_BOTS_PER_WORKSHOP);
+      if(one('SELECT COUNT(*) n FROM bots WHERE workshop_id=?',workshopId).n>=limit)throw Error(planLimit==null?`O limite máximo é de ${limit} bots por empresa.`:`O plano permite até ${limit} ${limit===1?'bot':'bots'} por empresa.`);
+      const key=id(),stamp=now();
+      run('INSERT INTO bots(id,workshop_id,name,provider,model,personality,ai_enabled,auto_reply,reply_scope,test_phone,is_primary,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,0,?,?,?)',key,workshopId,p.name,p.provider,p.model,p.personality,0,0,p.reply_scope,p.test_phone,actor,stamp,stamp);
+      return key;
+    });
+    return get(workshopId,created);
   }
 
   // `providerKey` is the provider's own secret (e.g. Anthropic). It is encrypted by the tenant
   // store and never returned: only whether one exists.
   function update(workshopId,botId,input,providerKey,actor){
-    const current=required(workshopId,botId),p=botSchema.parse({...botView(current),...input}),tenantStore=getTenantStore(workshopId);
+    let current=required(workshopId,botId);
     const typedKey=typeof providerKey==='string'?providerKey.trim():'';
+    if(!current.is_primary){
+      // Only the primary bot answers on WhatsApp: refuse what would silently have no effect here.
+      if(typedKey)throw Error('Só o bot principal usa a chave do provedor. Deixe o campo da chave em branco neste bot.');
+      if((input?.ai_enabled!==undefined&&input.ai_enabled!==false)||(input?.auto_reply!==undefined&&input.auto_reply!==false))throw Error('Só o bot principal pode ativar a IA e a resposta automática.');
+    }else{
+      // The stored row can be older than the tenant's own settings: refresh it so the form values merge over what is really live.
+      ensurePrimary(workshopId,actor);current=required(workshopId,botId);
+    }
+    const p=botSchema.parse({...botView(current),...input}),tenantStore=current.is_primary?getTenantStore(workshopId):null;
+    let patch={},previous={};
     if(current.is_primary){
       const tenant=tenantStore.settings(),providerChanged=p.provider!==tenant.aiProvider;
       if(providerChanged&&!typedKey)throw Error('Informe uma nova chave para o provedor selecionado.');
@@ -68,11 +99,20 @@ export function createBots({masterStore,getTenantStore,planLimits}){
       if(p.ai_enabled&&(!aiKey||!p.model))throw Error('Cadastre a chave e o modelo antes de ativar a IA.');
       if(p.ai_enabled&&isNonChatModel(p.model))throw Error('O modelo selecionado não é de conversa. Escolha um modelo de chat.');
       if(p.auto_reply&&p.reply_scope==='test'&&!p.test_phone)throw Error('Informe o telefone de teste com DDI e DDD.');
-      tenantStore.saveSettings({aiProvider:p.provider,aiModel:p.model,personality:p.personality,aiEnabled:p.ai_enabled,autoReply:p.auto_reply,replyScope:p.reply_scope,testPhone:p.test_phone,aiKey});
-      tenantStore.audit(actor,'bot_settings_changed_by_master');
+      // Only what changed goes to the tenant, so a field edited there meanwhile is never overwritten with an old value.
+      patch=Object.fromEntries(Object.entries({aiProvider:p.provider,aiModel:p.model,personality:p.personality,aiEnabled:p.ai_enabled,autoReply:p.auto_reply,replyScope:p.reply_scope,testPhone:p.test_phone}).filter(([k,v])=>tenant[k]!==v));
+      if(typedKey)patch.aiKey=typedKey;
+      previous=Object.fromEntries(Object.keys(patch).map(k=>[k,tenant[k]]));
+      if(Object.keys(patch).length)tenantStore.saveSettings(patch);
     }
-    run('UPDATE bots SET name=?,provider=?,model=?,personality=?,ai_enabled=?,auto_reply=?,reply_scope=?,test_phone=?,updated_at=? WHERE id=?',p.name,p.provider,p.model,p.personality,p.ai_enabled?1:0,p.auto_reply?1:0,p.reply_scope,p.test_phone,now(),botId);
-    return {...get(workshopId,botId),has_provider_key:!!tenantStore.settings().aiKey&&!!current.is_primary};
+    // Two databases cannot share a transaction: the tenant is written first and undone if the master write fails.
+    try{run('UPDATE bots SET name=?,provider=?,model=?,personality=?,ai_enabled=?,auto_reply=?,reply_scope=?,test_phone=?,updated_at=? WHERE id=?',p.name,p.provider,p.model,p.personality,p.ai_enabled?1:0,p.auto_reply?1:0,p.reply_scope,p.test_phone,now(),botId);}
+    catch(e){
+      if(Object.keys(patch).length){try{tenantStore.saveSettings(previous);}catch{try{tenantStore.audit(actor,'bot_settings_revert_failed');}catch{}}}
+      throw e;
+    }
+    if(Object.keys(patch).length)tenantStore.audit(actor,'bot_settings_changed_by_master');
+    return {...get(workshopId,botId),has_provider_key:!!current.is_primary&&!!tenantStore.settings().aiKey};
   }
 
   // Generates a key and, when `rotate` is set, revokes every previous active key of the bot in
@@ -105,7 +145,7 @@ export function createBots({masterStore,getTenantStore,planLimits}){
     if(typeof plain!=='string'||!/^mbk_[A-Za-z0-9_-]{43}$/.test(plain))return null;
     const hash=hashKey(plain),k=one("SELECT * FROM bot_keys WHERE key_hash=? AND status='active'",hash);
     if(!k||k.workshop_id!==workshopId||k.bot_id!==botId||!sameHash(k.key_hash,hash))return null;
-    run('UPDATE bot_keys SET last_used_at=? WHERE id=?',now(),k.id);
+    if(!k.last_used_at||k.last_used_at<new Date(Date.now()-60000).toISOString())run('UPDATE bot_keys SET last_used_at=? WHERE id=?',now(),k.id);
     return one('SELECT * FROM bots WHERE id=?',botId);
   }
 

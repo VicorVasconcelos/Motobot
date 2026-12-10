@@ -4,8 +4,10 @@ import {createServer} from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {createPlatform} from '../server/platform.js';
-import {hashKey} from '../server/botkeys.js';
+import {createPlatform,MODULES} from '../server/platform.js';
+import {createBots,hashKey} from '../server/botkeys.js';
+import {createStore} from '../server/db.js';
+import {createPlans,MAX_BOTS_PER_WORKSHOP,validationMessage} from '../server/plans.js';
 
 const tmp=prefix=>fs.mkdtempSync(path.join(os.tmpdir(),prefix));
 const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
@@ -152,4 +154,56 @@ test('the master panel API edits bots and plans over HTTP, hides provider secret
   assert.equal((await fetch(base+'/master/api/plans',{headers:{Cookie:clientCookie}})).status,401);
   const noOrigin=await fetch(base+'/master/api/plans',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   assert.ok([401,403].includes(noOrigin.status));
+});
+
+test('a plan saved with a bot limit above the ceiling can still be edited, and a validation error names the field',async t=>{
+  const {platform,base}=await boot(t),master=await masterSession(platform,base);
+  const plan=platform.plans.create({name:'Essencial',monthly:9900,setup_fee:0,trial_days:0,modules:['inbox'],limits:{users:2,bots:5}});
+  const oldLimit=()=>platform.masterStore.run('UPDATE plans SET limits_json=? WHERE id=?',JSON.stringify({users:2,bots:1000}),plan.id);
+  const patch=body=>master('/plans/'+plan.id,'PATCH',body);
+
+  oldLimit();
+  assert.equal(platform.plans.update(plan.id,{name:'Essencial Plus'}).limits.bots,MAX_BOTS_PER_WORKSHOP,'o valor antigo é limitado ao teto, a edição não falha');
+  oldLimit();
+  const renamed=await patch({name:'Essencial Pro',monthly:12900});
+  assert.equal(renamed.status,200,'mudar nome e preço pela API nunca falha por causa do limite antigo');
+  assert.equal((await renamed.json()).limits.bots,MAX_BOTS_PER_WORKSHOP);
+
+  const tooMany=await patch({limits:{users:2,bots:1000}});
+  assert.equal(tooMany.status,400);
+  const tooManyError=(await tooMany.json()).error;
+  assert.match(tooManyError,/^Limite de bots por empresa: o valor máximo é 50\.$/);
+  assert.match((await (await patch({monthly:-1})).json()).error,/^Mensalidade: o valor mínimo é 0\./);
+  const shortName=(await (await patch({name:'a',monthly:-1})).json()).error;
+  assert.match(shortName,/^Nome: use pelo menos 2 caracteres\. Há mais 1 campo para corrigir\.$/);
+  assert.doesNotMatch(shortName,/Confira os campos|Too small|expected/,'nada de texto técnico em inglês');
+  assert.equal(platform.plans.get(plan.id).monthly,12900,'uma edição recusada não altera o plano');
+});
+
+test('the application validation still protects tables created before the CHECK constraints existed',async t=>{
+  const dir=tmp('motobot-oldschema-'),store=createStore(dir);
+  t.after(()=>{store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
+  // Tables as an older release created them: no CHECK on any column (CREATE TABLE IF NOT EXISTS never adds one later).
+  store.db.exec(`CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE COLLATE NOCASE,monthly INTEGER NOT NULL,setup_fee INTEGER NOT NULL,trial_days INTEGER NOT NULL,modules_json TEXT NOT NULL,limits_json TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,public_signup INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE workshops(id TEXT PRIMARY KEY);
+    CREATE TABLE bots(id TEXT PRIMARY KEY,workshop_id TEXT NOT NULL REFERENCES workshops(id),name TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL DEFAULT '',personality TEXT NOT NULL DEFAULT '',ai_enabled INTEGER NOT NULL DEFAULT 0,auto_reply INTEGER NOT NULL DEFAULT 0,reply_scope TEXT NOT NULL DEFAULT 'test',test_phone TEXT NOT NULL DEFAULT '',is_primary INTEGER NOT NULL DEFAULT 0,created_by TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+    CREATE TABLE bot_keys(id TEXT PRIMARY KEY,bot_id TEXT NOT NULL REFERENCES bots(id),workshop_id TEXT NOT NULL REFERENCES workshops(id),prefix TEXT NOT NULL,last4 TEXT NOT NULL,key_hash TEXT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'active',created_by TEXT NOT NULL,created_at TEXT NOT NULL,last_used_at TEXT,revoked_at TEXT,revoked_by TEXT);
+    INSERT INTO workshops(id) VALUES('w1');
+    INSERT INTO plans VALUES('p-old','Antigo',100,0,0,'["inbox"]','{"users":null,"bots":1000}',1,0,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z');
+    INSERT INTO plans VALUES('p-bad','Quebrado',-5,0,0,'["inbox"]','{"users":null,"bots":null}',1,0,'2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z');`);
+  assert.doesNotThrow(()=>store.db.exec("INSERT INTO bots(id,workshop_id,name,provider,created_by,created_at,updated_at) VALUES('raw','w1','Cru','provedor-falso','u','x','x'); DELETE FROM bots WHERE id='raw';"),'a tabela antiga realmente não tem CHECK');
+
+  const plans=createPlans({masterStore:store,modules:MODULES,env:{}});
+  assert.equal(plans.update('p-old',{name:'Antigo renomeado'}).limits.bots,MAX_BOTS_PER_WORKSHOP);
+  assert.throws(()=>plans.update('p-bad',{name:'Ainda quebrado'}),e=>/^Mensalidade: o valor mínimo é 0/.test(validationMessage(e)),'um valor ruim já gravado é recusado pela aplicação, não pelo banco');
+  assert.equal(plans.update('p-bad',{monthly:50}).monthly,50);
+  assert.throws(()=>plans.create({name:'Novo',monthly:-1,setup_fee:0,trial_days:0,modules:['inbox']}),/too_small|>=0|Too small/);
+  assert.throws(()=>plans.create({name:'Novo',monthly:1,setup_fee:0,trial_days:0,modules:['inbox'],limits:{users:null,bots:1000}}));
+  assert.equal(plans.list().length,2,'nenhum plano inválido entrou na tabela antiga');
+
+  const bots=createBots({masterStore:store,getTenantStore:()=>({settings:()=>({})}),planLimits:()=>({bots:null})});
+  assert.throws(()=>bots.create('w1',{name:'Bot falso',provider:'provedor-falso'},'u'),/provider/);
+  assert.throws(()=>bots.create('w1',{name:'Bot',provider:'nvidia',reply_scope:'qualquer'},'u'),/reply_scope/);
+  assert.equal(store.all("SELECT id FROM bots WHERE name IN('Bot falso','Bot')").length,0);
+  assert.equal(bots.create('w1',{name:'Bot válido',provider:'nvidia'},'u').name,'Bot válido');
 });

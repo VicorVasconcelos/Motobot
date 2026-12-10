@@ -3,7 +3,7 @@ import {Form,Option} from './components';
 
 export const MODULE_LABELS={inbox:'Atendimento',agenda:'Agenda',workshop:'Orçamentos e serviços',stock:'Estoque',maintenance:'Trocas de óleo',campaigns:'Campanhas',insights:'Oportunidades',ai:'Inteligência artificial',whatsapp:'WhatsApp',export:'Exportação'};
 export const KIND_LABELS={setup:'Adesão',monthly:'Mensalidade',extra:'Extra'};
-export const LIFECYCLE={trial:{label:'Em teste',badge:'pending'},active:{label:'Ativo',badge:'active'},suspended:{label:'Suspenso',badge:'failed'},canceled:{label:'Cancelado',badge:'failed'},no_plan:{label:'Sem plano',badge:'failed'}};
+export const LIFECYCLE={trial:{label:'Em teste',badge:'pending'},active:{label:'Ativo',badge:'active'},suspended:{label:'Suspenso',badge:'failed'},canceled:{label:'Cancelado',badge:'failed'},no_plan:{label:'Sem plano',badge:'failed'},trial_expired:{label:'Teste encerrado',badge:'failed'}};
 export const PROVIDER_LABELS={nvidia:'NVIDIA',anthropic:'Anthropic (Claude)',google:'Google (Gemini)',openai:'OpenAI'};
 export const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
 
@@ -40,7 +40,7 @@ export function PlanForm({data,plan,onSubmit}){
     {key:'setup_fee',label:'Adesão (R$)',type:'money'},
     {key:'trial_days',label:'Dias de teste gratuito',type:'number',min:0,max:365,hint:'0 = sem período de teste.'},
     {key:'limit_users',label:'Limite de usuários ativos',type:'number',min:0,max:10000,hint:'0 = sem limite.'},
-    {key:'limit_bots',label:'Limite de bots por empresa',type:'number',min:0,max:1000,hint:'0 = sem limite.'},
+    {key:'limit_bots',label:'Limite de bots por empresa',type:'number',min:0,max:50,hint:'0 = sem limite (o máximo é de 50 bots por empresa).'},
     {key:'active',label:'Disponível para novas empresas',type:'checkbox'},
     {key:'public_signup',label:'Plano do cadastro aberto (/cadastro)',type:'checkbox',hint:'Só um plano por vez. Quem se cadastra sozinho entra neste plano.'}
   ];

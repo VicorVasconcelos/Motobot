@@ -1,26 +1,40 @@
 // Each section of the master panel has its own URL, so reload, back and forward work.
 export const MASTER_HOME='/master/empresas';
 
+// Ids are UUIDs (or "legacy"): anything else in the URL is not a route and never reaches the API.
+const ID_PATTERN=/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+export const isValidId=value=>typeof value==='string'&&ID_PATTERN.test(value);
+
+// Every id that goes into a URL or an API path is encoded, so it can never add a path segment.
+export const seg=value=>encodeURIComponent(String(value));
+
 export const masterPath={
   workshops:()=>'/master/empresas',
-  company:id=>`/master/empresas/${id}`,
-  bots:id=>`/master/empresas/${id}/bots`,
-  keys:(id,botId)=>`/master/empresas/${id}/bots/${botId}/chaves`,
-  integrations:id=>`/master/empresas/${id}/integracoes`,
+  company:id=>`/master/empresas/${seg(id)}`,
+  bots:id=>`/master/empresas/${seg(id)}/bots`,
+  keys:(id,botId)=>`/master/empresas/${seg(id)}/bots/${seg(botId)}/chaves`,
+  integrations:id=>`/master/empresas/${seg(id)}/integracoes`,
   charges:()=>'/master/cobrancas',
   plans:()=>'/master/planos'
 };
 
+const NOT_FOUND={name:'notfound',nav:'workshops'};
+
+// Strict: an unknown area, an invalid id or an extra segment is "notfound" (a trailing slash is tolerated).
 export function parseMasterPath(pathname){
-  const [area,id,section,botId,leaf]=pathname.replace(/^\/master\/?/,'').split('/').filter(Boolean);
-  if(!area||(area==='empresas'&&!id))return {name:'workshops',nav:'workshops'};
-  if(area==='cobrancas'&&!id)return {name:'charges',nav:'charges'};
-  if(area==='planos'&&!id)return {name:'plans',nav:'plans'};
-  if(area==='empresas'&&id){
-    if(!section)return {name:'company',nav:'workshops',id,tab:'summary'};
-    if(section==='bots'&&!botId)return {name:'company',nav:'workshops',id,tab:'bots'};
-    if(section==='bots'&&botId&&leaf==='chaves')return {name:'keys',nav:'workshops',id,botId};
-    if(section==='integracoes'&&!botId)return {name:'company',nav:'workshops',id,tab:'integrations'};
-  }
-  return {name:'notfound',nav:'workshops'};
+  const path=String(pathname??'');
+  if(!/^\/master(?:\/|$)/.test(path))return NOT_FOUND;
+  const parts=path.replace(/^\/master\/?/,'').split('/').filter(Boolean);
+  const [area,id,section,botId,leaf]=parts;
+  if(!parts.length)return {name:'workshops',nav:'workshops'};
+  if(area==='cobrancas')return parts.length===1?{name:'charges',nav:'charges'}:NOT_FOUND;
+  if(area==='planos')return parts.length===1?{name:'plans',nav:'plans'}:NOT_FOUND;
+  if(area!=='empresas')return NOT_FOUND;
+  if(parts.length===1)return {name:'workshops',nav:'workshops'};
+  if(!isValidId(id))return NOT_FOUND;
+  if(parts.length===2)return {name:'company',nav:'workshops',id,tab:'summary'};
+  if(parts.length===3&&section==='bots')return {name:'company',nav:'workshops',id,tab:'bots'};
+  if(parts.length===3&&section==='integracoes')return {name:'company',nav:'workshops',id,tab:'integrations'};
+  if(parts.length===5&&section==='bots'&&isValidId(botId)&&leaf==='chaves')return {name:'keys',nav:'workshops',id,botId};
+  return NOT_FOUND;
 }

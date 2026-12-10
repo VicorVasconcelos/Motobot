@@ -433,11 +433,30 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .sidebar .nav-group .group-toggle.has-active:hover{color:var(--lime)}
 .sidebar .nav-group button.active:hover{background:var(--bg-hover);color:var(--lime)}
 
-/* Light theme: blocks that keep a navy brand background re-scope the text tokens to the dark palette,
-   so their text stays light; tinted strips and avatars get light backgrounds. */
+/* Light theme: blocks that keep a navy brand background (outgoing messages, login story) get the whole dark
+   palette back, not only the text tokens: code, inputs, links and badges inside them keep dark backgrounds
+   with light text, and the aliases (--ink, --muted, --line, --accent) are re-resolved for the same reason. */
 :root[data-theme="light"] .message{border-color:var(--line-input)}
+:root[data-theme="light"] .message.out{border-color:#1F4A78}
 :root[data-theme="light"] .message.out,
-:root[data-theme="light"] .auth-story{--text:#F2F4F7;--text-2:#B8C2CE;--lime:#76D600;--lime-hover:#84E800;--ink:#F2F4F7;--muted:#B8C2CE;--accent:#76D600}
+:root[data-theme="light"] .auth-story{
+  --bg-base:#1E2226;--bg-chrome:#23272B;--line-chrome:#32373D;--bg-surface:#262B30;--line-surface:#343A40;--bg-input:#1B1F23;--line-input:#383E45;--bg-hover:#2E343A;
+  --lime:#76D600;--lime-hover:#84E800;--on-lime:#121518;--lime-glow:0 0 14px rgba(118,214,0,.25);
+  --text:#F2F4F7;--text-2:#B8C2CE;--warn:#F5B942;--danger:#FF7A7A;--info:#8FB8E8;
+  --ink:#F2F4F7;--muted:#B8C2CE;--line:#343A40;--accent:#76D600;--accent-hover:#84E800;--selected:#2E343A;
+  color-scheme:dark;
+}
+:root[data-theme="light"] .message.out code.mono,:root[data-theme="light"] .auth-story code.mono{color:var(--text)}
+:root[data-theme="light"] .message.out a,:root[data-theme="light"] .auth-story a{color:var(--lime)}
+/* The wordmark has light-grey lettering made for a dark plate; on a white sidebar it sits on a navy plate. */
+:root[data-theme="light"] .sidebar .brand-wordmark{box-sizing:border-box;padding:8px 10px;border-radius:12px;background:#0A2540}
+/* Focus ring with enough contrast on white (the dark theme's translucent lime is too faint there). */
+:root[data-theme="light"] input:focus,:root[data-theme="light"] textarea:focus,:root[data-theme="light"] select:focus{outline:2px solid var(--lime)}
+:root[data-theme="light"] a:focus-visible,:root[data-theme="light"] button:focus-visible{outline:2px solid #1F5F9E;outline-offset:2px}
+#page-title:focus{outline:none}
+.load-error{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.conv-phone{display:block;color:var(--text-2)}
+.empty h2{max-width:35ch;font-size:14px;line-height:1.4;color:var(--text)}
 :root[data-theme="light"] .message.out{color:var(--text)}
 :root[data-theme="light"] .policy-line,:root[data-theme="light"] .draft-banner,:root[data-theme="light"] .chat-state{background:#E8F0FA;border-color:#C6D6EA}
 :root[data-theme="light"] .avatar{background:#DCE9F7;color:#0A2540}

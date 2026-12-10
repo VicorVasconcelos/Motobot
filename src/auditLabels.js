@@ -5,6 +5,9 @@ const LABELS={
   ai_reply_failed:'A assistente não conseguiu responder uma mensagem',
   appointment_saved:'Agendamento salvo',
   appointment_cancelled:'Agendamento cancelado',
+  appointment_cancelled_from_google:'Agendamento cancelado pelo Google Calendar',
+  gcal_pull_rejected:'Alteração vinda do Google Calendar recusada',
+  gcal_pull_window_limited:'Leitura do Google Calendar limitada aos últimos 30 dias',
   appointment_completed:'Agendamento concluído',
   appointment_no_show:'Cliente não compareceu ao agendamento',
   bot_created:'Bot criado',
@@ -72,7 +75,13 @@ const LABELS={
   workshop_created:'Empresa criada',
   workshop_updated:'Empresa atualizada',
   workshop_activation_viewed:'Código de ativação da empresa consultado',
-  workshop_self_signup:'Empresa criada pelo cadastro aberto'
+  workshop_self_signup:'Empresa criada pelo cadastro aberto',
+  workshop_self_signup_failed:'Falha no cadastro aberto de uma empresa',
+  signup_workshop_canceled:'Cadastro aberto cancelado: a empresa foi desfeita',
+  signup_setup_charge_canceled:'Cadastro aberto cancelado: a cobrança de adesão foi cancelada',
+  welcome_mail_failed:'Não foi possível enviar o e-mail de boas-vindas',
+  password_reset_mail_failed:'Não foi possível enviar o e-mail de redefinição de senha',
+  bot_settings_revert_failed:'Não foi possível desfazer a alteração do bot'
 };
 
 export function auditLabel(action){

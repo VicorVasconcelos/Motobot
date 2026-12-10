@@ -1,7 +1,11 @@
 // Customers that came from WhatsApp without giving a name are stored with their phone number as the
 // name. The interface shows a clear label instead, and keeps the phone as secondary data.
 export const UNNAMED_LABEL='Cliente sem nome';
-export const isUnnamed=name=>/^\+?[\d\s().-]{8,}$/.test(String(name??'').trim());
+// Only a phone number counts: digits and phone punctuation with at least 8 digits. Short numeric names stay.
+export const isUnnamed=name=>{
+  const text=String(name??'').trim();
+  return /^\+?[\d\s().-]+$/.test(text)&&(text.match(/\d/g)||[]).length>=8;
+};
 
 export function labelNames(state){
   const unnamed=new Set((state.customers||[]).filter(c=>isUnnamed(c.name)).map(c=>c.id));
