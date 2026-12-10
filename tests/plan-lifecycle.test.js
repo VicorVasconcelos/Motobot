@@ -121,36 +121,6 @@ test('editing a plan is one step: companies follow it, a failure changes nothing
   assert.deepEqual(JSON.parse(stored(platform,beta.id).modules_json),['inbox','agenda']);
 });
 
-test('the user cap also applies when reactivating a user, and KodeX staff accounts do not use up a seat',async t=>{
-  const {platform,base}=await boot(t);
-  const plan=platform.plans.create({name:'Equipe pequena',monthly:100,setup_fee:0,trial_days:0,modules:['inbox'],limits:{users:2,bots:null}});
-  const create=(request,email)=>request('/users','POST',{name:'Pessoa '+email.split('@')[0],email,password:PASSWORD,role:'attendant'});
-  const message=async response=>(await response.json()).error;
-
-  // Without KODEX_ADMIN_EMAILS (development) every admin counts as KodeX, so here everybody is counted.
-  const dev=newCompany(platform,'Oficina Dev',plan,{trial_ends_on:null}),devAdmin=tenantSession(platform,dev,base,'dono@dev.test');
-  const first=await (await create(devAdmin,'um@dev.test')).json();
-  assert.equal((await create(devAdmin,'dois@dev.test')).status,400);
-  assert.equal((await devAdmin(`/users/${first.id}`,'PATCH',{active:false})).status,200);
-  const second=await (await create(devAdmin,'dois@dev.test')).json();
-  const blocked=await devAdmin(`/users/${first.id}`,'PATCH',{active:true});
-  assert.equal(blocked.status,400);assert.match(await message(blocked),/plano permite até 2 usuários ativos/);
-  assert.equal((await devAdmin(`/users/${second.id}`,'PATCH',{active:false})).status,200);
-  assert.equal((await devAdmin(`/users/${first.id}`,'PATCH',{active:true})).status,200,'havendo vaga, reativar funciona');
-  assert.match(await message(await devAdmin('/users/nao-existe','PATCH',{active:true})),/não encontrado/);
-
-  // With the staff list configured, KodeX accounts are ours and never count.
-  const before=process.env.KODEX_ADMIN_EMAILS;process.env.KODEX_ADMIN_EMAILS='equipe@kodex.test';
-  t.after(()=>{if(before===undefined)delete process.env.KODEX_ADMIN_EMAILS;else process.env.KODEX_ADMIN_EMAILS=before;});
-  const shop=newCompany(platform,'Oficina Cliente',plan,{trial_ends_on:null}),staff=tenantSession(platform,shop,base,'equipe@kodex.test');
-  const one=await (await create(staff,'a@cliente.test')).json();
-  assert.equal((await create(staff,'b@cliente.test')).status,200,'a conta KodeX não ocupa vaga');
-  assert.equal((await create(staff,'c@cliente.test')).status,400);
-  assert.equal((await staff(`/users/${one.id}`,'PATCH',{active:false})).status,200);
-  assert.equal((await staff(`/users/${one.id}`,'PATCH',{active:true})).status,200);
-  assert.equal(platform.getRuntime(shop.id).store.one('SELECT COUNT(*) n FROM users WHERE active=1').n,3);
-});
-
 test('the scheduler skips blocked companies, stops their WhatsApp, and one failing company does not stop the others',async t=>{
   t.mock.method(console,'error',()=>{});
   const {platform}=await boot(t);

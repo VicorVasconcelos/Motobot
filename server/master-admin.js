@@ -1,0 +1,190 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import rateLimit from 'express-rate-limit';
+import {z} from 'zod';
+import {effectiveRole,hashPassword,isKodex,kodexEmails} from './auth.js';
+import {backupDatabase} from './sqlite-backup.js';
+import {SEGMENT_IDS,businessSchema} from './segments.js';
+
+// Per-company administration inside the master panel: users, Lara learning, database backup, full configuration and audit trail.
+// Everything here runs behind the master session (requireUser + admin) and the origin check of platform.js; the workshop app serves none of it.
+// Workshop users, memory and settings live in the company's own database (getRuntime(id).store); this module only reaches the company
+// the :id names, so one company can never read or change another one.
+
+const USER_ROLES=['admin','manager','attendant','mechanic','stock'];
+const COMPANY_KEYS=['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays'];
+const MASTER_KEYS=['welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business'];
+// AI configuration is edited on the company's main bot (PATCH /workshops/:id/bots/:botId), never through the settings route.
+const AI_KEYS=['aiEnabled','aiProvider','aiKey','hasApiKey','aiModel','personality','autoReply','replyScope','testPhone'];
+
+const createSchema=z.object({name:z.string().trim().min(2).max(200),email:z.string().trim().min(1).max(254),password:z.string().max(1000),role:z.enum(USER_ROLES)});
+const patchUserSchema=z.object({active:z.boolean().optional(),role:z.enum(USER_ROLES).optional()});
+const passwordSchema=z.object({password:z.string().max(1000)});
+const decisionSchema=z.object({status:z.enum(['approved','rejected'])});
+const reviewSchema=decisionSchema.extend({lesson:z.string().max(400).optional()});
+const businessInputSchema=z.object({segment:z.enum(SEGMENT_IDS).optional(),assistantName:z.string().max(40).optional(),desiredImprovements:z.string().max(3000).optional()}).strict();
+const settingFields={
+  name:z.string().trim().min(2).max(120),phone:z.string().max(20),address:z.string().max(500),welcome:z.string().min(2).max(1500),
+  opening:z.number().int().min(0).max(1410),closing:z.number().int().min(30).max(1440),lunchStart:z.number().int().min(0).max(1440),lunchEnd:z.number().int().min(0).max(1440),
+  workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7),demoWhatsApp:z.boolean(),demoCustomerId:z.string().max(100),
+  reminderHours:z.number().int().min(1).max(72),followupDays:z.number().int().min(1).max(30),automations:z.boolean(),business:businessInputSchema
+};
+const settingsPatchSchema=z.object(settingFields).partial().strict();
+
+export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap}){
+  // Sensitive operations (create users, new passwords, access changes) share a per-user ceiling so a stolen session cannot be used to churn accounts.
+  const perUser=(limit,error)=>rateLimit({windowMs:10*60000,limit,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'master-user:'+req.user.id,message:{error}});
+  const limited=perUser(30,'Muitas alterações seguidas. Aguarde alguns minutos e tente novamente.');
+  // Heavy reads (a full database copy, the learning lists and the audit trail) have their own, separate ceilings per master user.
+  const backupLimited=perUser(5,'Muitos backups seguidos. Aguarde alguns minutos e tente novamente.');
+  const readLimited=perUser(60,'Muitas consultas seguidas. Aguarde alguns minutos e tente novamente.');
+  const tenant=req=>{workshop(req.params.id);return getRuntime(req.params.id);};
+  // Same event in the company's trail (entity = subject id) and in the master trail (entity = "company id:subject id"); the actor is always the master user. Never receives passwords or keys.
+  const record=(req,runtime,action,entity='')=>{runtime.store.audit(req.user.id,action,entity);masterStore.audit(req.user.id,action,req.params.id+(entity?':'+entity:''));};
+
+  // ---------- Users ----------
+  // KodeX staff accounts (KODEX_ADMIN_EMAILS) are ours, not the customer's: they never use up a seat.
+  // Without that list (development) every admin counts as KodeX, so there everyone is counted to keep the cap observable.
+  const usesSeat=u=>!(kodexEmails().length&&isKodex(u));
+  // effective_role is the profile the person really has inside the company (a stored 'admin' outside the KodeX list acts as manager); role stays as stored.
+  const userView=u=>({id:u.id,name:u.name,email:u.email,role:u.role,effective_role:effectiveRole(u),active:!!u.active,created_at:u.created_at,counts_seat:usesSeat(u)});
+  const seatsUsed=store=>store.all('SELECT email,role FROM users WHERE active=1').filter(usesSeat).length;
+  function assertUserCap(key,store,candidate){
+    const cap=planLimits(key).users;
+    if(cap==null||!usesSeat(candidate))return;
+    if(seatsUsed(store)>=cap)throw Error(`O plano permite até ${cap} ${cap===1?'usuário ativo':'usuários ativos'}.`);
+  }
+  // 'admin' is KodeX staff only; a KodeX address never gets a regular profile.
+  function assertRoleAllowed(role,email){
+    const staff=kodexEmails().includes(String(email).trim().toLowerCase());
+    if(role==='admin'&&!staff)throw Error('O perfil Administrador é exclusivo da equipe KodeX (e-mails da lista KODEX_ADMIN_EMAILS). Para o dono ou os responsáveis da empresa, use o perfil Gerente.');
+    if(role!=='admin'&&staff)throw Error('Este e-mail pertence à equipe KodeX e só pode ter o perfil Administrador.');
+  }
+  // The responsible people of a company are its managers (a stored 'admin' outside the KodeX list acts as manager). A company is never left
+  // without an active one by deactivating or demoting the last: register or reactivate another manager first. KodeX can always do that here.
+  const isResponsible=u=>effectiveRole(u)==='manager';
+  function assertKeepsResponsible(store,target,{deactivating,newRole}){
+    if(!target.active||!isResponsible(target))return;
+    const leaving=deactivating||(newRole!==undefined&&!isResponsible({...target,role:newRole}));
+    if(leaving&&!store.all('SELECT id,email,role FROM users WHERE active=1 AND id<>?',target.id).some(isResponsible))throw Error('Esta é a única pessoa responsável (Gerente) ativa da empresa. Cadastre ou reative outro Gerente antes de desativar ou alterar este perfil.');
+  }
+  function targetUser(store,userId){
+    const user=store.one('SELECT id,name,email,role,active,created_at FROM users WHERE id=?',userId);
+    if(!user)throw Error('Usuário não encontrado nesta empresa.');
+    return user;
+  }
+
+  master.get('/api/workshops/:id/users',wrap(req=>{
+    const {store}=tenant(req);
+    return {users:store.all('SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at,name').map(userView),seats:{used:seatsUsed(store),limit:planLimits(req.params.id).users??null}};
+  }));
+  master.post('/api/workshops/:id/users',limited,wrap(req=>{
+    const runtime=tenant(req),store=runtime.store,p=createSchema.parse(req.body),email=p.email.toLowerCase();
+    const created=store.transaction(()=>{
+      assertRoleAllowed(p.role,email);
+      if(store.one('SELECT id FROM users WHERE email=?',email))throw Error('Já existe um usuário com este e-mail nesta empresa.');
+      assertUserCap(req.params.id,store,{role:p.role,email});
+      // allowKodex only for the KodeX administrator; any other profile with a KodeX address is refused by createUser itself.
+      return runtime.auth.createUser({name:p.name,email,password:p.password,role:p.role},{allowKodex:p.role==='admin'});
+    });
+    record(req,runtime,'user_created',created.id);
+    return userView(targetUser(store,created.id));
+  }));
+  master.patch('/api/workshops/:id/users/:userId',limited,wrap(req=>{
+    const runtime=tenant(req),store=runtime.store,p=patchUserSchema.parse(req.body);
+    if(p.active===undefined&&p.role===undefined)throw Error('Informe o que alterar: active ou role.');
+    const outcome=store.transaction(()=>{
+      const target=targetUser(store,req.params.userId),role=p.role??target.role,active=p.active??!!target.active;
+      const roleChanged=role!==target.role,activeChanged=active!==!!target.active;
+      if(roleChanged)assertRoleAllowed(role,target.email);
+      if(active&&!target.active)assertUserCap(req.params.id,store,{role,email:target.email});
+      assertKeepsResponsible(store,target,{deactivating:!active,newRole:roleChanged?role:undefined});
+      store.run('UPDATE users SET role=?,active=? WHERE id=?',role,Number(active),target.id);
+      // A deactivated person is signed out at once and any pending "forgot my password" link dies with the access.
+      if(!active){store.run('DELETE FROM sessions WHERE user_id=?',target.id);store.run('DELETE FROM password_resets WHERE user_id=?',target.id);}
+      return {roleChanged,activeChanged};
+    });
+    if(outcome.activeChanged)record(req,runtime,'user_access_changed',req.params.userId);
+    if(outcome.roleChanged)record(req,runtime,'user_role_changed',req.params.userId);
+    return userView(targetUser(store,req.params.userId));
+  }));
+  // A new password for a person of the company (provisional or after a loss). Every session and every pending reset link of that person ends; the password is never logged or audited.
+  master.post('/api/workshops/:id/users/:userId/password',limited,wrap(req=>{
+    const runtime=tenant(req),store=runtime.store,p=passwordSchema.parse(req.body);
+    store.transaction(()=>{
+      const target=targetUser(store,req.params.userId);
+      store.run('UPDATE users SET password_hash=? WHERE id=?',hashPassword(p.password),target.id);
+      store.run('DELETE FROM sessions WHERE user_id=?',target.id);
+      store.run('DELETE FROM password_resets WHERE user_id=?',target.id);
+    });
+    record(req,runtime,'user_password_reset',req.params.userId);
+    return {ok:true};
+  }));
+
+  // ---------- Lara learning ----------
+  master.get('/api/workshops/:id/memory',readLimited,wrap(req=>tenant(req).memory.listForStaff()));
+  master.patch('/api/workshops/:id/memory/candidates/:itemId',wrap(req=>tenant(req).memory.reviewCandidate(req.params.itemId,decisionSchema.parse(req.body).status,req.user.id)));
+  master.patch('/api/workshops/:id/memory/memories/:itemId',wrap(req=>tenant(req).memory.reviewMemory(req.params.itemId,decisionSchema.parse(req.body).status,req.user.id)));
+  master.patch('/api/workshops/:id/memory/reviews/:itemId',wrap(req=>{const p=reviewSchema.parse(req.body);return tenant(req).memory.reviewIssue(req.params.itemId,p.status,p.lesson,req.user.id);}));
+  master.delete('/api/workshops/:id/memory/lessons/:itemId',wrap(req=>{tenant(req).memory.deleteLesson(req.params.itemId,req.user.id);return {ok:true};}));
+  master.delete('/api/workshops/:id/memory/customers/:itemId',wrap(req=>{const runtime=tenant(req);runtime.core.required('customers',req.params.itemId);runtime.memory.clearCustomer(req.params.itemId,req.user.id);return {ok:true};}));
+  master.delete('/api/workshops/:id/memory/knowledge/:itemId',wrap(req=>tenant(req).memory.deleteKnowledge(req.params.itemId,req.user.id)));
+
+  // ---------- Backup ----------
+  // The copy is made in a private temporary folder inside the company's own data directory, sent, and always removed afterwards (also on error).
+  master.get('/api/workshops/:id/backup',backupLimited,wrap(async(req,res)=>{
+    const runtime=tenant(req),dir=fs.mkdtempSync(path.join(runtime.store.dir,'backups','download-'));
+    try{
+      const file=path.join(dir,'motobot.sqlite');
+      await backupDatabase(runtime.store.db,file);
+      fs.chmodSync(file,0o600);
+      record(req,runtime,'database_backup');
+      res.set('Cache-Control','no-store');
+      await new Promise((resolve,reject)=>res.download(file,'motobot-'+workshop(req.params.id).slug+'.sqlite',err=>err?reject(err):resolve()));
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  }));
+
+  // ---------- Full configuration ----------
+  // Never the AI fields (they stay on the main bot). botScope is read-only context for the presentation mode.
+  function settingsView(runtime){
+    const full=runtime.store.publicSettings();
+    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),
+      botScope:{autoReply:full.autoReply,replyScope:full.replyScope,testPhone:full.testPhone},
+      demoCustomers:runtime.store.all('SELECT id,name FROM customers WHERE is_demo=1 ORDER BY name')};
+  }
+  master.get('/api/workshops/:id/settings',wrap(req=>settingsView(tenant(req))));
+  master.patch('/api/workshops/:id/settings',wrap(req=>{
+    const runtime=tenant(req),store=runtime.store,body=req.body;
+    if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Corpo inválido.');
+    if(Object.keys(body).some(k=>AI_KEYS.includes(k)))throw Error('A configuração de IA (provedor, chave, modelo, personalidade, resposta automática, alcance e telefone de teste) é feita no bot principal da empresa.');
+    const patch=settingsPatchSchema.parse(body),current=store.settings(),merged={...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS].map(k=>[k,current[k]])),...patch};
+    if(merged.opening>=merged.closing||merged.lunchEnd<merged.lunchStart)throw Error('Confira os horários de funcionamento e intervalo.');
+    if(patch.business){
+      const mix={...current.business,...patch.business};
+      for(const k of ['assistantName','desiredImprovements'])if(typeof mix[k]==='string'&&!mix[k].trim())delete mix[k];
+      merged.business=businessSchema.parse(mix);
+    }
+    // Presentation mode only answers the test number: it needs the main bot to be limited to that number (read from the company, set on the bot)
+    // and a DEMO customer. Changing the bot scope while it is on is refused by the bot route (botkeys.js).
+    // Only checked when this very patch touches the presentation: editing the name of an older company that already has it on must not fail.
+    if(merged.demoWhatsApp&&(Object.hasOwn(patch,'demoWhatsApp')||Object.hasOwn(patch,'demoCustomerId'))){
+      if(current.replyScope!=='test'||!current.testPhone)throw Error('A apresentação exige que o bot principal responda somente ao número de teste: defina o alcance "somente teste" e o telefone de teste no bot principal.');
+      if(!merged.demoCustomerId)throw Error('Selecione o cliente DEMO da apresentação.');
+      if(!runtime.core.required('customers',merged.demoCustomerId).is_demo)throw Error('Selecione um cliente DEMO para a apresentação.');
+    }
+    const keys=Object.keys(patch);
+    store.transaction(()=>{
+      store.saveSettings(Object.fromEntries(keys.map(k=>[k,merged[k]])));
+      // The company row in the master list shows the segment: keep it equal to the configured one.
+      if(keys.includes('business')&&merged.business.segment)masterStore.run('UPDATE workshops SET segment=? WHERE id=?',merged.business.segment,req.params.id);
+    });
+    record(req,runtime,'settings_saved',keys.join(','));
+    return settingsView(runtime);
+  }));
+
+  // ---------- Audit trail of the company ----------
+  master.get('/api/workshops/:id/audit',readLimited,wrap(req=>{
+    const {store}=tenant(req),names=new Map([...masterStore.all('SELECT id,name FROM users').map(u=>[u.id,u.name+' (KodeX)']),...store.all('SELECT id,name FROM users').map(u=>[u.id,u.name])]);
+    return {audit:store.all('SELECT id,actor,action,entity,created_at FROM audit ORDER BY created_at DESC LIMIT 100').map(e=>({...e,actor_name:names.get(e.actor)||e.actor}))};
+  }));
+}

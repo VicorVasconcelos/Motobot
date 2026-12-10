@@ -14,7 +14,7 @@ const HEADINGS={
   workshops:['Empresas','Empresas atendidas, segmento, plano e situação de acesso.'],
   plans:['Planos','Catálogo de planos: valor, módulos, teste e limites. Cada empresa tem um plano daqui.'],
   charges:['Cobranças','Cobranças das empresas e registro de recebimentos.'],
-  company:['Empresa','Plano, bots, chaves de API e integrações da empresa.'],
+  company:['Empresa','Plano, usuários, configuração, aprendizado, bots, chaves de API, integrações e atividade da empresa.'],
   keys:['Chaves de API','Gerar, rotacionar e revogar as chaves de um bot.'],
   notfound:['Página não encontrada','Esta seção do painel mestre não existe.']
 };

@@ -17,8 +17,9 @@ import {kodexContact} from './contact.js';
 import {signupSchema,slugify,trialEnd,renderSignup,signupHeaders,welcomeText} from './signup.js';
 import {randomInt} from 'node:crypto';
 import {createPlans,validationMessage} from './plans.js';
-import {createBots} from './botkeys.js';
+import {createBots,PROVIDERS} from './botkeys.js';
 import {createGoogleCalendar,DIRECTIONS,GOOGLE_ERROR_CODES} from './gcal.js';
+import {registerMasterAdmin} from './master-admin.js';
 
 export const MODULES=['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','whatsapp','export'];
 // Trial end: a real calendar day or nothing ('' from a form means "no trial").
@@ -100,6 +101,33 @@ export function createPlatform(directory,options={}){
   master.post('/api/workshops/:id/bots',wrap(req=>{workshop(req.params.id);const b=bots.create(req.params.id,req.body,req.user.id);masterStore.audit(req.user.id,'bot_created',b.id);return b;}));
   master.patch('/api/workshops/:id/bots/:botId',wrap(req=>{workshop(req.params.id);const {provider_key,...config}=req.body||{};const b=bots.update(req.params.id,req.params.botId,config,provider_key,req.user.id);masterStore.audit(req.user.id,'bot_updated',b.id);return b;}));
   master.post('/api/workshops/:id/bots/:botId/keys',wrap(req=>{workshop(req.params.id);return bots.issueKey(req.params.id,req.params.botId,req.user.id,{rotate:req.body?.rotate===true});}));
+  // Provider checks for a company's main bot, using the company's own runtime (server/ai.js): the key typed in the form or, when blank, the one already saved
+  // (encrypted) in the company. The key is never returned, logged or written to the audit trail, and is scrubbed from any error text before it leaves.
+  const providerLimited=rateLimit({windowMs:10*60000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'master-user:'+req.user.id,message:{error:'Muitos testes seguidos. Aguarde alguns minutos e tente novamente.'}});
+  const providerRequest=z.object({provider:z.enum(PROVIDERS).optional(),apiKey:z.string().trim().max(500).refine(v=>v===''||v.length>=8,'Chave inválida.').optional(),model:z.string().regex(/^[a-zA-Z0-9_.\/-]*$/).max(200).optional()});
+  const KEY_LIKE=/\b(?:sk-[A-Za-z0-9_*.-]{4,}|AIza[A-Za-z0-9_*-]{4,}|nvapi-[A-Za-z0-9_*-]{4,}|Bearer\s+[A-Za-z0-9._~+\/=*-]{8,})/g;
+  const scrubKeys=text=>String(text??'').replace(KEY_LIKE,'[chave removida]');
+  async function providerCheck(req,action,task){
+    workshop(req.params.id);
+    if(!bots.get(req.params.id,req.params.botId).is_primary)throw Error('Só o bot principal usa a chave do provedor. Selecione o bot principal para listar modelos ou testar.');
+    const p=providerRequest.parse(req.body||{}),runtime=getRuntime(req.params.id),secrets=[p.apiKey,runtime.store.settings().aiKey].filter(k=>k&&k.length>=8);
+    if(action)masterStore.audit(req.user.id,action,req.params.botId);
+    try{return await task(runtime.ai,{...p,apiKey:p.apiKey||undefined});}
+    catch(e){
+      // The provider refusing the credentials always gets one fixed sentence: its own text can echo (part of) the key.
+      if(e?.status===401||e?.status===403)throw Error('O provedor recusou a chave informada.');
+      if(secrets.some(k=>String(e?.message).includes(k)))throw Error('O provedor recusou o pedido. Confira a chave, o modelo e o provedor.');
+      if(['TimeoutError','AbortError'].includes(e?.name))throw Error('O provedor demorou a responder. Tente novamente.');
+      if(e instanceof SyntaxError||e instanceof z.ZodError)throw Error('O modelo não respondeu no formato do protocolo operacional. Selecione outro modelo e teste novamente.');
+      // Anything left is shown with every key-looking fragment (sk-…, AIza…, nvapi-…, Bearer …) removed.
+      const clean=scrubKeys(e?.message);
+      if(typeof e?.message==='string'&&clean!==e.message)throw Error(clean);
+      throw e;
+    }
+  }
+  master.post('/api/workshops/:id/bots/:botId/models',providerLimited,wrap(req=>providerCheck(req,null,async(ai,p)=>({models:await ai.models(p.apiKey,p.provider)}))));
+  master.post('/api/workshops/:id/bots/:botId/test',providerLimited,wrap(req=>providerCheck(req,'bot_provider_tested',(ai,p)=>ai.test(p))));
+  master.post('/api/workshops/:id/bots/:botId/test-flow',providerLimited,wrap(req=>providerCheck(req,'bot_flow_tested',(ai,p)=>ai.flowTest(p))));
   master.post('/api/workshops/:id/bots/:botId/keys/:keyId/revoke',wrap(req=>{workshop(req.params.id);return bots.revokeKey(req.params.id,req.params.botId,req.params.keyId,req.user.id);}));  // Google Calendar: configured per company, only here. The OAuth callback returns to this panel.
   // (the Google callback is registered above, before the session check)
   master.get('/api/workshops/:id/google',wrap(req=>{workshop(req.params.id);return google.status(req.params.id);}));
@@ -110,9 +138,13 @@ export function createPlatform(directory,options={}){
   master.post('/api/workshops/:id/google/disconnect',wrap(async req=>{workshop(req.params.id);return google.disconnect(req.params.id,req.user.id);}));  master.post('/api/charges/:id/billing-link',wrap(async req=>{const c=one('SELECT c.*,w.name workshop FROM platform_charges c JOIN workshops w ON w.id=c.workshop_id WHERE c.id=?',req.params.id);if(!c)throw Error('Cobrança não encontrada.');if(c.received_at)throw Error('Esta cobrança já foi recebida.');const result=await billing.createCharge({id:c.id,description:c.description,amount:c.amount,due_on:c.due_on,customer:c.workshop});run('UPDATE platform_charges SET external_ref=?,payment_url=? WHERE id=?',result.reference||null,result.url||null,c.id);masterStore.audit(req.user.id,'platform_billing_link_created',c.id);return {reference:result.reference||null,url:result.url||null};}));
   master.post('/api/workshops/:id/charges',wrap(req=>{const r=charge(req.params.id,req.body);masterStore.audit(req.user.id,'platform_charge_created',r.id);return r;}));
   master.post('/api/charges/:id/receive',wrap(req=>{const c=one('SELECT * FROM platform_charges WHERE id=?',req.params.id);if(!c)throw Error('Cobrança não encontrada.');if(req.body.confirmation!=='RECEBIDO')throw Error('Confirme o recebimento.');if(!c.received_at){run('UPDATE platform_charges SET received_at=? WHERE id=?',now(),c.id);masterStore.audit(req.user.id,'platform_receipt_recorded',c.id);}return {ok:true};}));
+  // Users, Lara learning, backup, full configuration and audit of each company: the workshop app serves none of these (server/master-admin.js).
+  registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap});
   master.use('/api',(_,res)=>res.status(404).json({error:'Rota não encontrada.'}));
   const dist=path.resolve(options.dist||'dist');if(fs.existsSync(dist)){master.use(express.static(dist,{index:false}));master.get('/{*path}',(_,res)=>res.sendFile(path.join(dist,'index.html')));}
-  master.use((e,req,res,next)=>{if(res.headersSent)return next(e);res.status(400).json({error:e instanceof z.ZodError?validationMessage(e):String(e.code||'').includes('SQLITE')?'Registro duplicado ou vínculo inválido.':e.message||'Não foi possível concluir.'});});
+  // File-system and network failures (mkdtemp, chmod, disk full...) carry server paths in their text: the master panel only gets a generic sentence, the detail goes to the server log (code and syscall only).
+  const systemFailure=e=>typeof e?.syscall==='string'||/^E[A-Z0-9]+$/.test(String(e?.code||''));
+  master.use((e,req,res,next)=>{if(res.headersSent)return next(e);if(!(e instanceof z.ZodError)&&systemFailure(e)){console.error('[master] falha do sistema ao concluir a operação:',e.code||'sem código',e.syscall||'');return res.status(400).json({error:'Não foi possível concluir a operação.'});}res.status(400).json({error:e instanceof z.ZodError?validationMessage(e):String(e.code||'').includes('SQLITE')?'Registro duplicado ou vínculo inválido.':e.message||'Não foi possível concluir.'});});
   const app=express();app.set('trust proxy',1);app.disable('x-powered-by');if(fs.existsSync(path.join(root,'pillar-licenses.json'))){const central=new URL(JSON.parse(fs.readFileSync(path.join(root,'pillar-licenses.json'),'utf8')).url);if(central.protocol!=='https:')throw Error('Pillar exige HTTPS.');app.use('/master',(_,res)=>res.redirect(303,central.origin+'/'));}else app.use('/master',master);
   // Open self-service signup: creates an isolated workshop with a free trial. Wired only when enabled.
   const signupPage=(res,status,error,values={})=>res.status(status).set(signupHeaders).type('html').send(renderSignup({error,values,trialDays:plans.signupPlan()?.trial_days||0,env}));
@@ -154,7 +186,7 @@ export function createPlatform(directory,options={}){
       try{
         w=provision({name:p.company,slug,joined_on:today,status:'active',segment:DEFAULT_SEGMENT,plan_id:plan.id});
         const r=getRuntime(w.id),tenantAuth=createAuth(r.store,{cookieName:'motobot_'+w.id.replaceAll('-',''),cookiePath:'/w/'+w.slug});
-        tenantAuth.createUser({name:p.name,email:p.email,password:p.password,role:'admin'});
+        tenantAuth.createUser({name:p.name,email:p.email,password:p.password,role:'manager'});
         tenantAuth.cookie(res,tenantAuth.login(p.email,p.password).token);
         masterStore.audit('system','workshop_self_signup',w.id);
         sendWelcome(req,w,p.email,plan);

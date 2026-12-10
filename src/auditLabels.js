@@ -15,6 +15,8 @@ const LABELS={
   bot_key_created:'Chave de API de bot gerada',
   bot_key_rotated:'Chave de API de bot rotacionada',
   bot_key_revoked:'Chave de API de bot revogada',
+  bot_provider_tested:'Conexão com a IA testada',
+  bot_flow_tested:'Fluxo da assistente testado',
   bot_settings_changed_by_master:'Configuração do bot alterada pelo painel mestre',
   bot_resumed:'Atendimento automático retomado',
   human_takeover:'Conversa assumida pela equipe',
@@ -55,9 +57,15 @@ const LABELS={
   scheduler_failed:'Falha em uma rotina automática',
   workshop_scheduler_failed:'Falha em uma rotina automática da empresa',
   settings_saved:'Configurações salvas',
-  setup_completed:'Primeiro acesso concluído (administrador criado)',
+  setup_completed:'Primeiro acesso concluído (gerente da oficina criado)',
   user_created:'Usuário criado',
   user_access_changed:'Acesso de usuário alterado',
+  user_role_changed:'Perfil de usuário alterado',
+  user_password_reset:'Senha de usuário redefinida pelo painel',
+  learning_review_approved:'Orientação da assistente aprovada',
+  learning_review_rejected:'Revisão da assistente descartada',
+  workshop_knowledge_approved:'Conhecimento da oficina aprovado',
+  workshop_knowledge_rejected:'Sugestão de conhecimento recusada',
   user_created_by_console:'Usuário criado pelo servidor',
   user_deleted_by_console:'Usuário removido pelo painel do servidor',
   user_email_changed_by_console:'E-mail de usuário alterado pelo servidor',
@@ -91,12 +99,16 @@ export function auditLabel(action){
   return 'Evento do sistema';
 }
 
-export function auditActor(actor,users=[]){
+// `name` is the actor_name the master panel's audit route sends: the person's name, or the raw id when the
+// server could not resolve it (then it is not shown, an id means nothing to the reader).
+export function auditActor(actor,users=[],name=''){
   if(!actor)return 'Sistema';
   if(actor==='system')return 'Sistema';
   if(actor==='setup')return 'Instalação';
   if(actor.startsWith('customer:'))return 'Cliente';
-  return users.find(u=>u.id===actor)?.name||'Usuário removido';
+  const known=users.find(u=>u.id===actor)?.name;
+  if(known)return known;
+  return name&&name!==actor?name:'Usuário removido';
 }
 
 // Consecutive identical events by the same actor collapse into one row with a counter.

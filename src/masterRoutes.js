@@ -14,9 +14,17 @@ export const masterPath={
   bots:id=>`/master/empresas/${seg(id)}/bots`,
   keys:(id,botId)=>`/master/empresas/${seg(id)}/bots/${seg(botId)}/chaves`,
   integrations:id=>`/master/empresas/${seg(id)}/integracoes`,
+  users:id=>`/master/empresas/${seg(id)}/usuarios`,
+  settings:id=>`/master/empresas/${seg(id)}/configuracao`,
+  learning:id=>`/master/empresas/${seg(id)}/aprendizado`,
+  activity:id=>`/master/empresas/${seg(id)}/atividade`,
   charges:()=>'/master/cobrancas',
   plans:()=>'/master/planos'
 };
+
+// One URL segment per tab of the company page (the summary tab has no segment). Looked up with hasOwn, so
+// a segment such as "constructor" or "__proto__" can never match.
+const COMPANY_TABS={bots:'bots',integracoes:'integrations',usuarios:'users',configuracao:'settings',aprendizado:'learning',atividade:'activity'};
 
 const NOT_FOUND={name:'notfound',nav:'workshops'};
 
@@ -33,8 +41,7 @@ export function parseMasterPath(pathname){
   if(parts.length===1)return {name:'workshops',nav:'workshops'};
   if(!isValidId(id))return NOT_FOUND;
   if(parts.length===2)return {name:'company',nav:'workshops',id,tab:'summary'};
-  if(parts.length===3&&section==='bots')return {name:'company',nav:'workshops',id,tab:'bots'};
-  if(parts.length===3&&section==='integracoes')return {name:'company',nav:'workshops',id,tab:'integrations'};
+  if(parts.length===3&&Object.hasOwn(COMPANY_TABS,section))return {name:'company',nav:'workshops',id,tab:COMPANY_TABS[section]};
   if(parts.length===5&&section==='bots'&&isValidId(botId)&&leaf==='chaves')return {name:'keys',nav:'workshops',id,botId};
   return NOT_FOUND;
 }

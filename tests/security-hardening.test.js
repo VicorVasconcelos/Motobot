@@ -381,15 +381,18 @@ test('setup of a customer workshop refuses KodeX e-mails; the main workshop and 
   assert.equal(tenant.all('SELECT id FROM users').length,0,'nenhum usuário criado na empresa cliente');
   assert.equal((await post('/w/moto-sigma/api/setup',admin('dona@oficina.test'))).status,200,'e-mail comum ativa a empresa com o mesmo código');
 
-  // The main workshop is KodeX's own: its first admin may be on the list.
+  // The main workshop is KodeX's own: its first user is an admin (KodeX) and may be on the list.
   const legacy=await post('/api/setup',{token:platform.legacyStore.setupToken(),name:'Equipe KodeX',email:'equipe@kodex.test',password:'senha-bem-longa-1'});
   assert.equal(legacy.status,200,await legacy.clone().text());
-  // The KodeX-only /api/users route may add another KodeX user.
+  assert.equal((await legacy.json()).user.role,'admin');
+  assert.equal(platform.legacyStore.one('SELECT role FROM users').role,'admin');
+  assert.equal(tenant.one('SELECT role FROM users').role,'manager','a oficina cliente nasce com gerente, nunca com administrador');
+  // /api/users no longer exists in a workshop (user management is only in the master panel).
   const login=await post('/api/login',{email:'equipe@kodex.test',password:'senha-bem-longa-1'});
   assert.equal(login.status,200);
   const cookie=login.headers.getSetCookie()[0].split(';')[0];
   const added=await fetch(base+'/api/users',{method:'POST',headers:{'Content-Type':'application/json',Origin:base,Cookie:cookie},body:JSON.stringify({name:'Colega',email:'dono@kodex.test',password:'senha-bem-longa-1',role:'admin'})});
-  assert.equal(added.status,200,await added.clone().text());
+  assert.equal(added.status,404);
 
   // The master panel setup is the KodeX team itself.
   const master=await post('/master/api/setup',{token:platform.masterStore.setupToken(),name:'Equipe KodeX',email:'equipe@kodex.test',password:'senha-bem-longa-1'});
@@ -441,4 +444,155 @@ test('the Google callback only redirects with a code from a closed list and the 
   for(const code of GOOGLE_ERROR_CODES)assert.ok(new RegExp(`\\b${code}:'`).test(source),`Master.jsx precisa de mensagem fixa para ${code}`);
   assert.ok(/Object\.hasOwn\(GOOGLE_ERRORS,code\)/.test(source),'código desconhecido cai na mensagem genérica');
   assert.ok(!/failure\.slice|message:failure[,}]/.test(source),'o texto de google_erro não pode ir direto para a tela');
+});
+
+// ---------- AI provider checks live only in the master panel ----------
+
+const TYPED_KEY='sk-ant-digitada-no-formulario-111';
+const SAVED_KEY='sk-ant-guardada-na-empresa-222';
+const BAD_KEY='sk-ant-chave-recusada-333333';
+const MASTER_PASSWORD='senha-bem-longa-123';
+const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
+
+// A fake provider API: no network. It records what it was asked and echoes a rejected key in its error text, like some real providers do.
+function fakeProvider(){
+  const calls=[];
+  const reply=(status,payload)=>({ok:status<400,status,json:async()=>payload,text:async()=>JSON.stringify(payload)});
+  const fetcher=async(url,options={})=>{
+    const body=options.body?JSON.parse(options.body):null,key=options.headers?.['x-api-key']||'';
+    calls.push({url:String(url),key,body});
+    if(key===BAD_KEY)return reply(401,{error:{message:'invalid x-api-key '+BAD_KEY}});
+    if(String(url).endsWith('/v1/models?limit=1000'))return reply(200,{data:[{id:'claude-haiku-teste'},{id:'claude-sonnet-teste'},{id:'embed-nao-e-chat'}]});
+    if(String(url).endsWith('/v1/messages')){
+      const flow=String(body.system||'').includes('CENÁRIO SINTÉTICO DE TESTE');
+      return reply(200,{stop_reason:'end_turn',content:[{type:'text',text:JSON.stringify(flow?{action:'service_request',serviceId:'oil',vehicleId:'vehicle-qa'}:{action:'reply',text:'OK'})}]});
+    }
+    return reply(404,{error:{message:'rota desconhecida'}});
+  };
+  return {fetcher,calls};
+}
+async function bootMasterWithProvider(t,{fetcher}={}){
+  const provider=fakeProvider(),dir=tmp('motobot-ai-master-'),platform=createPlatform(dir,{noAutoStart:true,env:{},fetcher:fetcher||provider.fetcher});
+  const base=await listen(t,platform.app,async()=>{await platform.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const headers={'Content-Type':'application/json',Origin:base};
+  await fetch(base+'/master/api/setup',{method:'POST',headers,body:JSON.stringify({token:platform.masterStore.setupToken(),name:'Equipe KodeX',email:'master@kodex.test',password:MASTER_PASSWORD})});
+  const login=await fetch(base+'/master/api/login',{method:'POST',headers,body:JSON.stringify({email:'master@kodex.test',password:MASTER_PASSWORD})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const master=(url,method='GET',body)=>fetch(base+'/master/api'+url,{method,headers:{...headers,Cookie:cookie},body:body?JSON.stringify(body):undefined});
+  const plan=platform.plans.create({name:'Completo',monthly:9900,setup_fee:0,trial_days:0,modules:['inbox','ai','whatsapp']});
+  const company=platform.provision({name:'Moto IA',slug:'moto-ia',joined_on:today(),plan_id:plan.id,trial_ends_on:null});
+  const [primary]=platform.bots.list(company.id,'system');
+  return {platform,base,master,provider,company,primary,path:name=>`/workshops/${company.id}/bots/${primary.id}/${name}`};
+}
+
+test('the master lists models and tests a company bot with the typed or the saved key and never returns the key',async t=>{
+  const {platform,master,provider,company,primary,path}=await bootMasterWithProvider(t);
+  const auditText=()=>JSON.stringify(platform.masterStore.all('SELECT * FROM audit'));
+  const tenant=()=>platform.getRuntime(company.id).store;
+
+  const typed=await master(path('models'),'POST',{provider:'anthropic',apiKey:TYPED_KEY});
+  assert.equal(typed.status,200);
+  const typedText=await typed.text();
+  assert.deepEqual(JSON.parse(typedText).models,['claude-haiku-teste','claude-sonnet-teste'],'só modelos de conversa, ordenados');
+  assert.ok(!typedText.includes(TYPED_KEY));
+  assert.equal(provider.calls.at(-1).key,TYPED_KEY,'a chave digitada foi usada no provedor');
+  assert.ok(!tenant().settings().aiKey,'listar modelos não grava a chave digitada');
+
+  const saved=await master(`/workshops/${company.id}/bots/${primary.id}`,'PATCH',{provider:'anthropic',model:'claude-haiku-teste',provider_key:SAVED_KEY});
+  assert.equal(saved.status,200);
+  const fromSaved=await master(path('models'),'POST',{});
+  assert.equal(fromSaved.status,200);
+  assert.ok(!(await fromSaved.text()).includes(SAVED_KEY));
+  assert.equal(provider.calls.at(-1).key,SAVED_KEY,'sem chave digitada, vale a chave já guardada na empresa');
+
+  const tested=await master(path('test'),'POST',{provider:'anthropic',model:'claude-sonnet-teste'});
+  assert.equal(tested.status,200);
+  const testedText=await tested.text(),result=JSON.parse(testedText);
+  assert.equal(result.ok,true);
+  assert.equal(result.model,'claude-sonnet-teste');
+  assert.match(result.response,/Protocolo operacional validado/);
+  assert.ok(!testedText.includes(SAVED_KEY));
+  assert.equal(provider.calls.at(-1).body.model,'claude-sonnet-teste');
+  assert.equal(provider.calls.at(-1).key,SAVED_KEY);
+
+  const withTyped=await master(path('test'),'POST',{provider:'anthropic',apiKey:TYPED_KEY,model:'claude-haiku-teste'});
+  assert.equal(withTyped.status,200);
+  assert.equal(provider.calls.at(-1).key,TYPED_KEY);
+  assert.equal(tenant().settings().aiKey,SAVED_KEY,'testar com outra chave não substitui a guardada');
+
+  const flow=await master(path('test-flow'),'POST',{provider:'anthropic',model:'claude-haiku-teste'});
+  assert.equal(flow.status,200);
+  const flowText=await flow.text();
+  assert.match(JSON.parse(flowText).response,/Lara validada/);
+  assert.ok(!flowText.includes(SAVED_KEY));
+
+  const audit=auditText();
+  assert.ok(audit.includes('bot_provider_tested')&&audit.includes('bot_flow_tested'),'os testes ficam no registro');
+  for(const secret of [TYPED_KEY,SAVED_KEY])assert.ok(!audit.includes(secret),'o registro nunca guarda a chave');
+});
+
+test('master provider checks scrub the key from provider errors and refuse what cannot work',async t=>{
+  const {platform,base,master,provider,company,primary,path}=await bootMasterWithProvider(t);
+  const rejected=await master(path('models'),'POST',{provider:'anthropic',apiKey:BAD_KEY});
+  assert.equal(rejected.status,400);
+  const rejectedText=await rejected.text();
+  assert.ok(!rejectedText.includes(BAD_KEY),'a chave que o provedor repetiu no erro não volta ao navegador');
+  assert.ok(JSON.parse(rejectedText).error.length>0);
+  const rejectedTest=await master(path('test'),'POST',{provider:'anthropic',apiKey:BAD_KEY,model:'claude-haiku-teste'});
+  assert.equal(rejectedTest.status,400);
+  assert.ok(!(await rejectedTest.text()).includes(BAD_KEY));
+
+  const asked=provider.calls.length;
+  assert.match((await (await master(path('models'),'POST',{provider:'anthropic'})).json()).error,/chave/i,'sem chave digitada nem guardada');
+  assert.equal((await master(path('models'),'POST',{provider:'openai'})).status,400);
+  for(const body of [{provider:'outro'},{provider:'anthropic',apiKey:'curta'},{provider:'anthropic',apiKey:'k'.repeat(501)},{provider:'anthropic',apiKey:TYPED_KEY,model:'modelo com espaço'},{provider:'anthropic',apiKey:TYPED_KEY,model:'m'.repeat(201)}]){
+    for(const route of ['models','test','test-flow'])assert.equal((await master(path(route),'POST',body)).status,400,`${route} ${JSON.stringify(body).slice(0,60)}`);
+  }
+  assert.equal(provider.calls.length,asked,'entrada inválida nunca chega ao provedor');
+
+  const second=platform.bots.create(company.id,{name:'Bot secundário',provider:'anthropic'},'system');
+  for(const route of ['models','test','test-flow']){
+    const response=await master(`/workshops/${company.id}/bots/${second.id}/${route}`,'POST',{provider:'anthropic',apiKey:TYPED_KEY,model:'claude-haiku-teste'});
+    assert.equal(response.status,400,route);
+    assert.match((await response.json()).error,/bot principal/);
+  }
+  assert.equal((await master(`/workshops/${company.id}/bots/inexistente/models`,'POST',{})).status,400);
+  assert.equal((await master(`/workshops/inexistente/bots/${primary.id}/models`,'POST',{})).status,400);
+  assert.equal(provider.calls.length,asked,'bot secundário ou inexistente nunca chega ao provedor');
+
+  for(const route of ['models','test','test-flow']){
+    const anonymous=await fetch(base+'/master/api'+path(route),{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:'{}'});
+    assert.equal(anonymous.status,401,route);
+  }
+});
+
+test('master provider checks: a 401/403 always gets one fixed sentence and other errors lose anything that looks like a key',async t=>{
+  const reply=(status,payload)=>({ok:false,status,json:async()=>payload,text:async()=>JSON.stringify(payload)});
+  const PARTIAL='sk-ant-digi*****-111',GOOGLE_PARTIAL='AIzaSyPartialKey1234',BEARER='Bearer abcdefghijkl1234';
+  const answers={
+    'chave-recusada-401':reply(401,{error:{message:'Incorrect API key provided: '+PARTIAL+'. Conta secreta-da-empresa'}}),
+    'chave-recusada-403':reply(403,{error:{message:'permissão negada para o projeto projeto-confidencial'}}),
+    'chave-erro-5xx-ab':reply(500,{error:{message:`falha interna perto de ${PARTIAL}, ${GOOGLE_PARTIAL} e Authorization: ${BEARER}`}}),
+    'chave-limite-429x':reply(429,{error:{message:'cota excedida'}})
+  };
+  const fetcher=async(url,options={})=>answers[options.headers?.['x-api-key']]||reply(404,{error:{message:'rota desconhecida'}});
+  const {master,path}=await bootMasterWithProvider(t,{fetcher});
+  const failure=async(route,apiKey)=>{const response=await master(path(route),'POST',{provider:'anthropic',apiKey,model:'claude-haiku-teste'});assert.equal(response.status,400,`${route} ${apiKey}`);return (await response.json()).error;};
+  for(const route of ['models','test','test-flow']){
+    for(const apiKey of ['chave-recusada-401','chave-recusada-403'])assert.equal(await failure(route,apiKey),'O provedor recusou a chave informada.',`${route} ${apiKey}: frase fixa, sem texto do provedor`);
+    const server=await failure(route,'chave-erro-5xx-ab');
+    for(const leak of [PARTIAL,GOOGLE_PARTIAL,BEARER,'abcdefghijkl1234','sk-ant-digi'])assert.ok(!server.includes(leak),`${route}: vazou ${leak} em "${server}"`);
+    assert.match(server,/\[chave removida\]/);assert.match(server,/retornou erro 500/,'o resto da explicação continua útil');
+    assert.match(await failure(route,'chave-limite-429x'),/atingiu o limite de requisições/,'erros sem chave seguem com a mensagem do provedor');
+  }
+});
+
+test('master provider checks have a per-user rate limit',async t=>{
+  const {master,provider,path}=await bootMasterWithProvider(t);
+  const statuses=[];
+  for(let n=0;n<31;n++)statuses.push((await master(path('models'),'POST',{provider:'invalido'})).status);
+  assert.deepEqual([...new Set(statuses.slice(0,30))],[400],'as 30 primeiras passam pela validação');
+  assert.equal(statuses[30],429,'a 31ª é barrada');
+  assert.equal(provider.calls.length,0);
+  assert.equal((await master('/state')).status,200,'o limite vale só para os testes de provedor');
 });

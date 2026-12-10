@@ -1,7 +1,7 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {X,ArrowUpRight,Inbox,Eye,EyeOff,AlertCircle,CheckCircle2} from 'lucide-react';
 import {m} from 'motion/react';
-import {labels} from './api';
+import {labels,API_BASE,downloadFile} from './api';
 // `reason` explains a disabled button: it is the `title` and a visually hidden sibling that the button
 // points to with aria-describedby (so it is not part of the button's accessible name).
 // An async onClick keeps the button busy until it settles; a second click meanwhile is ignored.
@@ -63,6 +63,20 @@ export function Form({fields,initial={},onSubmit,label='Salvar',children}){
   </form>;
 }
 export function Toast({value,close}){const error=value?.tone==='error';return <m.div initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} className={'toast '+(error?'toast-error':'')} role={error?'alert':'status'}>{error?<AlertCircle size={20}/>:<CheckCircle2 size={20}/>}<span>{typeof value==='string'?value:value.message}</span><button type="button" className="icon-button" onClick={close} aria-label="Fechar aviso"><X size={18}/></button></m.div>;}
+// A real <a href download> (works with the middle click, "save link as" and without scripts) whose plain click is
+// fetched instead, so a refusal from the server (403, rate limit 429, 5xx) is shown right below the link in readable
+// words instead of the browser saving the error as a file. `path` is relative to the API base, like api().
+export function DownloadLink({path,filename,className='button secondary',children}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  async function click(event){
+    if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    if(busy)return;
+    setBusy(true);setError('');
+    try{await downloadFile(path,filename);}catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  return <><a className={className} href={API_BASE+path} download={filename} aria-busy={busy||undefined} onClick={click}>{children}</a>{error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}</>;
+}
 export function LoadingScreen({error,retry}){return <div className="loading"><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}><span className="eyebrow">MotoBot</span><h2>{error?'Não foi possível carregar':'Preparando sua oficina'}</h2><p>{error||'Estamos organizando os dados da sua operação.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;}
 export const Option=(value,label)=>({value,label});
 export const Jump=({children,onClick})=><button type="button" className="text-button" onClick={onClick}>{children}<ArrowUpRight size={16}/></button>;

@@ -1,10 +1,11 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
-import {Bot,Copy,KeyRound,Plug,RefreshCw,Plus} from 'lucide-react';
-import {Badge,Button,ConfirmAction,Empty,Form,Option,Panel,Table} from './components';
+import {AlertCircle,Bot,CheckCircle2,Copy,Download,KeyRound,Plug,RefreshCw,Plus} from 'lucide-react';
+import {Badge,Button,ConfirmAction,DownloadLink,Empty,Field,Form,Option,Panel,Table} from './components';
 import {api,brl,date,stamp} from './api';
-import {masterPath,seg} from './masterRoutes';
+import {isValidId,masterPath,seg} from './masterRoutes';
 import {safeUrl} from './safeUrl';
-import {KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,WorkshopForm} from './MasterForms';
+import {auditActor,auditLabel,groupAudit} from './auditLabels';
+import {DemoForm,KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,ROLE_LABELS,SettingsForm,WorkshopForm,roleCounts,roleKey,roleOptions} from './MasterForms';
 
 const DIRECTION_LABELS={both:'Nos dois sentidos',to_google:'Somente do MotoBot para o Google',from_google:'Somente do Google para o MotoBot'};
 
@@ -19,7 +20,7 @@ export function Link({to,go,children,onClick,target,download,...props}){
 }
 
 function Tabs({id,tab,go}){
-  const items=[['summary','Resumo',masterPath.company(id)],['bots','Bots e chaves',masterPath.bots(id)],['integrations','Integrações',masterPath.integrations(id)]];
+  const items=[['summary','Resumo',masterPath.company(id)],['bots','Bots e chaves',masterPath.bots(id)],['integrations','Integrações',masterPath.integrations(id)],['users','Usuários',masterPath.users(id)],['settings','Configuração',masterPath.settings(id)],['learning','Aprendizado',masterPath.learning(id)],['activity','Atividade',masterPath.activity(id)]];
   return <nav className="settings-tabs" aria-label="Seções da empresa">{items.map(([key,label,to])=><Link key={key} to={to} go={go} className={key===tab?'active':''} aria-current={key===tab?'page':undefined}>{label}</Link>)}</nav>;
 }
 
@@ -41,6 +42,20 @@ function LoadError({message,retry}){
 }
 
 const Banner=({error,retry})=>error?<LoadError message={error} retry={retry}/>:null;
+
+// Loads one of the company's admin resources (users, settings, memory, audit). A newer request always wins and a
+// failed reload keeps the last good data, with the error next to it. Nothing is cached across companies: the page is keyed by id.
+function useResource(path){
+  const [state,setState]=useState({data:null,error:''}),latest=useRef(0);
+  const reload=useCallback(()=>{
+    const mine=++latest.current;
+    return api(path).then(data=>{if(mine===latest.current)setState({data,error:''});}).catch(e=>{if(mine===latest.current)setState(current=>({...current,error:e.message}));});
+  },[path]);
+  useEffect(()=>{reload();return()=>{latest.current+=1;};},[reload]);
+  return {...state,reload};
+}
+
+const Loading=({error,retry})=>error?<LoadError message={error} retry={retry}/>:<p role="status">Carregando…</p>;
 
 // Shows the plain key exactly once. The key lives only in this dialog's props: closing the dialog (or leaving
 // the route, or losing the session) drops it, and the server never returns it again.
@@ -64,10 +79,26 @@ function KeyReveal({secret,onDone}){
   </>;
 }
 
+// Short view of the company's people by profile; the full list and the actions are in the Users tab.
+function PeopleCard({id,go}){
+  const {data,error,reload}=useResource(`/workshops/${seg(id)}/users`);
+  const counts=data?roleCounts(data.users):[],inactive=data?data.users.filter(u=>!u.active).length:0;
+  return <Panel title="Pessoas e perfis" detail="Quem usa o sistema da oficina, por perfil. O Gerente é o dono ou o responsável da oficina." action={<Link className="button secondary small" to={masterPath.users(id)} go={go}>Gerenciar usuários</Link>}>
+    {!data?<Loading error={error} retry={reload}/>:<>
+      <Banner error={error} retry={reload}/>
+      {counts.length?<dl className="detail-list compact">
+        {counts.map(([role,count])=><div key={role}><dt>{ROLE_LABELS[role]}</dt><dd>{count}</dd></div>)}
+        {inactive>0&&<div><dt>Inativos</dt><dd>{inactive}</dd></div>}
+        <div><dt>Vagas do plano</dt><dd>{data.seats.used} de {data.seats.limit??'sem limite'}</dd></div>
+      </dl>:<p className="muted">Nenhum usuário ativo ainda. O código de ativação cria o primeiro Gerente da oficina.</p>}
+    </>}
+  </Panel>;
+}
+
 function SummaryTab({detail,ctx}){
   const {data,act,setModal,openCharge}=ctx,w=detail.workshop,life=LIFECYCLE[w.lifecycle]||LIFECYCLE.active;
   function edit(){setModal({title:'Editar '+w.name,body:data=><WorkshopForm data={data} workshop={w} onSubmit={v=>act(()=>api('/workshops/'+seg(w.id),v,'PATCH'),'Empresa atualizada')}/>});}
-  function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para criar o administrador.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
+  function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para o primeiro acesso: ele cria o responsável (Gerente) da oficina.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
   return <>
     <Panel title="Plano e acesso" detail="O plano vem do catálogo e define valor, módulos, teste e limites." action={<div className="row-actions"><Button small secondary onClick={edit}>Editar empresa</Button>{w.id!=='legacy'&&<Button small secondary onClick={activation}>Código de ativação</Button>}</div>}>
       <dl className="detail-list">
@@ -81,15 +112,49 @@ function SummaryTab({detail,ctx}){
       </dl>
       {!w.plan&&<p className="muted">Esta empresa é anterior ao catálogo e mantém o acesso. Para cobrar, atribua um plano em “Editar empresa”.</p>}
     </Panel>
+    <PeopleCard id={w.id} go={ctx.go}/>
     <Panel title="Cobranças da empresa" detail={data.billing.configured?`Provedor de cobrança: ${data.billing.provider}`:'Cobrança manual: nenhum provedor configurado. Os recebimentos são registrados à mão.'} action={<Button small onClick={()=>openCharge(w.id)}><Plus size={15}/> Lançar cobrança</Button>}>
       {detail.charges.length?<Table rows={detail.charges} columns={[["Descrição",c=><>{c.description}<small>{KIND_LABELS[c.kind]}{c.period?' · '+c.period:''}</small></>],["Valor",c=>brl(c.amount)],["Vencimento",c=>date(c.due_on)],["Situação",c=><Badge value={c.received_at?'completed':'pending'}>{c.received_at?'Recebida':'Em aberto'}</Badge>]]}/>:<Empty title="Nenhuma cobrança lançada">Lance a adesão ou a mensalidade para acompanhar os recebimentos.</Empty>}
     </Panel>
   </>;
 }
 
+// Primary bot only: list models and run the two connection tests through the master API. The key is read from
+// the form field when a button is clicked and goes straight into the request; it is never kept in state or shown back.
+function ProviderTools({workshopId,bot}){
+  const box=useRef(null),alive=useRef(true),[busy,setBusy]=useState(''),[models,setModels]=useState([]),[listed,setListed]=useState(''),[picked,setPicked]=useState(''),[result,setResult]=useState(null),[error,setError]=useState('');
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const field=name=>box.current?.closest('form')?.elements.namedItem(name),base=`/workshops/${seg(workshopId)}/bots/${seg(bot.id)}`;
+  async function run(kind,path,needsModel){
+    const provider=field('provider')?.value||bot.provider,apiKey=field('provider_key')?.value.trim()||undefined,model=field('model')?.value.trim()||undefined;
+    setError('');setResult(null);
+    if(needsModel&&!model){setError('Informe ou selecione um modelo primeiro.');return;}
+    setBusy(kind);
+    try{
+      const r=await api(base+path,{provider,...(apiKey?{apiKey}:{}),...(needsModel?{model}:{})});
+      if(!alive.current)return;
+      if(kind==='models'){setModels(Array.isArray(r.models)?r.models:[]);setListed(provider);setPicked('');}
+      else setResult({kind,model:r.model,response:r.response,latency:r.latency});
+    }catch(e){if(alive.current)setError(e.message);}
+    finally{if(alive.current)setBusy('');}
+  }
+  const wait='Aguarde a ação em andamento terminar.';
+  return <div ref={box} className="provider-tools">
+    <div className="row-actions">
+      <Button type="button" small secondary busy={busy==='models'} disabled={!!busy} reason={wait} onClick={()=>run('models','/models',false)}>Carregar modelos</Button>
+      <Button type="button" small secondary busy={busy==='test'} disabled={!!busy} reason={wait} onClick={()=>run('test','/test',true)}>Testar modelo</Button>
+      <Button type="button" small secondary busy={busy==='flow'} disabled={!!busy} reason={wait} onClick={()=>run('flow','/test-flow',true)}>Testar fluxo da Lara</Button>
+    </div>
+    <p className="muted">Usa o provedor e a chave informados acima; com o campo da chave vazio, usa a chave salva. O teste executa uma resposta real no provedor.</p>
+    {models.length>0&&<Field label={`${models.length} modelos disponíveis · ${PROVIDER_LABELS[listed]||listed}`} hint="Escolher um modelo preenche o campo Modelo. Clique em Salvar bot para guardar."><select value={picked} onChange={e=>{const value=e.target.value,input=field('model');setPicked(value);setResult(null);if(value&&input)input.value=value;}}><option value="">Escolher modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></Field>}
+    {error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}
+    {result&&<div role="status" className="success-note"><CheckCircle2 size={18}/><div><b>{result.kind==='flow'?'Fluxo da assistente validado':'Modelo respondeu'} em {(Number(result.latency||0)/1000).toFixed(1)} s</b><small>{result.model} · {result.response}</small></div></div>}
+  </div>;
+}
+
 // Creating a bot sends only name, provider, model, reply scope and test phone; the key, the rules and the
 // switches are set when editing the bot, so the create form does not offer fields that would be discarded.
-function BotForm({bot,onSubmit}){
+function BotForm({bot,workshopId,onSubmit}){
   const fields=[
     {key:'name',label:'Nome do bot'},
     {key:'provider',label:'Provedor de IA',options:Object.entries(PROVIDER_LABELS).map(([v,l])=>Option(v,l))},
@@ -103,12 +168,12 @@ function BotForm({bot,onSubmit}){
     {key:'reply_scope',label:'Escopo da resposta automática',options:[Option('test','Somente o número de teste'),Option('all','Todos os clientes')]},
     {key:'test_phone',label:'Telefone de teste (DDI + DDD)',required:false,placeholder:'5561999999999'}
   ];
-  return <Form initial={bot||{provider:'anthropic',reply_scope:'test'}} fields={fields} label={bot?'Salvar bot':'Criar bot'} onSubmit={onSubmit}/>;
+  return <Form initial={bot||{provider:'anthropic',reply_scope:'test'}} fields={fields} label={bot?'Salvar bot':'Criar bot'} onSubmit={onSubmit}>{bot?.is_primary&&<ProviderTools workshopId={workshopId} bot={bot}/>}</Form>;
 }
 
 function BotsTab({detail,ctx}){
   const {act,setModal,go}=ctx,w=detail.workshop;
-  const open=bot=>setModal({title:bot?'Configurar '+bot.name:'Novo bot',body:<BotForm bot={bot} onSubmit={v=>{
+  const open=bot=>setModal({title:bot?'Configurar '+bot.name:'Novo bot',body:<BotForm bot={bot} workshopId={w.id} onSubmit={v=>{
     if(!bot)return act(()=>api(`/workshops/${seg(w.id)}/bots`,{name:v.name,provider:v.provider,model:v.model,reply_scope:v.reply_scope,test_phone:v.test_phone}),'Bot criado');
     const {provider_key,...rest}=v;
     return act(()=>api(`/workshops/${seg(w.id)}/bots/${seg(bot.id)}`,provider_key?{...rest,provider_key}:rest,'PATCH'),'Bot atualizado');
@@ -186,6 +251,167 @@ function IntegrationsTab({id,ctx}){
   </Panel>;
 }
 
+const ROLE_HINT='Gerente é o dono ou um responsável da oficina. O perfil Administrador é exclusivo da equipe KodeX: só vale para e-mails da lista de administradores KodeX.';
+
+// People of the company. Every change goes through the master API and is refused there when it breaks a rule
+// (seat limit, KodeX-only profile, last Gerente); the refusal is shown inside the dialog that asked for it.
+// Passwords are read from the form field at submit time and go straight into the request: they are never kept in state.
+function UsersTab({id,ctx}){
+  const {act,setModal}=ctx,base=`/workshops/${seg(id)}/users`,{data,error,reload}=useResource(base);
+  if(!data)return <Loading error={error} retry={reload}/>;
+  const {users,seats}=data,full=seats.limit!=null&&seats.used>=seats.limit;
+  // Closes the dialog on success and reloads the list; a refusal rejects, so the dialog shows it.
+  const apply=(request,message)=>act(request,message).then(reload);
+  const create=()=>setModal({title:'Novo usuário',body:<Form fields={[
+    {key:'name',label:'Nome',autoComplete:'off',maxLength:200},
+    {key:'email',label:'E-mail',type:'email',autoComplete:'off',maxLength:254},
+    {key:'password',label:'Senha provisória',type:'password',autoComplete:'new-password',hint:'Mínimo de 12 caracteres. Informe-a à pessoa por um canal seguro.'},
+    {key:'role',label:'Perfil',options:roleOptions(),hint:ROLE_HINT}
+  ]} initial={{role:'attendant'}} label="Criar usuário" onSubmit={v=>apply(()=>api(base,{name:v.name.trim(),email:v.email.trim(),password:v.password,role:v.role}),'Usuário criado')}/>});
+  const changeRole=u=>setModal({title:'Alterar perfil · '+u.name,body:<Form fields={[{key:'role',label:'Perfil',options:roleOptions(),hint:ROLE_HINT}]} initial={{role:u.role}} label="Salvar perfil" onSubmit={v=>{
+    if(v.role===u.role)throw Error('Escolha um perfil diferente do atual.');
+    return apply(()=>api(`${base}/${seg(u.id)}`,{role:v.role},'PATCH'),'Perfil atualizado');
+  }}/>});
+  const toggle=u=>setModal({title:(u.active?'Desativar · ':'Reativar · ')+u.name,body:<ConfirmAction label={u.active?'Desativar usuário':'Reativar usuário'} onConfirm={()=>apply(()=>api(`${base}/${seg(u.id)}`,{active:!u.active},'PATCH'),u.active?'Usuário desativado':'Usuário reativado')}>
+    {u.active
+      ?<p><b>{u.name}</b> deixa de entrar no sistema e é desconectado(a) de todos os dispositivos agora. Os registros feitos por essa pessoa continuam no histórico.{u.counts_seat&&' A vaga do plano é liberada.'}</p>
+      :<p><b>{u.name}</b> volta a poder entrar no sistema.{u.counts_seat&&` Passa a ocupar uma vaga do plano (hoje ${seats.used} de ${seats.limit??'sem limite'} em uso).`}</p>}
+  </ConfirmAction>});
+  const resetPassword=u=>setModal({title:'Nova senha · '+u.name,body:<Form fields={[{key:'password',label:'Nova senha provisória',type:'password',autoComplete:'new-password',hint:'Mínimo de 12 caracteres. Informe-a à pessoa por um canal seguro.'}]} label="Salvar nova senha" onSubmit={v=>apply(()=>api(`${base}/${seg(u.id)}/password`,{password:v.password}),'Senha redefinida. A pessoa foi desconectada de todos os dispositivos.')}>
+    <p className="muted">A pessoa é desconectada de todos os dispositivos e entra com a nova senha. A senha não fica registrada na atividade da empresa.</p>
+  </Form>});
+  return <Panel title="Usuários da empresa" detail="Pessoas que entram no sistema da oficina. O Gerente é o dono ou o responsável da oficina." action={<Button small onClick={create}><Plus size={15}/> Novo usuário</Button>}>
+    <Banner error={error} retry={reload}/>
+    <p className={'seat-meter'+(full?' full':'')}><b>Vagas usadas: {seats.used}{seats.limit==null?' (plano sem limite de usuários)':` de ${seats.limit}`}</b>{full&&<span> · limite do plano atingido</span>}</p>
+    <p className="muted">Gerente é o dono ou os responsáveis da oficina; deve haver sempre ao menos um Gerente ativo. Atendente, Mecânico e Estoque são os perfis da equipe. O perfil Administrador é exclusivo da equipe KodeX e não ocupa vaga do plano.</p>
+    <Table rows={users} empty="Nenhum usuário cadastrado" columns={[
+      ['Nome',u=><b>{u.name}</b>],
+      ['E-mail',u=>u.email],
+      ['Perfil',u=><>{ROLE_LABELS[u.role]||u.role}{u.role==='admin'&&roleKey(u)==='manager'&&<small>Perfil antigo: age como Gerente</small>}</>],
+      ['Situação',u=><Badge value={u.active?'active':'failed'}>{u.active?'Ativo':'Inativo'}</Badge>],
+      ['Vaga do plano',u=>!u.counts_seat?'Equipe KodeX':u.active?'Ocupa vaga':'Libera a vaga (inativo)'],
+      ['Ações',u=><div className="row-actions"><Button small secondary onClick={()=>changeRole(u)} aria-label={'Alterar perfil de '+u.name}>Alterar perfil</Button><Button small secondary onClick={()=>toggle(u)} aria-label={(u.active?'Desativar ':'Reativar ')+u.name}>{u.active?'Desativar':'Reativar'}</Button><Button small secondary onClick={()=>resetPassword(u)} aria-label={'Definir nova senha de '+u.name}>Definir nova senha</Button></div>]
+    ]}/>
+  </Panel>;
+}
+
+// The file is a complete copy of the company's database. The link is a real <a href download>, but a plain click goes
+// through DownloadLink, which reads the server's refusal (e.g. 429 "Muitos backups seguidos") and shows it in role=alert.
+// The id is validated again here even though the route already did.
+function BackupPanel({id}){
+  return <Panel title="Cópia de segurança" detail="Cópia completa do banco de dados desta empresa (SQLite). Cada download fica registrado na atividade da empresa.">
+    <p className="key-warning"><b>Atenção:</b> o arquivo contém dados da empresa, como clientes, conversas, usuários e configurações. Guarde em local seguro, não envie por canais abertos e apague quando não precisar mais.</p>
+    {isValidId(id)
+      ?<div><DownloadLink path={`/workshops/${seg(id)}/backup`} filename="motobot-backup.sqlite"><Download size={16}/> Baixar backup do banco</DownloadLink></div>
+      :<p role="alert" className="error">Identificador de empresa inválido. O download foi bloqueado.</p>}
+  </Panel>;
+}
+
+// All company settings except the AI ones (they stay on the main bot, tab "Bots e chaves"). The server answers 400 with a
+// plain-language reason; it is shown inside the form that sent the change.
+function SettingsTab({id,ctx}){
+  const {act,data:state,go}=ctx,path=`/workshops/${seg(id)}/settings`,{data,error,reload}=useResource(path);
+  if(!data)return <Loading error={error} retry={reload}/>;
+  // A saved change remounts its form with what the server holds now; the other form keeps whatever is being typed.
+  const mainKey=JSON.stringify([data.name,data.phone,data.address,data.opening,data.closing,data.lunchStart,data.lunchEnd,data.workingDays,data.welcome,data.reminderHours,data.followupDays,data.automations,data.business]);
+  const demoKey=JSON.stringify([data.demoWhatsApp,data.demoCustomerId,data.botScope,data.demoCustomers]);
+  const save=(patch,message)=>act(()=>api(path,patch,'PATCH'),message,false).then(reload);
+  return <>
+    <Banner error={error} retry={reload}/>
+    <Panel title="Configuração da empresa" detail="Dados, horários, mensagem de boas-vindas, avisos automáticos e segmento. A inteligência artificial (provedor, chave, modelo e regras) é configurada em “Bots e chaves”.">
+      <SettingsForm key={mainKey} settings={data} segments={state.segments} onSubmit={patch=>save(patch,'Configuração salva')}/>
+    </Panel>
+    <Panel title="Demonstração" detail="Apresentação com um cliente fictício no WhatsApp de teste, separada da operação real.">
+      <DemoForm key={demoKey} settings={data} botLink={<Link to={masterPath.bots(id)} go={go}>Ajustar no bot principal</Link>} onSubmit={patch=>save(patch,'Demonstração atualizada')}/>
+    </Panel>
+    <BackupPanel id={id}/>
+  </>;
+}
+
+const REVIEW_KINDS={ai_failure:'Falha da IA',unmatched:'Mensagem não entendida',negative_feedback:'Reclamação do cliente',lesson_suggestion:'Sugestão da Lara'};
+const LESSON_MIN=10,LESSON_MAX=400;
+const Rows=({rows,empty,columns})=>rows.length?<Table rows={rows} columns={columns}/>:<p className="muted">{empty}</p>;
+
+// What the assistant learned for this company. Individual memories and error reviews only count after a person approves
+// them; approving is one click, anything that deletes asks for confirmation inside a dialog.
+function LearningTab({id,ctx}){
+  const {act,setModal}=ctx,base=`/workshops/${seg(id)}/memory`,{data,error,reload}=useResource(base),[drafts,setDrafts]=useState({}),[failure,setFailure]=useState('');
+  if(!data)return <Loading error={error} retry={reload}/>;
+  const memories=data.memories||[],reviews=data.reviews||[],lessons=data.lessons||[],knowledge=data.knowledge||[],candidates=data.candidates||[];
+  const approved=Object.values(memories.filter(m=>m.status==='approved').reduce((groups,m)=>{const group=groups[m.customer_id]||{id:m.customer_id,customer:m.customer,facts:[]};group.facts.push(m.fact);groups[m.customer_id]=group;return groups;},{}));
+  // Resolves when the change and the reload are done (the button stays busy); a refusal stays visible on the page.
+  const approve=(path,body,message)=>{setFailure('');return act(()=>api(base+path,body,'PATCH'),message,false).then(reload).catch(e=>setFailure(e.message));};
+  const confirm=({title,label,text,path,method,body,message})=>setModal({title,body:<ConfirmAction label={label} onConfirm={async()=>{setFailure('');await act(()=>api(base+path,body,method),message);await reload();}}>{text}</ConfirmAction>});
+  const reject=(title,label,path,message,text)=>confirm({title,label,path,method:'PATCH',body:{status:'rejected'},message,text:<p>{text} O item é apagado e não dá para desfazer.</p>});
+  const remove=(title,label,path,message,text)=>confirm({title,label,path,method:'DELETE',message,text:<p>{text} Não dá para desfazer.</p>});
+  const lessonOf=row=>drafts[row.id]??row.suggested_lesson??'';
+  const when=wait=>wait?stamp(wait):'—';
+  return <Panel title="Aprendizado da Lara" detail="O conhecimento geral é aprendido automaticamente. Memórias individuais e revisões de erros só passam a valer depois da aprovação de uma pessoa.">
+    {failure&&<p role="alert" className="error"><AlertCircle size={18}/>{failure}</p>}
+    <Banner error={error} retry={reload}/>
+    <p className="quiet-note">A captura ocorre na mesma chamada da resposta da IA, sem uma chamada paga adicional. O modelo não é treinado com as conversas: o que a Lara aprende entra como contexto das próximas respostas.</p>
+
+    <h3>Revisões de erros e sugestões aguardando aprovação</h3>
+    <Rows rows={reviews} empty="Nenhuma revisão aguardando aprovação." columns={[
+      ['Situação',row=><div className="description-cell"><b>{REVIEW_KINDS[row.kind]||row.kind}</b>{row.customer&&<small>{row.customer}</small>}{row.trigger_text&&<p>Cliente: {row.trigger_text}</p>}{row.reply_text&&<p>Lara: {row.reply_text}</p>}{row.detail&&<small>{row.detail}</small>}<small>{when(row.created_at)}</small></div>],
+      ['Orientação para a Lara',row=><div className="lesson-edit"><textarea rows={4} maxLength={LESSON_MAX} aria-label="Orientação aprovada para a Lara" placeholder="Explique, sem dados pessoais, como a Lara deve agir numa situação parecida." value={lessonOf(row)} onChange={e=>setDrafts(current=>({...current,[row.id]:e.target.value}))}/><small>{lessonOf(row).length}/{LESSON_MAX} caracteres · mínimo {LESSON_MIN}</small></div>],
+      ['Revisão',row=><div className="row-actions"><Button small onClick={()=>approve('/reviews/'+seg(row.id),{status:'approved',lesson:lessonOf(row).trim()},'Orientação aprovada para a Lara')} disabled={lessonOf(row).trim().length<LESSON_MIN} reason={`Escreva uma orientação de ${LESSON_MIN} a ${LESSON_MAX} caracteres.`}>Aprovar</Button><Button small secondary onClick={()=>reject('Descartar revisão','Descartar revisão','/reviews/'+seg(row.id),'Revisão descartada','A revisão deixa de aparecer e nada é aprendido com ela.')}>Descartar</Button></div>]
+    ]}/>
+
+    <h3>Orientações aprovadas</h3>
+    <Rows rows={lessons} empty="Nenhuma orientação aprovada ainda." columns={[
+      ['Orientação',row=><div className="description-cell">{row.lesson}</div>],
+      ['Aprovada',row=>when(row.reviewed_at)],
+      ['Ações',row=><Button small secondary onClick={()=>remove('Remover orientação','Remover orientação','/lessons/'+seg(row.id),'Orientação removida','A Lara deixa de usar esta orientação nas próximas respostas.')}>Remover</Button>]
+    ]}/>
+
+    <h3>Memórias individuais aguardando aprovação</h3>
+    <Rows rows={memories.filter(m=>m.status==='pending')} empty="Nenhuma memória individual aguardando aprovação." columns={[
+      ['Cliente',row=><b>{row.customer}</b>],
+      ['Informação sugerida',row=><div className="description-cell">{row.fact}</div>],
+      ['Recebida',row=>when(row.updated_at)],
+      ['Revisão',row=><div className="row-actions"><Button small onClick={()=>approve('/memories/'+seg(row.id),{status:'approved'},'Memória aprovada')}>Aprovar</Button><Button small secondary onClick={()=>reject('Rejeitar memória','Rejeitar memória','/memories/'+seg(row.id),'Memória rejeitada',`A informação sugerida sobre ${row.customer} não será usada.`)}>Rejeitar</Button></div>]
+    ]}/>
+
+    <h3>Memórias individuais aprovadas</h3>
+    <Rows rows={approved} empty="Nenhuma memória individual em uso." columns={[
+      ['Cliente',row=><b>{row.customer}</b>],
+      ['Informações em uso',row=><div className="description-cell">{row.facts.map((fact,i)=><p key={i}>{fact}</p>)}</div>],
+      ['Ações',row=><Button small secondary onClick={()=>remove('Apagar memória individual','Apagar memória','/customers/'+seg(row.id),'Memória individual apagada',`Tudo o que a Lara guardou sobre ${row.customer} é apagado.`)}>Apagar</Button>]
+    ]}/>
+
+    <h3>Conhecimento geral aprendido automaticamente</h3>
+    <Rows rows={knowledge} empty="Nenhum conhecimento geral aprendido ainda." columns={[
+      ['Conhecimento',row=><div className="description-cell">{row.fact}</div>],
+      ['Aprendido',row=>when(row.approved_at)],
+      ['Ações',row=><Button small secondary onClick={()=>remove('Remover conhecimento','Remover conhecimento','/knowledge/'+seg(row.id),'Conhecimento removido','A Lara deixa de usar este conhecimento nas próximas respostas.')}>Remover</Button>]
+    ]}/>
+
+    {candidates.length>0&&<>
+      <h3>Sugestões gerais antigas aguardando aprovação</h3>
+      <Table rows={candidates} columns={[
+        ['Sugestão',row=><div className="description-cell">{row.fact}</div>],
+        ['Recebida',row=>when(row.created_at)],
+        ['Revisão',row=><div className="row-actions"><Button small onClick={()=>approve('/candidates/'+seg(row.id),{status:'approved'},'Conhecimento aprovado para esta empresa')}>Aprovar</Button><Button small secondary onClick={()=>reject('Rejeitar sugestão','Rejeitar sugestão','/candidates/'+seg(row.id),'Sugestão rejeitada','A sugestão geral não será usada.')}>Rejeitar</Button></div>]
+      ]}/>
+    </>}
+  </Panel>;
+}
+
+// The company's audit trail in workshop language. The technical code stays one click away.
+function ActivityTab({id}){
+  const {data,error,reload}=useResource(`/workshops/${seg(id)}/audit`);
+  if(!data)return <Loading error={error} retry={reload}/>;
+  return <Panel title="Atividade da empresa" detail="Os últimos 100 eventos registrados no sistema desta empresa, do mais recente ao mais antigo." action={<Button small secondary onClick={reload}><RefreshCw size={15}/> Atualizar</Button>}>
+    <Banner error={error} retry={reload}/>
+    <Rows rows={groupAudit(data.audit||[])} empty="Nenhuma atividade registrada ainda." columns={[
+      ['Quando',a=>a.count>1?<>{stamp(a.created_at)}<small>desde {stamp(a.since)}</small></>:stamp(a.created_at)],
+      ['O que aconteceu',a=><><b>{auditLabel(a.action)}</b>{a.count>1&&<small className="audit-count">{a.count} vezes seguidas</small>}<details className="audit-tech"><summary>Detalhes técnicos</summary><code className="mono">{a.action}</code>{a.entity&&<code className="mono">{a.entity}</code>}</details></>],
+      ['Quem',a=>auditActor(a.actor,[],a.actor_name)]
+    ]}/>
+  </Panel>;
+}
+
 export function CompanyPage({id,tab,ctx}){
   const {detail,error,reload}=useDetail(id,ctx.version);
   if(!detail)return error?<LoadError message={error} retry={reload}/>:<p role="status">Carregando…</p>;
@@ -196,5 +422,9 @@ export function CompanyPage({id,tab,ctx}){
     {tab==='summary'&&<SummaryTab detail={detail} ctx={ctx}/>}
     {tab==='bots'&&<BotsTab detail={detail} ctx={ctx}/>}
     {tab==='integrations'&&<IntegrationsTab id={id} ctx={ctx}/>}
+    {tab==='users'&&<UsersTab id={id} ctx={ctx}/>}
+    {tab==='settings'&&<SettingsTab id={id} ctx={ctx}/>}
+    {tab==='learning'&&<LearningTab id={id} ctx={ctx}/>}
+    {tab==='activity'&&<ActivityTab id={id}/>}
   </>;
 }

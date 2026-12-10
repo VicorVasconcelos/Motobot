@@ -6,6 +6,9 @@ export const roles=['admin','manager','attendant','mechanic','stock'];
 // Without the variable (development, tests) every admin counts as KodeX, so nobody is locked out.
 export const kodexEmails=()=>String(process.env.KODEX_ADMIN_EMAILS||'').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
 export const isKodex=u=>!!u&&u.role==='admin'&&(kodexEmails().length===0||kodexEmails().includes(String(u.email||'').toLowerCase()));
+// In a workshop, 'admin' means KodeX staff only. A stored 'admin' whose e-mail is not on the KodeX list is the workshop owner
+// from before the profile split: it acts as 'manager' (nothing is migrated). Without KODEX_ADMIN_EMAILS every admin is KodeX.
+export const effectiveRole=u=>u&&u.role==='admin'&&!isKodex(u)?'manager':u?.role;
 // In production the server must not start without the KodeX staff list (otherwise every workshop admin
 // would count as KodeX) or without the public URL (used for e-mail links and the origin check).
 export function assertProductionConfig(env=process.env){
@@ -46,14 +49,16 @@ export const hashToken=value=>createHash('sha256').update(value).digest('hex');
 export function hashPassword(value){if(typeof value!=='string'||value.length<12||value.length>256)throw Error('Use uma senha de 12 a 256 caracteres.');const salt=randomBytes(16);return salt.toString('hex')+':'+scryptSync(value,salt,64).toString('hex');}
 export function verifyPassword(value,hash){try{const [salt,expected]=hash.split(':');const actual=scryptSync(value,Buffer.from(salt,'hex'),64);const stored=Buffer.from(expected,'hex');return actual.length===stored.length&&timingSafeEqual(actual,stored);}catch{return false;}}
 export function equalSecret(a,b){const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&timingSafeEqual(x,y);}
-export function createAuth(store,{cookieName='motobot_session',cookiePath='/'}={}){
+export function createAuth(store,{cookieName='motobot_session',cookiePath='/',workshopRoles=false}={}){
   const {one,run}=store;
+  // workshopRoles is on for workshop apps only: the master panel keeps the stored role (its own admins are KodeX by definition).
+  const shaped=u=>u&&workshopRoles?{...u,role:effectiveRole(u)}:u;
   function token(req){return String(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith(cookieName+'='))?.slice(cookieName.length+1);}
-  function user(req){const value=token(req);if(!value||!/^[a-f0-9]{64}$/.test(value))return null;return one('SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>? AND u.active=1',hashToken(value),now())||null;}
+  function user(req){const value=token(req);if(!value||!/^[a-f0-9]{64}$/.test(value))return null;return shaped(one('SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.hash=? AND s.expires_at>? AND u.active=1',hashToken(value),now()))||null;}
   // KodeX staff addresses (KODEX_ADMIN_EMAILS) are refused unless the caller explicitly vouches for the context
-  // ({allowKodex:true}: the KodeX-only /api/users route, the master panel setup and the main workshop setup).
+  // ({allowKodex:true}: the master panel setup, the master user routes and the main workshop setup).
   function createUser({name,email,password,role='attendant'},{allowKodex=false}={}){if(!roles.includes(role))throw Error('Perfil inválido.');if(typeof name!=='string'||name.trim().length<2||name.length>200)throw Error('Nome inválido.');if(typeof email!=='string'||!isValidEmail(email.trim()))throw Error('E-mail inválido.');if(allowKodex!==true&&kodexEmails().includes(email.trim().toLowerCase()))throw Error('Não foi possível criar a conta com este e-mail. Use outro endereço.');const key=id();run('INSERT INTO users(id,name,email,password_hash,role,created_at) VALUES(?,?,?,?,?,?)',key,name.trim(),email.trim().toLowerCase(),hashPassword(password),role,now());return {id:key,name,role,email};}
-  function login(email,password){if(typeof email!=='string'||typeof password!=='string'||password.length>256)return null;const u=one('SELECT * FROM users WHERE email=? AND active=1',email.trim().toLowerCase());const dummy='00000000000000000000000000000000:'+ '0'.repeat(128);if(!verifyPassword(password,u?.password_hash||dummy))return null;const token=randomBytes(32).toString('hex');run('INSERT INTO sessions VALUES(?,?,?)',hashToken(token),u.id,new Date(Date.now()+7*86400000).toISOString());return {token,user:{id:u.id,name:u.name,email:u.email,role:u.role}};}
+  function login(email,password){if(typeof email!=='string'||typeof password!=='string'||password.length>256)return null;const u=one('SELECT * FROM users WHERE email=? AND active=1',email.trim().toLowerCase());const dummy='00000000000000000000000000000000:'+ '0'.repeat(128);if(!verifyPassword(password,u?.password_hash||dummy))return null;const token=randomBytes(32).toString('hex');run('INSERT INTO sessions VALUES(?,?,?)',hashToken(token),u.id,new Date(Date.now()+7*86400000).toISOString());return {token,user:shaped({id:u.id,name:u.name,email:u.email,role:u.role})};}
   function requireUser(req,res,next){const u=user(req);if(!u)return res.status(401).json({error:'Entre na sua conta para continuar.'});req.user=u;next();}
   function allow(...allowed){return (req,res,next)=>allowed.includes(req.user.role)?next():res.status(403).json({error:'Seu perfil não pode realizar esta ação.'});}
   const kodex=(req,res,next)=>isKodex(req.user)?next():res.status(403).json({error:'Esta configuração é feita pela equipe KodeX.'});

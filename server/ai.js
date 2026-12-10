@@ -60,7 +60,7 @@ export function createAi(store,fetcher=fetch){
     const settings=store.settings();provider=getProvider(provider||settings.aiProvider);
     const key=getApiKey(provider,apiKey,settings),chosen=model||settings.aiModel;
     if(!chosen)throw Error(`Selecione um modelo da API ${providerName(provider)}.`);
-    if(isNonChatModel(chosen))throw Error(`O modelo "${chosen}" é um classificador de segurança ou de embeddings, não um modelo de conversa. Selecione um modelo de chat em WhatsApp e IA.`);
+    if(isNonChatModel(chosen))throw Error(`O modelo "${chosen}" é um classificador de segurança ou de embeddings, não um modelo de conversa. Selecione um modelo de chat.`);
     const system=messages.filter(message=>message.role==='system').map(message=>message.content).join('\n\n');
     const history=messages.filter(message=>message.role!=='system');let response,content,finishReason;
     if(providers[provider].format==='openai'){

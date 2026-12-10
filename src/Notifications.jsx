@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {Bell,CheckCheck} from 'lucide-react';
 import {stamp} from './api';
+import {can} from './permissions';
 
 // Notifications are derived from data the app already loads: no new table, and
 // read marks are kept per user in this browser. A changed state creates a new key,
@@ -11,7 +12,7 @@ export function buildNotifications(d){
   for(const f of (d.serviceFlows||[]).filter(x=>x.status==='stock_pending'&&!x.is_demo))items.push({key:`review:${f.id}`,page:'inbox',title:'Conferir estoque (atendente humano)',detail:`${f.service_name} · ${f.customer}`,at:f.updated_at});
   for(const q of (d.quotes||[]).filter(x=>x.status==='analysis'&&!x.is_demo))items.push({key:`quote:${q.id}`,page:'quotes',title:`Solicitação de orçamento ${q.code}`,detail:`${q.customer} · ${q.description.slice(0,70)}`,at:q.created_at});
   for(const p of (d.parts||[]).filter(x=>!x.is_demo&&x.available<=x.minimum))items.push({key:`stock:${p.id}:${p.available}`,page:'stock',title:'Estoque no mínimo',detail:`${p.name} · disponível ${p.available} (mínimo ${p.minimum})`,at:''});
-  if(d.whatsapp&&d.whatsapp.status!=='ready'&&(!d.modules||d.modules.includes('whatsapp'))&&d.user?.role==='admin')items.push({key:`whatsapp:${d.whatsapp.status}`,page:'connections',title:'WhatsApp desconectado',detail:'Abra WhatsApp e IA para ler o QR code e reconectar.',at:''});
+  if(d.whatsapp&&d.whatsapp.status!=='ready'&&(!d.modules||d.modules.includes('whatsapp'))&&can(d.user,'whatsappConnect'))items.push({key:`whatsapp:${d.whatsapp.status}`,page:'connections',title:'WhatsApp desconectado',detail:'Abra WhatsApp para ler o QR code e reconectar.',at:''});
   return items.sort((a,b)=>String(b.at).localeCompare(String(a.at)));
 }
 

@@ -102,6 +102,8 @@ export function createBots({masterStore,getTenantStore,planLimits}){
       // Only what changed goes to the tenant, so a field edited there meanwhile is never overwritten with an old value.
       patch=Object.fromEntries(Object.entries({aiProvider:p.provider,aiModel:p.model,personality:p.personality,aiEnabled:p.ai_enabled,autoReply:p.auto_reply,replyScope:p.reply_scope,testPhone:p.test_phone}).filter(([k,v])=>tenant[k]!==v));
       if(typedKey)patch.aiKey=typedKey;
+      // Presentation mode (demoWhatsApp) only works while the bot answers just the test number: moving the scope away or clearing the phone is refused, not silently undone.
+      if(tenant.demoWhatsApp&&(patch.replyScope!==undefined||patch.testPhone!==undefined)&&(p.reply_scope!=='test'||!p.test_phone))throw Error('A apresentação (modo demonstração) está ligada e exige alcance somente para o número de teste. Desligue a apresentação nas configurações da empresa antes de mudar o alcance ou o telefone de teste.');
       previous=Object.fromEntries(Object.keys(patch).map(k=>[k,tenant[k]]));
       if(Object.keys(patch).length)tenantStore.saveSettings(patch);
     }

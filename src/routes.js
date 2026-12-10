@@ -2,7 +2,7 @@
 export const ROUTES={
   overview:'/operacao',inbox:'/atendimento',agenda:'/agenda',customers:'/clientes',quotes:'/orcamentos',
   orders:'/servicos',stock:'/estoque',maintenance:'/trocas-de-oleo',campaigns:'/campanhas',
-  insights:'/oportunidades',connections:'/whatsapp-ia',settings:'/configuracoes'
+  insights:'/oportunidades',connections:'/whatsapp-ia',company:'/empresa',settings:'/configuracoes'
 };
 const byPath=Object.fromEntries(Object.entries(ROUTES).map(([page,path])=>[path,page]));
 

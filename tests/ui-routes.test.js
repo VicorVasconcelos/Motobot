@@ -4,6 +4,14 @@ import {parseMasterPath,masterPath,isValidId,seg,MASTER_HOME} from '../src/maste
 import {safeUrl} from '../src/safeUrl.js';
 import {isUnnamed,labelNames,UNNAMED_LABEL} from '../src/names.js';
 import {getTheme,setTheme,toggleTheme} from '../src/theme.js';
+import {auditLabel,auditActor,groupAudit} from '../src/auditLabels.js';
+import {can,roleOf,ROLE_LABELS,ordersPageAvailable,catalogOnCompany,exportAvailable} from '../src/permissions.js';
+import {ROUTES,pageFromPath,pathFor} from '../src/routes.js';
+import {COMPANY_KEYS,companyPayload,validateCompany,hoursSummary,lunchSummary,daysSummary,clock} from '../src/companyForm.js';
+import {api,failureMessage,fileNameFrom,downloadFile} from '../src/api.js';
+import fs from 'node:fs';
+
+const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
 
 const UUID='3f2b8c1e-5a47-4d1b-9c0e-6a1d2b3c4d5e',BOT='0b9d7a52-1c3e-4f60-8a9b-7c6d5e4f3a2b';
 
@@ -38,6 +46,52 @@ test('master routes: ids are validated and encoded before they reach a URL or an
   assert.equal(MASTER_HOME,'/master/empresas');
 });
 
+test('master routes: users, configuration, learning and activity have their own deep-linkable tab',()=>{
+  const tabs={usuarios:'users',configuracao:'settings',aprendizado:'learning',atividade:'activity'};
+  for(const [segment,tab] of Object.entries(tabs)){
+    assert.deepEqual(parseMasterPath(`/master/empresas/${UUID}/${segment}`),{name:'company',nav:'workshops',id:UUID,tab},segment);
+    assert.deepEqual(parseMasterPath(`/master/empresas/${UUID}/${segment}/`),{name:'company',nav:'workshops',id:UUID,tab},segment+'/');
+    assert.deepEqual(parseMasterPath(`/master/empresas/legacy/${segment}`),{name:'company',nav:'workshops',id:'legacy',tab},'legacy '+segment);
+    assert.equal(parseMasterPath(`/master/empresas/${UUID}/${segment}/extra`).name,'notfound',segment+'/extra');
+    assert.equal(parseMasterPath(`/master/empresas/${UUID}/${segment}/${BOT}/chaves`).name,'notfound',segment+' as a bot area');
+    assert.equal(parseMasterPath(`/master/empresas/${'a b'}/${segment}`).name,'notfound','invalid id on '+segment);
+    assert.equal(parseMasterPath(`/master/empresas/..%2Fplanos/${segment}`).name,'notfound','traversal id on '+segment);
+  }
+  assert.equal(masterPath.users(UUID),`/master/empresas/${UUID}/usuarios`);
+  assert.equal(masterPath.settings(UUID),`/master/empresas/${UUID}/configuracao`);
+  assert.equal(masterPath.learning(UUID),`/master/empresas/${UUID}/aprendizado`);
+  assert.equal(masterPath.activity(UUID),`/master/empresas/${UUID}/atividade`);
+  assert.equal(masterPath.users('a/b'),'/master/empresas/a%2Fb/usuarios');
+  // Every generated path parses back to the tab it was built for.
+  for(const [builder,tab] of [['users','users'],['settings','settings'],['learning','learning'],['activity','activity'],['bots','bots'],['integrations','integrations']])
+    assert.equal(parseMasterPath(masterPath[builder](UUID)).tab,tab,builder);
+  // Inherited object keys are never tab names.
+  for(const bad of ['constructor','__proto__','toString','hasOwnProperty','valueOf'])assert.equal(parseMasterPath(`/master/empresas/${UUID}/${bad}`).name,'notfound',bad);
+  // The existing tabs keep their URLs.
+  assert.equal(parseMasterPath(`/master/empresas/${UUID}`).tab,'summary');
+  assert.equal(masterPath.bots(UUID),`/master/empresas/${UUID}/bots`);
+  assert.equal(masterPath.integrations(UUID),`/master/empresas/${UUID}/integracoes`);
+});
+
+test('audit trail: the new events have workshop-language labels and the actor name comes from the master panel',()=>{
+  assert.equal(auditLabel('user_role_changed'),'Perfil de usuário alterado');
+  assert.equal(auditLabel('user_password_reset'),'Senha de usuário redefinida pelo painel');
+  assert.equal(auditLabel('setup_completed'),'Primeiro acesso concluído (gerente da oficina criado)');
+  assert.equal(auditLabel('learning_review_approved'),'Orientação da assistente aprovada');
+  assert.equal(auditLabel('something_unknown'),'Evento do sistema');
+  assert.equal(auditActor('abc',[],'Ana (KodeX)'),'Ana (KodeX)');
+  assert.equal(auditActor('abc',[{id:'abc',name:'Maria'}],'Ana (KodeX)'),'Maria');
+  assert.equal(auditActor('abc',[],'abc'),'Usuário removido');
+  assert.equal(auditActor('abc'),'Usuário removido');
+  assert.equal(auditActor('system',[],'system'),'Sistema');
+  assert.equal(auditActor('customer:1',[],'customer:1'),'Cliente');
+  assert.equal(auditActor('',[],''),'Sistema');
+  const rows=groupAudit([{action:'settings_saved',actor:'u1',created_at:'2026-01-02'},{action:'settings_saved',actor:'u1',created_at:'2026-01-01'},{action:'user_created',actor:'u1',created_at:'2026-01-01'}]);
+  assert.equal(rows.length,2);
+  assert.equal(rows[0].count,2);
+  assert.equal(rows[0].since,'2026-01-01');
+});
+
 test('safeUrl accepts only https and same-site paths',()=>{
   assert.equal(safeUrl('https://pay.example.com/x?a=1'),'https://pay.example.com/x?a=1');
   assert.equal(safeUrl('/w/oficina/ativar?token=abc'),'/w/oficina/ativar?token=abc');
@@ -58,6 +112,15 @@ test('unnamed customers: only phone-like names (8+ digits) are relabelled',()=>{
   assert.equal(state.conversations[0].customer_unnamed,true);
   assert.equal(state.conversations[0].phone,'5561999999999');
   assert.equal(state.conversations[1].customer,'Maria');
+});
+
+test('AI configuration lives only in the master panel: the workshop settings screen never reads or sends it',()=>{
+  const source=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  for(const field of ['aiProvider','aiModel','aiKey','hasApiKey','aiEnabled','autoReply','replyScope','testPhone','personality','AI_PROVIDERS','/ai/models','/ai/test'])assert.ok(!source.includes(field),`settings.jsx ainda cita ${field}`);
+  assert.ok(!source.includes('Configurar provedor de IA'));
+  assert.ok(source.includes('A inteligência artificial é configurada pela KodeX no Painel mestre.'));
+  assert.equal(auditLabel('bot_provider_tested'),'Conexão com a IA testada');
+  assert.equal(auditLabel('bot_flow_tested'),'Fluxo da assistente testado');
 });
 
 test('theme: the attribute on <html> is the source of truth, so it works when localStorage fails',()=>{
@@ -85,4 +148,229 @@ test('theme: the attribute on <html> is the source of truth, so it works when lo
     delete globalThis.document;delete globalThis.window;
     if(original)Object.defineProperty(globalThis,'localStorage',original);else delete globalThis.localStorage;
   }
+});
+
+const profile=(role,kodex=false)=>({id:'u1',name:'Pessoa',role,kodex});
+const ACTIONS=['whatsappConnect','whatsappUnlink','companyView','companyEdit','activityView','serviceEdit','customerEdit','partEdit','kodexArea','frontDesk','management'];
+const grants=user=>ACTIONS.filter(action=>can(user,action));
+
+test('permissions: each profile gets exactly the actions of the product matrix',()=>{
+  assert.deepEqual(grants(profile('admin',true)),ACTIONS,'KodeX: everything inside the workshop plus the KodeX area');
+  assert.deepEqual(grants(profile('manager')),['whatsappConnect','companyView','companyEdit','activityView','serviceEdit','customerEdit','partEdit','frontDesk','management']);
+  assert.deepEqual(grants(profile('attendant')),['whatsappConnect','companyView','serviceEdit','customerEdit','partEdit','frontDesk']);
+  assert.deepEqual(grants(profile('mechanic')),['companyView']);
+  assert.deepEqual(grants(profile('stock')),['companyView','partEdit']);
+});
+
+test('permissions: whatsapp, company, services, parts and the KodeX area per profile',()=>{
+  for(const role of ['manager','attendant'])assert.equal(can(profile(role),'whatsappConnect'),true,role+' reads the QR code');
+  for(const role of ['mechanic','stock'])assert.equal(can(profile(role),'whatsappConnect'),false,role+' does not connect WhatsApp');
+  assert.equal(can(profile('admin',true),'whatsappConnect'),true);
+  assert.equal(can(profile('admin',true),'whatsappUnlink'),true);
+  for(const role of ['manager','attendant','mechanic','stock'])assert.equal(can(profile(role),'whatsappUnlink'),false,role+' cannot unlink the number');
+  for(const role of ['admin','manager','attendant','mechanic','stock'])assert.equal(can(profile(role,role==='admin'),'companyView'),true,role+' sees the company page');
+  for(const role of ['attendant','mechanic','stock']){assert.equal(can(profile(role),'companyEdit'),false,role);assert.equal(can(profile(role),'activityView'),false,role);}
+  for(const role of ['manager'])assert.equal(can(profile(role),'companyEdit')&&can(profile(role),'activityView'),true);
+  for(const role of ['admin','manager','attendant'])assert.equal(can(profile(role,role==='admin'),'serviceEdit'),true,role+' edits services');
+  for(const role of ['mechanic','stock'])assert.equal(can(profile(role),'serviceEdit'),false,role+' only reads services');
+  for(const role of ['admin','manager','attendant','stock'])assert.equal(can(profile(role,role==='admin'),'partEdit'),true,role+' edits parts');
+  assert.equal(can(profile('mechanic'),'partEdit'),false);
+  for(const role of ['manager','attendant','mechanic','stock'])assert.equal(can(profile(role),'kodexArea'),false,role+' never sees the KodeX area');
+});
+
+test('permissions: a manager never has less than an attendant, and KodeX never less than a manager',()=>{
+  const attendant=grants(profile('attendant')),manager=grants(profile('manager')),kodex=grants(profile('admin',true));
+  for(const action of attendant)assert.ok(manager.includes(action),'manager lacks '+action);
+  for(const action of manager)assert.ok(kodex.includes(action),'KodeX lacks '+action);
+  assert.ok(manager.length>attendant.length,'the manager also has the management actions');
+});
+
+test('permissions: an admin who is not KodeX acts as manager; unknown input is denied',()=>{
+  assert.equal(roleOf(profile('admin',false)),'manager');
+  assert.equal(roleOf({role:'admin'}),'manager');
+  assert.deepEqual(grants(profile('admin',false)),grants(profile('manager')));
+  assert.equal(can(profile('admin',false),'kodexArea'),false);
+  assert.equal(can(profile('admin',false),'whatsappUnlink'),false);
+  assert.equal(can({role:'manager',kodex:true},'kodexArea'),true,'kodex flag from the server decides the KodeX area');
+  for(const user of [null,undefined,{},{role:5},{role:'owner'},{role:'__proto__'},'admin'])for(const action of ACTIONS)assert.equal(can(user,action),false,JSON.stringify(user)+' '+action);
+  for(const action of ['','nope','constructor','__proto__','toString','hasOwnProperty',null,undefined,5])assert.equal(can(profile('admin',true),action),false,String(action));
+  assert.equal(ROLE_LABELS.manager,'Gerente');
+  assert.equal(ROLE_LABELS.admin,'Administrador (equipe KodeX)');
+  assert.equal(ROLE_LABELS.attendant,'Atendente');
+});
+
+test('routes: Empresa has its own URL, with and without a tenant prefix',()=>{
+  assert.equal(ROUTES.company,'/empresa');
+  assert.equal(pageFromPath('/empresa'),'company');
+  assert.equal(pageFromPath('/empresa/'),'company');
+  assert.equal(pageFromPath('/w/oficina/empresa','/w/oficina'),'company');
+  assert.equal(pathFor('company','/w/oficina'),'/w/oficina/empresa');
+  assert.equal(pageFromPath('/configuracoes'),'settings');
+  assert.equal(pageFromPath('/whatsapp-ia'),'connections');
+  assert.equal(pageFromPath('/servicos'),'orders');
+  assert.equal(pageFromPath('/empresa/outra'),'overview');
+});
+
+test('company form: only the eight allowed fields are ever sent, cleaned up',()=>{
+  assert.deepEqual(COMPANY_KEYS,['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays']);
+  const full={id:'x',name:'  Oficina Boa  ',phone:' 6133334444 ',address:' Rua 1 ',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[5,1,1,3],welcome:'oi',automations:true,reminderHours:5,business:{segment:'x'},profile:{},aiKey:'secret'};
+  const payload=companyPayload(full);
+  assert.deepEqual(Object.keys(payload),COMPANY_KEYS);
+  assert.deepEqual(payload,{name:'Oficina Boa',phone:'6133334444',address:'Rua 1',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[1,3,5]});
+  assert.deepEqual(full.workingDays,[5,1,1,3],'the source is not changed');
+  assert.deepEqual(companyPayload({}).workingDays,[]);
+  assert.equal(companyPayload({name:null}).name,'');
+});
+
+test('company form: problems are reported in plain Portuguese before anything is sent',()=>{
+  const ok={name:'Oficina',phone:'',address:'',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[1,2]};
+  assert.equal(validateCompany(ok),'');
+  assert.equal(validateCompany({...ok,lunchStart:720,lunchEnd:720}),'','no lunch break is allowed');
+  assert.match(validateCompany({...ok,name:' a '}),/nome da empresa/);
+  assert.match(validateCompany({...ok,opening:NaN}),/horários/);
+  assert.match(validateCompany({...ok,opening:1080,closing:480}),/abertura/);
+  assert.match(validateCompany({...ok,lunchStart:800,lunchEnd:700}),/intervalo/);
+  assert.match(validateCompany({...ok,workingDays:[]}),/dia de atendimento/);
+});
+
+test('company form: hours, break and days read well',()=>{
+  const s={opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[6,1,2]};
+  assert.equal(hoursSummary(s),'08:00 às 18:00');
+  assert.equal(lunchSummary(s),'12:00 às 13:00');
+  assert.equal(lunchSummary({...s,lunchEnd:720}),'Sem intervalo');
+  assert.equal(daysSummary(s.workingDays),'Seg, Ter, Sáb');
+  assert.equal(daysSummary([]),'Nenhum dia marcado');
+  assert.equal(hoursSummary({}),'—');
+});
+
+test('workshop screens: no leftovers of what moved to the master panel, and every label says "tipo de agendamento"',()=>{
+  const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
+  const settings=read('settings.jsx');
+  for(const gone of ['BusinessPanel','LearningManager','SettingsTabs','/memory','/users','/backup','/demo','Modo demonstração','Pessoas e acessos','Aprendizado da Lara'])assert.ok(!settings.includes(gone),'settings.jsx ainda cita '+gone);
+  for(const kept of ['Abrir Painel mestre','Desvincular número','/whatsapp/disconnect','ConfirmAction','/master/'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
+  for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
+  for(const file of ['Company.jsx','ServiceCatalog.jsx','settings.jsx'])assert.ok(!/recurso/i.test(read(file)),file+' usa a palavra recurso');
+  const shell=read('AppShell.jsx');
+  assert.ok(shell.includes("['company','Empresa'"),'o menu tem o item Empresa');
+  assert.ok(shell.includes("can(data.user,'kodexArea')")&&shell.includes("can(data.user,'whatsappConnect')"),'o menu usa as permissões por perfil');
+  const company=read('Company.jsx');
+  assert.ok(company.includes('As demais configurações da oficina são feitas pela KodeX'));
+  assert.ok(company.includes('role="tablist"'));
+  assert.ok(company.includes("can(d.user,'activityView')")&&company.includes("tab==='atividade'&&showActivity"),'a aba Atividade só existe para quem pode ver');
+  assert.ok(company.includes("companyPayload(form)"),'o formulário envia só os campos permitidos');
+  const catalog=read('ServiceCatalog.jsx');
+  for(const route of ["'/services'","'/resources'","'/resources/'+type.id"])assert.ok(catalog.includes(route),'ServiceCatalog.jsx perdeu '+route);
+  assert.ok(!/DELETE/.test(catalog),'serviços e tipos de agendamento nunca são excluídos');
+  assert.ok(read('Auth.jsx').includes('fale com o gerente da oficina'));
+  assert.ok(!read('Auth.jsx').includes('Crie seu administrador'));
+});
+
+test('hours: 24:00 is shown as 23:59 in the time input without changing the stored value, so the form can be saved',()=>{
+  assert.equal(clock(1440),'23:59');
+  assert.equal(clock(1439),'23:59');
+  assert.equal(clock(1020),'17:00');
+  assert.equal(clock(0),'00:00');
+  assert.equal(clock(-5),'00:00');
+  assert.equal(clock(undefined),'00:00');
+  assert.equal(clock('540'),'09:00');
+  // The form still validates and sends 1440 as it was stored: only the displayed value is limited.
+  const form={name:'Oficina',opening:480,closing:1440,lunchStart:720,lunchEnd:780,workingDays:[1,2,3]};
+  assert.equal(validateCompany(form),'');
+  assert.equal(companyPayload(form).closing,1440);
+  assert.equal(hoursSummary(form),'08:00 às 24:00');
+  const company=read('Company.jsx'),master=read('MasterForms.jsx');
+  assert.ok(company.includes('clock(form[key])'),'Company.jsx usa clock() no campo de horário');
+  assert.ok(master.includes("from './companyForm'")&&!master.includes('const clock='),'MasterForms.jsx reaproveita o clock() comum');
+});
+
+test('service catalogue: the Company page offers it only where the Serviços page does not exist',()=>{
+  const attendant={role:'attendant'},manager={role:'manager'},mechanic={role:'mechanic'},stock={role:'stock'},kodex={role:'admin',kodex:true};
+  const full=['inbox','agenda','workshop','stock','export'],noWorkshop=['inbox','agenda','stock','export'];
+  const oficina={navigation:{}},semOrders={navigation:{orders:false}};
+  // The page exists: the catalogue stays there and the Company page does not repeat it.
+  assert.equal(ordersPageAvailable({modules:full,profile:oficina}),true);
+  for(const user of [attendant,manager,kodex])assert.equal(catalogOnCompany({user,modules:full,profile:oficina}),false);
+  // No 'workshop' module, or the segment hides the page: the front desk, managers and KodeX get the tab.
+  assert.equal(ordersPageAvailable({modules:noWorkshop,profile:oficina}),false);
+  assert.equal(ordersPageAvailable({modules:full,profile:semOrders}),false);
+  for(const user of [attendant,manager,kodex]){
+    assert.equal(catalogOnCompany({user,modules:noWorkshop,profile:oficina}),true,roleOf(user));
+    assert.equal(catalogOnCompany({user,modules:full,profile:semOrders}),true,roleOf(user)+' sem Serviços no segmento');
+  }
+  // The shop floor only reads: no tab, and a missing/unknown user never gets one.
+  for(const user of [mechanic,stock,null,undefined,{}])assert.equal(catalogOnCompany({user,modules:noWorkshop,profile:semOrders}),false);
+  // A stale non-KodeX 'admin' acts as manager, so it also gets the tab.
+  assert.equal(catalogOnCompany({user:{role:'admin'},modules:noWorkshop,profile:oficina}),true);
+  // Modules not sent yet behave like the menu: nothing is hidden.
+  assert.equal(ordersPageAvailable({modules:undefined,profile:oficina}),true);
+  assert.equal(catalogOnCompany({user:attendant,modules:undefined,profile:oficina}),false);
+  assert.equal(catalogOnCompany(),false);
+  const company=read('Company.jsx');
+  assert.ok(company.includes("['servicos','Serviços']")&&company.includes('<ServiceCatalog d={d} mutate={mutate} setModal={setModal}/>'),'aba Serviços na Empresa');
+  assert.ok(company.includes("tab==='servicos'&&showCatalog"),'a aba só renderiza para quem pode');
+  assert.ok(read('main.jsx').includes("page==='orders'&&<ServiceCatalog {...context}/>"),'a página /servicos continua com o catálogo');
+  const catalog=read('ServiceCatalog.jsx');
+  for(const title of ['Serviços oferecidos','Tipos de agendamento e capacidade'])assert.ok(catalog.includes(title),title);
+});
+
+test('data export: only managers and KodeX, and only when the plan includes the export module',()=>{
+  const modules=['inbox','agenda','export'];
+  for(const user of [{role:'manager'},{role:'admin',kodex:true},{role:'admin'}])assert.equal(exportAvailable({user,modules}),true,roleOf(user));
+  for(const user of [{role:'attendant'},{role:'mechanic'},{role:'stock'},null,undefined,{}])assert.equal(exportAvailable({user,modules}),false,String(roleOf(user)));
+  for(const without of [['inbox','agenda'],[],undefined,null,'export'])assert.equal(exportAvailable({user:{role:'manager'},modules:without}),false,String(without));
+  assert.equal(exportAvailable(),false);
+  const company=read('Company.jsx');
+  assert.ok(company.includes('exportAvailable({user:d.user,modules:d.modules})'),'o painel só aparece pela regra exportAvailable');
+  assert.ok(company.includes('<DownloadLink path="/export"')&&company.includes('Exportar dados (JSON)'),'botão Exportar dados (JSON) aponta para /export');
+});
+
+test('server refusals are readable: 429 and 403 messages come from the JSON, with a fallback sentence',async()=>{
+  assert.equal(failureMessage(429,{error:'Muitos backups seguidos. Aguarde alguns minutos e tente novamente.'}),'Muitos backups seguidos. Aguarde alguns minutos e tente novamente.');
+  assert.match(failureMessage(429,null),/Aguarde alguns minutos/);
+  assert.match(failureMessage(429,{}),/Aguarde alguns minutos/);
+  assert.equal(failureMessage(403,{error:'Este módulo não está incluído no plano da oficina.'}),'Este módulo não está incluído no plano da oficina.');
+  assert.equal(failureMessage(500,{}),'Não foi possível concluir.');
+  assert.equal(failureMessage(500,{error:42}),'Não foi possível concluir.');
+  const original=globalThis.fetch;
+  try{
+    // JSON body: the server's message is the Error message.
+    globalThis.fetch=async()=>({ok:false,status:429,json:async()=>({error:'Muitas consultas seguidas. Aguarde alguns minutos e tente novamente.'})});
+    await assert.rejects(()=>api('/workshops/x/audit'),{message:'Muitas consultas seguidas. Aguarde alguns minutos e tente novamente.'});
+    // Not JSON (a proxy's plain 429): still a readable sentence, not "o servidor não respondeu".
+    globalThis.fetch=async()=>({ok:false,status:429,json:async()=>{throw SyntaxError('Unexpected token');}});
+    await assert.rejects(()=>api('/state'),/Aguarde alguns minutos/);
+    globalThis.fetch=async()=>({ok:false,status:502,json:async()=>{throw SyntaxError('Unexpected token');}});
+    await assert.rejects(()=>api('/state'),{message:'O servidor não respondeu. Tente novamente.'});
+    // Downloads: a refusal is thrown (and shown by DownloadLink), never saved as a file.
+    globalThis.fetch=async()=>({ok:false,status:429,json:async()=>({error:'Muitos backups seguidos. Aguarde alguns minutos e tente novamente.'}),blob:async()=>assert.fail('não deve baixar o erro')});
+    await assert.rejects(()=>downloadFile('/workshops/x/backup','b.sqlite'),{message:'Muitos backups seguidos. Aguarde alguns minutos e tente novamente.'});
+    globalThis.fetch=async()=>({ok:false,status:403,json:async()=>({error:'Este módulo não está incluído no plano da oficina.'})});
+    await assert.rejects(()=>downloadFile('/export','motobot-export.json'),{message:'Este módulo não está incluído no plano da oficina.'});
+    globalThis.fetch=async()=>({ok:false,status:429,json:async()=>{throw SyntaxError('x');}});
+    await assert.rejects(()=>downloadFile('/export','motobot-export.json'),/Aguarde alguns minutos/);
+  }finally{globalThis.fetch=original;}
+  assert.equal(fileNameFrom('attachment; filename="motobot-oficina.sqlite"','x'),'motobot-oficina.sqlite');
+  assert.equal(fileNameFrom("attachment; filename*=UTF-8''motobot%20export.json",'x'),'motobot export.json');
+  assert.equal(fileNameFrom('attachment; filename="../../etc/passwd"','x'),'.._.._etc_passwd');
+  assert.equal(fileNameFrom(null,'fallback.json'),'fallback.json');
+  assert.equal(fileNameFrom("attachment; filename*=UTF-8''%E0%A4%A",'fallback.json'),'fallback.json');
+});
+
+test('master panel: roles come from effective_role, 429 errors reach role=alert and the backup link reports a failure',()=>{
+  const forms=read('MasterForms.jsx'),company=read('MasterCompany.jsx');
+  assert.ok(forms.includes('user.effective_role||user.role'),'roleKey usa effective_role');
+  assert.ok(!/roleKey=[^\r\n]*counts_seat/.test(forms),'roleKey não infere pelo counts_seat');
+  assert.ok(company.includes("roleKey(u)==='manager'"),'o rótulo de perfil antigo usa o perfil efetivo');
+  assert.ok(company.includes('u.counts_seat'),'a vaga do plano continua pelo counts_seat');
+  assert.ok(company.includes('<DownloadLink path={`/workshops/${seg(id)}/backup`}'),'o link de backup avisa se falhar');
+  assert.ok(!company.includes('${API_BASE}/workshops'),'sem link de backup cru');
+  const components=read('components.jsx');
+  assert.ok(/<a className=\{className\} href=\{API_BASE\+path\} download=\{filename\}/.test(components),'continua sendo um <a href download>');
+  assert.ok(components.includes('role="alert" className="error"><AlertCircle size={18}/>{error}'),'o erro do download aparece em role=alert');
+  // The shell shows only the role label: no dead " · KodeX" suffix.
+  const shell=read('AppShell.jsx');
+  assert.ok(shell.includes('<small>{ROLE_LABELS[data.user.role]}</small>')&&!shell.includes('· KodeX'));
+  assert.equal(ROLE_LABELS.admin,'Administrador (equipe KodeX)');
+  assert.equal(ROLE_LABELS.manager,'Gerente');
+  assert.equal(ROLE_LABELS.attendant,'Atendente');
 });

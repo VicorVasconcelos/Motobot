@@ -188,7 +188,7 @@ test('open signup creates an isolated workshop with a trial, logs the owner in a
   const cookie=ok.headers.get('set-cookie').split(';')[0];
   const session=await (await fetch(server.base+'/w/moto-pecas-sao-joao/api/session',{headers:{Cookie:cookie}})).json();
   assert.equal(session.user.email,'joao@oficina.test');
-  assert.equal(session.user.role,'admin');
+  assert.equal(session.user.role,'manager','o dono que se cadastra é gerente: administrador é só a equipe KodeX');
   assert.equal(session.signupUrl,null);
 
   const w=platform.masterStore.one("SELECT * FROM workshops WHERE slug='moto-pecas-sao-joao'");
