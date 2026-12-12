@@ -4,10 +4,10 @@ import {parseMasterPath,masterPath,isValidId,seg,MASTER_HOME} from '../src/maste
 import {safeUrl} from '../src/safeUrl.js';
 import {isUnnamed,labelNames,UNNAMED_LABEL} from '../src/names.js';
 import {getTheme,setTheme,toggleTheme} from '../src/theme.js';
-import {auditLabel,auditActor,groupAudit} from '../src/auditLabels.js';
+import {auditLabel,auditActor,auditDetail,groupAudit} from '../src/auditLabels.js';
 import {can,roleOf,ROLE_LABELS,ordersPageAvailable,catalogOnCompany,exportAvailable} from '../src/permissions.js';
 import {ROUTES,pageFromPath,pathFor} from '../src/routes.js';
-import {COMPANY_KEYS,companyPayload,validateCompany,hoursSummary,lunchSummary,daysSummary,clock} from '../src/companyForm.js';
+import {COMPANY_KEYS,HOURS_KEYS,companyPayload,validateCompany,formatClock,hoursForm,hoursPayload,parseClock} from '../src/companyForm.js';
 import {api,failureMessage,fileNameFrom,downloadFile} from '../src/api.js';
 import fs from 'node:fs';
 
@@ -211,36 +211,23 @@ test('routes: Empresa has its own URL, with and without a tenant prefix',()=>{
   assert.equal(pageFromPath('/empresa/outra'),'overview');
 });
 
-test('company form: only the eight allowed fields are ever sent, cleaned up',()=>{
-  assert.deepEqual(COMPANY_KEYS,['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays']);
+test('company form: the data form sends only name, phone and address; the hours travel in their own body',()=>{
+  assert.deepEqual(COMPANY_KEYS,['name','phone','address']);
+  assert.deepEqual(HOURS_KEYS,['businessHours','closedDates']);
   const full={id:'x',name:'  Oficina Boa  ',phone:' 6133334444 ',address:' Rua 1 ',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[5,1,1,3],welcome:'oi',automations:true,reminderHours:5,business:{segment:'x'},profile:{},aiKey:'secret'};
   const payload=companyPayload(full);
   assert.deepEqual(Object.keys(payload),COMPANY_KEYS);
-  assert.deepEqual(payload,{name:'Oficina Boa',phone:'6133334444',address:'Rua 1',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[1,3,5]});
+  assert.deepEqual(payload,{name:'Oficina Boa',phone:'6133334444',address:'Rua 1'});
   assert.deepEqual(full.workingDays,[5,1,1,3],'the source is not changed');
-  assert.deepEqual(companyPayload({}).workingDays,[]);
   assert.equal(companyPayload({name:null}).name,'');
+  assert.deepEqual(Object.keys(hoursPayload(hoursForm({}))),HOURS_KEYS,'the hours body carries only the two hours fields');
 });
 
 test('company form: problems are reported in plain Portuguese before anything is sent',()=>{
-  const ok={name:'Oficina',phone:'',address:'',opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[1,2]};
+  const ok={name:'Oficina',phone:'',address:''};
   assert.equal(validateCompany(ok),'');
-  assert.equal(validateCompany({...ok,lunchStart:720,lunchEnd:720}),'','no lunch break is allowed');
   assert.match(validateCompany({...ok,name:' a '}),/nome da empresa/);
-  assert.match(validateCompany({...ok,opening:NaN}),/horários/);
-  assert.match(validateCompany({...ok,opening:1080,closing:480}),/abertura/);
-  assert.match(validateCompany({...ok,lunchStart:800,lunchEnd:700}),/intervalo/);
-  assert.match(validateCompany({...ok,workingDays:[]}),/dia de atendimento/);
-});
-
-test('company form: hours, break and days read well',()=>{
-  const s={opening:480,closing:1080,lunchStart:720,lunchEnd:780,workingDays:[6,1,2]};
-  assert.equal(hoursSummary(s),'08:00 às 18:00');
-  assert.equal(lunchSummary(s),'12:00 às 13:00');
-  assert.equal(lunchSummary({...s,lunchEnd:720}),'Sem intervalo');
-  assert.equal(daysSummary(s.workingDays),'Seg, Ter, Sáb');
-  assert.equal(daysSummary([]),'Nenhum dia marcado');
-  assert.equal(hoursSummary({}),'—');
+  assert.match(validateCompany({}),/nome da empresa/);
 });
 
 test('workshop screens: no leftovers of what moved to the master panel, and every label says "tipo de agendamento"',()=>{
@@ -265,22 +252,37 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   assert.ok(!read('Auth.jsx').includes('Crie seu administrador'));
 });
 
-test('hours: 24:00 is shown as 23:59 in the time input without changing the stored value, so the form can be saved',()=>{
-  assert.equal(clock(1440),'23:59');
-  assert.equal(clock(1439),'23:59');
-  assert.equal(clock(1020),'17:00');
-  assert.equal(clock(0),'00:00');
-  assert.equal(clock(-5),'00:00');
-  assert.equal(clock(undefined),'00:00');
-  assert.equal(clock('540'),'09:00');
-  // The form still validates and sends 1440 as it was stored: only the displayed value is limited.
-  const form={name:'Oficina',opening:480,closing:1440,lunchStart:720,lunchEnd:780,workingDays:[1,2,3]};
-  assert.equal(validateCompany(form),'');
-  assert.equal(companyPayload(form).closing,1440);
-  assert.equal(hoursSummary(form),'08:00 às 24:00');
-  const company=read('Company.jsx'),master=read('MasterForms.jsx');
-  assert.ok(company.includes('clock(form[key])'),'Company.jsx usa clock() no campo de horário');
-  assert.ok(master.includes("from './companyForm'")&&!master.includes('const clock='),'MasterForms.jsx reaproveita o clock() comum');
+test('hours: 24:00 is a real closing time (1440 minutes) in the text fields, and nothing is clamped to 23:59',()=>{
+  assert.equal(formatClock(1440),'24:00');
+  assert.equal(formatClock(1020),'17:00');
+  assert.equal(formatClock(0),'00:00');
+  assert.equal(formatClock(-5),'');
+  assert.equal(formatClock(undefined),'');
+  assert.equal(parseClock('24:00'),1440);
+  assert.equal(parseClock('09:30'),570);
+  // A day stored as closing at midnight is edited and sent back as 1440.
+  const form=hoursForm({businessHours:[0,1,2,3,4,5,6].map(day=>({day,open:day!==0,opening:day===0?null:480,closing:day===0?null:1440,lunchStart:null,lunchEnd:null}))});
+  assert.equal(form.days[0].closing,'24:00');
+  assert.equal(hoursPayload(form).businessHours.find(entry=>entry.day===1).closing,1440);
+  const company=read('Company.jsx'),master=read('MasterForms.jsx'),shared=read('BusinessHours.jsx');
+  assert.ok(company.includes("from './BusinessHours'")&&master.includes("from './BusinessHours'"),'Empresa e Painel mestre usam o mesmo componente de horário');
+  assert.ok(shared.includes("type:'text'")&&!shared.includes('type="time"'),'o campo de hora é texto HH:MM, para aceitar 24:00');
+  assert.ok(company.includes('hoursPayload(form)')&&company.includes('companyPayload(form)'),'cada formulário envia só os seus campos');
+  assert.ok(!/workingDays|lunchStart/.test(company+master),'as telas não usam mais os campos globais antigos de horário');
+});
+
+test('audit trail: the hours and closed dates changes are readable, and different changes are never merged into one row',()=>{
+  const hours='Horário de funcionamento: Seg a sex, 08:00–18:00 (almoço 12:00–13:00); sáb 08:00–12:00; dom fechado';
+  assert.equal(auditDetail('settings_saved',hours),hours);
+  assert.equal(auditDetail('settings_saved','Datas fechadas: 25/12 (Natal), 01/01'),'Datas fechadas: 25/12 (Natal), 01/01');
+  assert.equal(auditDetail('settings_saved','name,businessHours,closedDates,opening'),'Campos alterados: Nome da empresa, Horário de funcionamento, Datas fechadas');
+  for(const hidden of [['settings_saved',''],['settings_saved',undefined],['settings_saved','3f2b8c1e-5a47-4d1b-9c0e-6a1d2b3c4d5e'],['settings_saved','naoExiste'],['part_saved','Horário de funcionamento: x']])assert.equal(auditDetail(...hidden),'','sem identificadores crus: '+hidden.join(' | '));
+  const rows=[
+    {id:'3',action:'settings_saved',actor:'u1',entity:'Datas fechadas: 25/12 (Natal)',created_at:'2026-12-09T09:00:02Z'},
+    {id:'2',action:'settings_saved',actor:'u1',entity:hours,created_at:'2026-12-09T09:00:01Z'},
+    {id:'1',action:'settings_saved',actor:'u1',entity:hours,created_at:'2026-12-09T09:00:00Z'}
+  ];
+  assert.deepEqual(groupAudit(rows).map(g=>[g.count,auditDetail(g.action,g.entity).split(':')[0]]),[[1,'Datas fechadas'],[2,'Horário de funcionamento']]);
 });
 
 test('service catalogue: the Company page offers it only where the Serviços page does not exist',()=>{

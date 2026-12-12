@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import {auditLabel,auditActor,groupAudit} from '../src/auditLabels.js';
+import {auditLabel,auditActor,auditDetail,groupAudit} from '../src/auditLabels.js';
 import {labelNames,UNNAMED_LABEL,isUnnamed} from '../src/names.js';
 import {renderSignup,signupHeaders} from '../server/signup.js';
 
@@ -23,6 +23,18 @@ test('every audit event the server can write has a plain-language label',()=>{
   assert.equal(auditLabel('user_deleted_by_console'),'Usuário removido pelo painel do servidor');
   assert.equal(auditLabel('order_ready'),'Ordem de serviço: Pronta para retirada');
   assert.equal(auditLabel('algo_novo'),'Evento do sistema');
+});
+
+test('the hours and closed-dates events keep the plain label and show the readable change, never an identifier',()=>{
+  assert.equal(auditLabel('settings_saved'),'Configurações salvas');
+  // The server writes these prefixes in `entity` of settings_saved; the trail reads them as they are.
+  const app=fs.readFileSync(path.join(serverDir,'app.js'),'utf8');
+  for(const prefix of ['Horário de funcionamento: ','Datas fechadas: '])assert.ok(app.includes(`'${prefix}'`),'o servidor deixou de escrever "'+prefix+'"');
+  assert.equal(auditDetail('settings_saved','Horário de funcionamento: Seg a sex, 08:00–18:00; sáb e dom fechado'),'Horário de funcionamento: Seg a sex, 08:00–18:00; sáb e dom fechado');
+  assert.equal(auditDetail('settings_saved','Datas fechadas: nenhuma'),'Datas fechadas: nenhuma');
+  assert.equal(auditDetail('settings_saved','businessHours,closedDates'),'Campos alterados: Horário de funcionamento, Datas fechadas');
+  assert.equal(auditDetail('settings_saved','7b0c2f9e-1111-4222-8333-944455556666'),'');
+  assert.equal(auditDetail('user_created','Horário de funcionamento: x'),'');
 });
 
 test('repeated audit events collapse into one row with a counter, keeping the original codes',()=>{

@@ -7,7 +7,7 @@ import { resolveProfile } from './segments.js';
 export const id = () => randomUUID();
 export const now = () => new Date().toISOString();
 export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', address: '', welcome: 'Olá! Sou o MotoBot, assistente da oficina. Como posso ajudar?',
-  opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6],
+  opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6], businessHours: null, closedDates: [],
   autoReply: false, replyScope: 'test', testPhone: '', demoWhatsApp: false, demoCustomerId: '', aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
   business: { segment: 'oficina' },
   personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false });

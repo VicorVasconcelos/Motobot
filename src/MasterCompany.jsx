@@ -4,7 +4,7 @@ import {Badge,Button,ConfirmAction,DownloadLink,Empty,Field,Form,Option,Panel,Ta
 import {api,brl,date,stamp} from './api';
 import {isValidId,masterPath,seg} from './masterRoutes';
 import {safeUrl} from './safeUrl';
-import {auditActor,auditLabel,groupAudit} from './auditLabels';
+import {auditActor,auditDetail,auditLabel,groupAudit} from './auditLabels';
 import {DemoForm,KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,ROLE_LABELS,SettingsForm,WorkshopForm,roleCounts,roleKey,roleOptions} from './MasterForms';
 
 const DIRECTION_LABELS={both:'Nos dois sentidos',to_google:'Somente do MotoBot para o Google',from_google:'Somente do Google para o MotoBot'};
@@ -313,7 +313,7 @@ function SettingsTab({id,ctx}){
   const {act,data:state,go}=ctx,path=`/workshops/${seg(id)}/settings`,{data,error,reload}=useResource(path);
   if(!data)return <Loading error={error} retry={reload}/>;
   // A saved change remounts its form with what the server holds now; the other form keeps whatever is being typed.
-  const mainKey=JSON.stringify([data.name,data.phone,data.address,data.opening,data.closing,data.lunchStart,data.lunchEnd,data.workingDays,data.welcome,data.reminderHours,data.followupDays,data.automations,data.business]);
+  const mainKey=JSON.stringify([data.name,data.phone,data.address,data.businessHours,data.closedDates,data.welcome,data.reminderHours,data.followupDays,data.automations,data.business]);
   const demoKey=JSON.stringify([data.demoWhatsApp,data.demoCustomerId,data.botScope,data.demoCustomers]);
   const save=(patch,message)=>act(()=>api(path,patch,'PATCH'),message,false).then(reload);
   return <>
@@ -406,7 +406,7 @@ function ActivityTab({id}){
     <Banner error={error} retry={reload}/>
     <Rows rows={groupAudit(data.audit||[])} empty="Nenhuma atividade registrada ainda." columns={[
       ['Quando',a=>a.count>1?<>{stamp(a.created_at)}<small>desde {stamp(a.since)}</small></>:stamp(a.created_at)],
-      ['O que aconteceu',a=><><b>{auditLabel(a.action)}</b>{a.count>1&&<small className="audit-count">{a.count} vezes seguidas</small>}<details className="audit-tech"><summary>Detalhes técnicos</summary><code className="mono">{a.action}</code>{a.entity&&<code className="mono">{a.entity}</code>}</details></>],
+      ['O que aconteceu',a=>{const detail=auditDetail(a.action,a.entity);return <><b>{auditLabel(a.action)}</b>{detail&&<small className="audit-detail">{detail}</small>}{a.count>1&&<small className="audit-count">{a.count} vezes seguidas</small>}<details className="audit-tech"><summary>Detalhes técnicos</summary><code className="mono">{a.action}</code>{a.entity&&<code className="mono">{a.entity}</code>}</details></>;}],
       ['Quem',a=>auditActor(a.actor,[],a.actor_name)]
     ]}/>
   </Panel>;

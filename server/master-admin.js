@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {effectiveRole,hashPassword,isKodex,kodexEmails} from './auth.js';
 import {backupDatabase} from './sqlite-backup.js';
 import {SEGMENT_IDS,businessSchema} from './segments.js';
+import {hoursPatch,hoursView} from './business-hours.js';
 
 // Per-company administration inside the master panel: users, Lara learning, database backup, full configuration and audit trail.
 // Everything here runs behind the master session (requireUser + admin) and the origin check of platform.js; the workshop app serves none of it.
@@ -27,7 +28,9 @@ const settingFields={
   name:z.string().trim().min(2).max(120),phone:z.string().max(20),address:z.string().max(500),welcome:z.string().min(2).max(1500),
   opening:z.number().int().min(0).max(1410),closing:z.number().int().min(30).max(1440),lunchStart:z.number().int().min(0).max(1440),lunchEnd:z.number().int().min(0).max(1440),
   workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7),demoWhatsApp:z.boolean(),demoCustomerId:z.string().max(100),
-  reminderHours:z.number().int().min(1).max(72),followupDays:z.number().int().min(1).max(30),automations:z.boolean(),business:businessInputSchema
+  reminderHours:z.number().int().min(1).max(72),followupDays:z.number().int().min(1).max(30),automations:z.boolean(),business:businessInputSchema,
+  // Per-weekday hours and closed dates: validated by business-hours.js (the same rules as the workshop screen).
+  businessHours:z.unknown(),closedDates:z.unknown()
 };
 const settingsPatchSchema=z.object(settingFields).partial().strict();
 
@@ -148,7 +151,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   // Never the AI fields (they stay on the main bot). botScope is read-only context for the presentation mode.
   function settingsView(runtime){
     const full=runtime.store.publicSettings();
-    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),
+    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),...hoursView(full),
       botScope:{autoReply:full.autoReply,replyScope:full.replyScope,testPhone:full.testPhone},
       demoCustomers:runtime.store.all('SELECT id,name FROM customers WHERE is_demo=1 ORDER BY name')};
   }
@@ -158,7 +161,8 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Corpo inválido.');
     if(Object.keys(body).some(k=>AI_KEYS.includes(k)))throw Error('A configuração de IA (provedor, chave, modelo, personalidade, resposta automática, alcance e telefone de teste) é feita no bot principal da empresa.');
     const patch=settingsPatchSchema.parse(body),current=store.settings(),merged={...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS].map(k=>[k,current[k]])),...patch};
-    if(merged.opening>=merged.closing||merged.lunchEnd<merged.lunchStart)throw Error('Confira os horários de funcionamento e intervalo.');
+    if(!Object.hasOwn(patch,'businessHours')&&(merged.opening>=merged.closing||merged.lunchEnd<merged.lunchStart))throw Error('Confira os horários de funcionamento e intervalo.');
+    const hours=hoursPatch(current,patch);
     if(patch.business){
       const mix={...current.business,...patch.business};
       for(const k of ['assistantName','desiredImprovements'])if(typeof mix[k]==='string'&&!mix[k].trim())delete mix[k];
@@ -174,7 +178,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     }
     const keys=Object.keys(patch);
     store.transaction(()=>{
-      store.saveSettings(Object.fromEntries(keys.map(k=>[k,merged[k]])));
+      store.saveSettings({...Object.fromEntries(keys.filter(k=>!['businessHours','closedDates'].includes(k)).map(k=>[k,merged[k]])),...hours});
       // The company row in the master list shows the segment: keep it equal to the configured one.
       if(keys.includes('business')&&merged.business.segment)masterStore.run('UPDATE workshops SET segment=? WHERE id=?',merged.business.segment,req.params.id);
     });

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {createBot} from '../server/bot.js';
+import {isUserFacing} from '../server/errors.js';
 import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
 import {createGrowth} from '../server/growth.js';
@@ -478,4 +479,21 @@ test('choosing service number 7 during a booking is not mistaken for the STATUS 
   const answer=await bot.respond(conversation.id,'7');
   assert.match(answer.text,/Qual moto deseja atender\?/);
   assert.equal(stateOf(store,conversation).serviceId,'oil');
+});
+
+test('service-flow business-rule errors are user facing and the confirm step does not loop on the date',async t=>{
+  const {store,core,bot}=setup(t),cst=customer(core),other=customer(core,'Outro Cliente','5511988887777'),conversation=bot.conversation(cst.id,'whatsapp');
+  const mine=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'}),foreign=core.createVehicle({customer_id:other.id,model:'Yamaha Fazer',year:'2021'});
+  const current=core.required('conversations',conversation.id),userFacing=pattern=>error=>isUserFacing(error)&&pattern.test(error.message);
+  assert.throws(()=>bot.serviceFlow.gate(current,{serviceId:'oil',vehicleId:foreign.id}),userFacing(/Moto não pertence ao cliente/));
+  assert.throws(()=>bot.serviceFlow.booked(current,{id:'sem-conferencia',service_id:'oil',vehicle_id:mine.id}),userFacing(/Falta a conferência humana do estoque/));
+  store.run('UPDATE services SET active=0 WHERE id=?','oil');
+  assert.throws(()=>bot.serviceFlow.gate(current,{serviceId:'oil',vehicleId:mine.id}),userFacing(/Serviço indisponível/));
+
+  store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify({stage:'confirm',purpose:'booking',serviceId:'oil',vehicleId:mine.id,day:'2099-01-01',time:'09:00'}),conversation.id);
+  const answer=await bot.respond(conversation.id,'CONFIRMAR');
+  assert.match(answer.text,/Serviço indisponível/);
+  assert.doesNotMatch(answer.text,/Informe a data novamente|probleminha/);
+  assert.deepEqual(stateOf(store,conversation),{},'o passo é encerrado em vez de pedir a data de novo');
+  assert.equal(store.one("SELECT COUNT(*) AS count FROM appointments WHERE customer_id=?",cst.id).count,0);
 });

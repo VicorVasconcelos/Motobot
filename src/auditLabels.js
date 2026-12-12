@@ -92,6 +92,19 @@ const LABELS={
   bot_settings_revert_failed:'Não foi possível desfazer a alteração do bot'
 };
 
+// The part of an event that the label does not say. For settings the server writes the readable change in `entity`
+// ("Horário de funcionamento: Seg a sex, 08:00–18:00", "Datas fechadas: 25/12 (Natal)"); the master panel writes the list
+// of the fields it changed. Anything else stays out: an entity is often an internal identifier, which means nothing to the reader.
+const SETTING_FIELDS={name:'Nome da empresa',phone:'Telefone',address:'Endereço',opening:'Horário de funcionamento',closing:'Horário de funcionamento',lunchStart:'Horário de funcionamento',lunchEnd:'Horário de funcionamento',workingDays:'Horário de funcionamento',businessHours:'Horário de funcionamento',closedDates:'Datas fechadas',welcome:'Mensagem de boas-vindas',reminderHours:'Aviso antes do agendamento',followupDays:'Acompanhamento depois da entrega',automations:'Avisos automáticos',business:'Segmento e assistente',demoWhatsApp:'Demonstração',demoCustomerId:'Demonstração'};
+export function auditDetail(action,entity){
+  if(action!=='settings_saved'||typeof entity!=='string'||!entity.trim())return '';
+  const text=entity.trim();
+  if(/^(Horário de funcionamento|Datas fechadas): /.test(text))return text.replace(/\s+/g,' ');
+  if(!/^[A-Za-z]+(,[A-Za-z]+)*$/.test(text))return '';
+  const names=[...new Set(text.split(',').map(key=>SETTING_FIELDS[key]).filter(Boolean))];
+  return names.length?'Campos alterados: '+names.join(', '):'';
+}
+
 export function auditLabel(action){
   if(LABELS[action])return LABELS[action];
   if(action?.startsWith('order_'))return 'Ordem de serviço: '+(labels[action.slice(6)]||action.slice(6));
@@ -116,7 +129,7 @@ export function groupAudit(rows){
   const groups=[];
   for(const row of rows){
     const last=groups[groups.length-1];
-    if(last&&last.action===row.action&&last.actor===row.actor)last.count+=1,last.since=row.created_at;
+    if(last&&last.action===row.action&&last.actor===row.actor&&auditDetail(last.action,last.entity)===auditDetail(row.action,row.entity))last.count+=1,last.since=row.created_at;
     else groups.push({...row,count:1,since:row.created_at});
   }
   return groups;

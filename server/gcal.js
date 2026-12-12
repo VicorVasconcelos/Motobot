@@ -24,7 +24,9 @@ const CALENDAR_LIST_PAGES=20;
 
 const pad=n=>String(n).padStart(2,'0');
 export const minutesToTime=m=>`${pad(Math.floor(m/60))}:${pad(m%60)}`;
-const localStamp=(day,minutes)=>`${day}T${minutesToTime(minutes)}:00`;
+const nextDay=day=>{const date=new Date(day+'T12:00:00Z');date.setUTCDate(date.getUTCDate()+1);return date.toISOString().slice(0,10);};
+// RFC 3339 has no 24:00: a time at or after midnight (an appointment that ends at 24:00) becomes 00:00 of the next day.
+export const localStamp=(day,minutes)=>minutes>=1440?`${nextDay(day)}T${minutesToTime(minutes-1440)}:00`:`${day}T${minutesToTime(minutes)}:00`;
 
 // Converts an event instant to the company's local day and minutes; all-day events are ignored.
 export function fromEvent(event){

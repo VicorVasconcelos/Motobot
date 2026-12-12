@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {hashToken} from './auth.js';
 import {id,now} from './db.js';
+import {workshopPhone} from './contact.js';
 
 export const TERMS_VERSION='2026-12-01';
 const CONSENT_TTL_MS=24*60*60*1000;
@@ -87,8 +88,8 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
   }
   function resultPage(kind,settings){
     if(kind==='accepted')return document('Autorização registrada','<h1>Autorização registrada</h1><p>Obrigado. Volte ao WhatsApp e envie sua mensagem para iniciar o atendimento da oficina.</p>');
-    const phone=String(settings.phone||'').replace(/\D/g,'');
-    const contact=phone?`<p>Se quiser atendimento com a equipe, ligue para <a href="tel:${escapeHtml(phone)}">${escapeHtml(settings.phone)}</a>.</p>`:'<p>Se preferir atendimento com a equipe, use o telefone comercial informado pela oficina.</p>';
+    const shown=workshopPhone(settings),phone=shown.replace(/\D/g,'');
+    const contact=phone?`<p>Se quiser atendimento com a equipe, ligue para <a href="tel:${escapeHtml(phone)}">${escapeHtml(shown)}</a>.</p>`:'<p>Se preferir atendimento com a equipe, use o telefone comercial informado pela oficina.</p>';
     return document('Solicitação encerrada',`<h1>Solicitação encerrada</h1><p>Sem o aceite, o atendimento automatizado e a memória da Lara não serão iniciados.</p>${contact}`);
   }
   function renderConsent(token,settings){
@@ -98,7 +99,7 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
   }
   function renderTerms(token,settings){
     if(!pending(token))return unavailablePage();
-    const name=escapeHtml(settings.name||'Oficina'),phone=escapeHtml(settings.phone||'canal oficial da oficina');
+    const name=escapeHtml(settings.name||'Oficina'),phone=escapeHtml(workshopPhone(settings)||'canal oficial da oficina');
     return document(`Termo completo · ${name}`,`<p class="muted">${name}</p><h1>Termo de atendimento e uso de memória</h1>
       <p>Este termo explica como ${name} utiliza as informações relacionadas ao atendimento pelo WhatsApp. O aceite é necessário para iniciar o atendimento automatizado da Lara.</p>
       <h2>1. Informações utilizadas</h2><p>A oficina pode registrar mensagens, dados de contato, informações fornecidas sobre sua moto, preferências de atendimento e histórico necessário para prestar e acompanhar os serviços. A mensagem que iniciou este pedido de aceite não é incluída no histórico do atendimento antes da sua autorização. O número do WhatsApp é mantido para associar o aceite e permitir o retorno pelo canal solicitado.</p>

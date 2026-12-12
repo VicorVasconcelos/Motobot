@@ -4,11 +4,14 @@ import {createAssistant} from './assistant.js';
 import {createRegistration} from './registration.js';
 import {createServiceFlow} from './service-flow.js';
 import {resolveProfile} from './segments.js';
+import {isUserFacing,reportInternalError} from './errors.js';
+import {workshopPhone} from './contact.js';
+import {createHoursReply} from './hours-reply.js';
 export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memory){
-  const {one,all,run}=store;
+  const {one,all,run}=store;const hours=createHoursReply(store);
   const serviceFlow=createServiceFlow(store,core);
   const registration=createRegistration(store,core,ai,growth);
-  const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy,{marketingPrompt:c=>registration.marketingPrompt(c)});
+  const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy,{marketingPrompt:c=>registration.marketingPrompt(c),handoffNote:()=>hours.handoff()});
   const menuBody='1 · 🔧 Manutenção ou revisão\n2 · 📝 Orçamento de serviços\n3 · 🏍️ Informações sobre sua moto\n4 · 📅 Agendamento de atendimento\n5 · 🧼 Lavagem\n6 · 💬 Outras dúvidas';
   const command=text=>normalize(String(text).replace(/\p{Cf}/gu,'')).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
   const isGreeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
@@ -26,9 +29,33 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const configured=String(settings.welcome||'').trim().replace(/^ol[aá][!.,]?\s*/i,'').replace(/\bsou (?:o )?(?:motobot|lara)[^.!?\n]*[.!?]?/gi,'').replace(/\bcomo posso ajudar[?!]?/gi,'').trim();
     return `Olá${name?`, ${name}`:''}! Seja bem-vindo(a) à ${settings.name||'nossa oficina'}! 🏍️\nSou a ${resolveProfile(settings.business).assistantName}, assistente virtual da equipe. Como posso ajudar? 😊${configured?`\n${configured}`:''}`;
   }
+  // Replies are {text,engine}. Helpers may hand back a bare string or a reply nested in `text`; any other non-string text is a bug.
+  function asResponse(value,engine='fluxo'){
+    if(typeof value==='string')return {text:value,engine};
+    if(value&&typeof value==='object'){
+      if(value.text&&typeof value.text==='object'&&typeof value.text.text==='string')return {...value,...value.text};
+      if(value.text!=null&&typeof value.text!=='string')throw new TypeError('Resposta com texto inválido: '+typeof value.text);
+    }
+    return value;
+  }
+  // The registered workshop name is used exactly as saved ("Oficina - Kodex"), even when the AI rewrites it ("Oficina Kodex").
+  function exactWorkshopName(text){
+    const name=String(store.settings().name||'').trim(),words=name.match(/[\p{L}\p{N}]+/gu)||[];
+    if(words.length<2)return text;
+    return text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[\\s\\p{P}\\p{S}]+')}(?![\\p{L}\\p{N}])`,'giu'),()=>name);
+  }
+  // Any failure becomes a friendly message: user-facing (business) errors keep their text; internal errors are audited and hidden.
   async function respond(conversationId,text){
-    const c=core.required('conversations',conversationId),firstResponse=!one("SELECT id FROM messages WHERE conversation_id=? AND direction='out' AND COALESCE(engine,'')<>'equipe' LIMIT 1",c.id);
-    const answer=await handle(conversationId,text);
+    try{return await compose(conversationId,text);}
+    catch(e){
+      if(isUserFacing(e))return {text:/\p{Extended_Pictographic}/u.test(e.message)?e.message:`${e.message} 🙏`,engine:'fluxo'};
+      const c=one('SELECT * FROM conversations WHERE id=?',conversationId)||{id:conversationId};
+      return {text:reportInternalError(store,memory,c,e,{stage:'bot_respond',text:String(text??'')}),engine:'fluxo · erro interno'};
+    }
+  }
+  async function compose(conversationId,text){
+    const c=core.required('conversations',conversationId),firstResponse=!one("SELECT id FROM messages WHERE conversation_id=? AND direction='out' AND COALESCE(engine,'') NOT IN ('equipe','privacidade') LIMIT 1",c.id);
+    const answer=asResponse(await handle(conversationId,text));
     if(!answer?.text)return answer;
     let response=answer;
     if(firstResponse){
@@ -38,15 +65,16 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       response={...answer,text:`${greeting}\n\n${body}`};
     }
     // The MENU reminder appears only when it has not been shown recently, or after a failure.
+    {const note=/privacidade|erro/.test(response.engine||'')?'':hours.notice(c,response.text);if(note)response={...response,text:`${response.text}\n\n${note}`};}
     const hintShown=all("SELECT body FROM messages WHERE conversation_id=? AND direction='out' ORDER BY rowid DESC LIMIT 6",c.id).some(m=>/envie menu/i.test(m.body));
     const failed=/indispon|retrata/.test(response.engine||'');
     if((failed||!hintShown)&&!/\bmenu\b/i.test(response.text)&&!response.text.includes('atendimento automático está pausado'))response={...response,text:`${response.text}\n\nEnvie MENU para ver as opções principais. 📋`};
     // Every reply carries at least one emoji, including those written by the AI.
     if(!/\p{Extended_Pictographic}/u.test(response.text))response={...response,text:response.text.replace(/^[^\n]*/,line=>`${line} ${failed?'🙏':'🏍️'}`)};
-    return response;
+    return {...response,text:exactWorkshopName(response.text)};
   }
   function lastBotMessage(c){return one("SELECT body,engine FROM messages WHERE conversation_id=? AND direction='out' ORDER BY rowid DESC LIMIT 1",c.id);}
-  function lastBotFailed(c){const last=lastBotMessage(c);return !!last&&(/indispon/.test(last.engine||'')||/^(Não consegui entender|Tive uma instabilidade|Não consegui consultar)/.test(last.body));}
+  function lastBotFailed(c){const last=lastBotMessage(c);return !!last&&(/indispon/.test(last.engine||'')||/^(Não consegui entender|Tive uma instabilidade|Tive um probleminha|Não consegui consultar)/.test(last.body));}
   const failureDetail=e=>`${e.name||'Erro'}${e.status?' '+e.status:''}: ${String(e.message||'').slice(0,200)}${Array.isArray(e.issues)?' · campos: '+e.issues.slice(0,4).map(x=>`${x.path.join('.')||'raiz'} (${x.code})`).join(', '):''}${e.retried?' · após nova tentativa':''}`;
   // Failures are audited and queued for human review so the team can teach the assistant.
   function planFailed(c,raw,e,action){
@@ -73,7 +101,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   }
   function afterVehicle(c,s,vehicleId){if(s.purpose==='quote'){state(c,{stage:'quoteDescription',vehicleId});return 'Descreva o problema e quando começou. Você pode enviar fotos ou vídeos pelo WhatsApp; os arquivos serão anexados ao pedido. O diagnóstico e o valor serão preparados pela equipe.';}const blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId,day:s.day,time:s.time},s.appointmentId);if(blocked)return blocked.text;if(s.day&&s.time){state(c,{...s,stage:'confirm',vehicleId});return confirmSummary(c,{...s,vehicleId});}if(s.day)return slotPrompt(c,{...s,vehicleId},s.day);state(c,{...s,stage:'day',vehicleId});return 'Para qual data? Digite DD/MM/AAAA ou AMANHÃ. Vou consultar a agenda real da oficina.';}
   function parseDay(text){const n=normalize(text),clock=localClock();if(n==='hoje')return clock.day;if(n==='amanha'){const d=new Date(clock.day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);}const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());return m?`${m[3]}-${m[2]}-${m[1]}`:text.trim();}
-  function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});return 'Não há horários disponíveis para esse serviço nessa data. Informe outra data, por favor.';}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
+  function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});const closed=core.dayClosedMessage(day);return `Não há horários disponíveis para esse serviço nessa data.${closed?' '+closed:''} Informe outra data, por favor.`;}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
   function repeatStage(c,s){
     if(['registrationConsent','registrationCollect','registrationConfirm','marketingConsent'].includes(s.stage))return registration.repeat(c,s);
     if(s.stage==='aiConfirm')return assistant.pending(c,'',s);
@@ -95,7 +123,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   async function handle(conversationId,text){const c=core.required('conversations',conversationId);const raw=String(text).trim(),n=normalize(raw),cmd=command(raw);let s=JSON.parse(c.state_json);
     if(/^(ver )?(minha )?memoria$/.test(n)){const facts=memory?.customerFacts(c.customer_id)||[],approved=facts.filter(item=>item.status==='approved'),waiting=facts.filter(item=>item.status!=='approved'),parts=[];if(approved.length)parts.push('Estas informações, aprovadas pela equipe, personalizam seu atendimento:\n'+approved.map(item=>'• '+item.fact).join('\n'));if(waiting.length)parts.push('Aguardando a aprovação da equipe (ainda não são usadas):\n'+waiting.map(item=>'• '+item.fact).join('\n'));return {text:parts.join('\n\n')||'Não há informações guardadas na sua memória individual.',engine:'privacidade'};}
     if(/^(apagar|limpar) (minha )?memoria$/.test(n)){memory?.clearCustomer(c.customer_id,'customer:'+c.customer_id);return {text:'Apaguei sua memória individual e as sugestões gerais ainda pendentes. A autorização continua ativa, então fatos úteis poderão ser guardados em conversas futuras. O histórico de mensagens e registros de serviço é separado. Para pausar o atendimento automático e retirar sua autorização, envie REVOGAR AUTORIZAÇÃO.',engine:'privacidade'};}
-    if(/^(revogar (minha )?autorizacao|retirar (minha )?autorizacao)$/.test(n)){privacy?.revoke(c.customer_id);run("UPDATE conversations SET human=1,state_json='{}' WHERE id=?",c.id);const phone=store.settings().phone;return {text:`Sua autorização foi retirada. A Lara foi pausada e sua memória individual e sugestões pendentes foram removidas.${phone?`\n\nPara falar com a equipe, ligue para ${phone}.`:''}`,engine:'privacidade'};}
+    if(/^(revogar (minha )?autorizacao|retirar (minha )?autorizacao)$/.test(n)){privacy?.revoke(c.customer_id);run("UPDATE conversations SET human=1,state_json='{}' WHERE id=?",c.id);const phone=workshopPhone(store.settings());return {text:`Sua autorização foi retirada. A Lara foi pausada e sua memória individual e sugestões pendentes foram removidas.${phone?`\n\nPara falar com a equipe, ligue para ${phone}.`:''}`,engine:'privacidade'};}
     if(c.human)return null;
     // The promotions question is optional: any other message just continues the conversation.
     if(s.stage==='marketingConsent'&&!registration.marketingAnswer(raw)){s={};state(c,s);}
@@ -103,7 +131,9 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       memory?.reportIssue(c,{kind:'negative_feedback',detail:'O cliente reclamou logo após uma falha do atendimento.',text:raw,reply:lastBotMessage(c)?.body||''});
       return {text:'Desculpe, tive uma falha ao entender sua mensagem anterior e nada foi alterado. Pode repetir o que precisa? Se preferir, use AGENDAR, ORÇAMENTO, PEÇAS, STATUS ou ATENDENTE.',engine:'fluxo · retratação'};
     }
-    if(cmd==='8'||/^(quero )?(falar com )?(um )?(atendente|humano|pessoa)( real)?$/.test(cmd)||/^(quero|preciso) falar com (um )?(atendente|uma pessoa)$/.test(cmd)){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return {text:'Vou encaminhar você para a equipe. O atendimento automático está pausado nesta conversa.',engine:'fluxo'};}
+    if(cmd==='8'||/^(quero )?(falar com )?(um )?(atendente|humano|pessoa)( real)?$/.test(cmd)||/^(quero|preciso) falar com (um )?(atendente|uma pessoa)$/.test(cmd)){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return {text:'Vou encaminhar você para a equipe. O atendimento automático está pausado nesta conversa.'+(hours.handoff()?'\n\n'+hours.handoff():''),engine:'fluxo'};}
+    // Questions about opening hours are answered by rule with the server's clock and settings, so they never depend on the AI.
+    {const askable=!s.stage||['aiQuestion','day','time','service','vehicle'].includes(s.stage);const hoursReply=askable?hours.answer(raw):null;if(hoursReply){const again=({day:'Para continuar o agendamento, informe DD/MM/AAAA, HOJE ou AMANHÃ.',time:'Para continuar o agendamento, escolha um dos horários listados ou envie MENU.',service:'Para continuar, escolha um serviço da lista ou envie MENU.',vehicle:'Para continuar, escolha a moto ou envie MENU.'})[s.stage];return {...hoursReply,text:again?`${hoursReply.text}\n\n${again}`:hoursReply.text};}}
     if(isMenu(raw)){
       state(c,{...s,menuOpen:true});
       return {text:menu(c,s),engine:'fluxo'};
@@ -135,7 +165,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       const onboarding=await registration.handle(c,raw,s);
       if(onboarding){
         if(onboarding.vehicleId&&onboarding.resumeState)onboarding.text+='\n\n'+afterVehicle(c,onboarding.resumeState,onboarding.vehicleId);
-        else if(onboarding.resume){const next=await handle(c.id,onboarding.resume);if(next)onboarding.text+='\n\n'+next.text;}
+        else if(onboarding.resume){const next=asResponse(await handle(c.id,onboarding.resume));if(next?.text)onboarding.text+='\n\n'+next.text;}
         const {resume,resumeState,vehicleId,...response}=onboarding;return response;
       }
       s=JSON.parse(core.required('conversations',c.id).state_json);
@@ -158,7 +188,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const onboarding=await registration.handle(c,raw,s);
     if(onboarding){
       if(onboarding.vehicleId&&onboarding.resumeState)onboarding.text+='\n\n'+afterVehicle(c,onboarding.resumeState,onboarding.vehicleId);
-      else if(onboarding.resume){const next=await handle(c.id,onboarding.resume);if(next)onboarding.text+='\n\n'+next.text;}
+      else if(onboarding.resume){const next=asResponse(await handle(c.id,onboarding.resume));if(next?.text)onboarding.text+='\n\n'+next.text;}
       const {resume,resumeState,vehicleId,...response}=onboarding;return response;
     }
     s=JSON.parse(core.required('conversations',c.id).state_json);
@@ -166,13 +196,13 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(s.stage==='aiQuestion'&&washBookingRequest(raw)){
       const service=one("SELECT id FROM services WHERE id='wash' AND active=1");
       if(!service)return {text:'A lavagem está indisponível. Peça ATENDENTE.',engine:'fluxo'};
-      return {text:vehiclePrompt(c,{purpose:'booking',serviceId:service.id}),engine:'fluxo'};
+      return asResponse(vehiclePrompt(c,{purpose:'booking',serviceId:service.id}));
     }
     if(!s.stage&&s.pendingSlots){
       // After a slot query, a bare time ("16:30", "às 9h") picks that slot and continues the booking.
-      const pendingSlots=s.pendingSlots,time=parseTime(raw);
+      const pendingSlots=s.pendingSlots,time=parseTime(raw)||(pendingSlots.suggestedTime&&/^(sim|pode|pode ser|isso|isso mesmo|ok|certo|quero|esse|esse mesmo|fechado|combinado)$/.test(cmd)?pendingSlots.suggestedTime:null);
       if(Date.now()>pendingSlots.expiresAt){delete s.pendingSlots;state(c,s);}
-      else if(time){s={purpose:'booking',serviceId:pendingSlots.serviceId,day:pendingSlots.day,vehicleId:pendingSlots.vehicleId,stage:'time'};state(c,s);return {text:chooseTime(c,s,time),engine:'fluxo'};}
+      else if(time){s={purpose:'booking',serviceId:pendingSlots.serviceId,day:pendingSlots.day,vehicleId:pendingSlots.vehicleId,stage:'time'};state(c,s);return asResponse(chooseTime(c,s,time));}
     }
     if(isConfirmation(raw)&&!s.stage)return {text:'Não há solicitação pendente para confirmar. Descreva o que deseja fazer.',engine:'operação'};
     if(s.stage==='aiQuestion'){
@@ -214,10 +244,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       if(n.startsWith('cancelar ')||n.startsWith('reagendar ')){const token=raw.split(/\s+/)[1]?.toUpperCase();const a=one("SELECT * FROM appointments WHERE code=? AND customer_id=? AND status='confirmed'",token,c.customer_id);if(!a)return 'Não encontrei esse agendamento no seu cadastro. Envie CANCELAR AG-XXXXXXXX ou REAGENDAR AG-XXXXXXXX.';if(store.one("SELECT id FROM service_flows WHERE appointment_id=? AND status IN ('in_service','waiting_part','ready')",a.id))return 'O serviço já foi iniciado. Fale com a equipe para alterar.';if(n.startsWith('cancelar ')){run("UPDATE appointments SET status='cancelled' WHERE id=?",a.id);serviceFlow.cancelled(a.id);state(c,{});return `Agendamento ${a.code} cancelado. Se desejar, envie AGENDAR para escolher outro horário.`;}state(c,{purpose:'booking',stage:'day',serviceId:a.service_id,vehicleId:a.vehicle_id,appointmentId:a.id});return 'Para qual nova data? O horário anterior só será liberado depois de você confirmar o novo.';}
       if(s.stage==='service'){const services=all('SELECT * FROM services WHERE active=1 ORDER BY name').filter(x=>s.category!=='maintenance'||!['wash','estimate'].includes(x.id));const svc=services[Number(n)-1]||services.find(x=>normalize(x.name)===n);if(!svc)return 'Escolha o número de um serviço da lista ou envie MENU.';return vehiclePrompt(c,{purpose:'booking',serviceId:svc.id});}
       if(s.stage==='vehicle'){if(n==='nova'){if(all('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id).length>=MAX_VEHICLES_PER_CUSTOMER)return `Você já tem ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas, que é o limite por cliente. Escolha uma delas pelo número ou envie ATENDENTE.`;if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Digite o modelo e ano da moto.';}const v=s.vehicles[Number(n)-1];if(!v)return 'Escolha o número da moto ou digite NOVA.';return afterVehicle(c,s,v);}
-      if(s.stage==='newVehicle'){if(registration.real(c))return registration.start(c,{resumeState:s});if(raw.length<3||raw.length>200)return 'Informe o modelo da moto, por favor.';try{const vehicle=core.createVehicle({customer_id:c.customer_id,model:raw});return afterVehicle(c,s,vehicle.id);}catch(e){return e.message;}}
-      if(s.stage==='day'){try{return slotPrompt(c,s,parseDay(raw));}catch{return 'Não consegui identificar a data. Use DD/MM/AAAA, HOJE ou AMANHÃ.';}}
+      if(s.stage==='newVehicle'){if(registration.real(c))return registration.start(c,{resumeState:s});if(raw.length<3||raw.length>200)return 'Informe o modelo da moto, por favor.';try{const vehicle=core.createVehicle({customer_id:c.customer_id,model:raw});return afterVehicle(c,s,vehicle.id);}catch(e){if(!isUserFacing(e))throw e;return e.message;}}
+      if(s.stage==='day'){try{return slotPrompt(c,s,parseDay(raw));}catch(e){if(!isUserFacing(e))throw e;return 'Não consegui identificar a data. Use DD/MM/AAAA, HOJE ou AMANHÃ.';}}
       if(s.stage==='time')return chooseTime(c,s,parseTime(raw));
-      if(s.stage==='confirm'){if(!isConfirmation(raw))return 'Digite CONFIRMAR para reservar ou CANCELAR para encerrar.';try{const blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId:s.vehicleId,day:s.day,time:s.time},s.appointmentId);if(blocked)return blocked.text;const a=core.book({customer_id:c.customer_id,vehicle_id:s.vehicleId,service_id:s.serviceId,day:s.day,time:s.time},s.appointmentId);serviceFlow.booked(c,a);state(c,{});const promo=s.appointmentId?'':registration.marketingPrompt(c);return `Agendamento ${a.code} confirmado!\n${a.day.split('-').reverse().join('/')} às ${timeLabel(a.start)}\nPara cancelar: CANCELAR ${a.code}. Para alterar: REAGENDAR ${a.code}.${promo?`\n\n${promo}`:''}`;}catch(e){state(c,{...s,stage:'day'});return `${e.message} Informe a data novamente.`;}}
+      if(s.stage==='confirm'){if(!isConfirmation(raw))return 'Digite CONFIRMAR para reservar ou CANCELAR para encerrar.';let blocked;try{blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId:s.vehicleId,day:s.day,time:s.time},s.appointmentId);}catch(e){if(!isUserFacing(e))throw e;state(c,{});return `${e.message} Envie MENU para recomeçar.`;}try{if(blocked)return blocked.text;const a=core.book({customer_id:c.customer_id,vehicle_id:s.vehicleId,service_id:s.serviceId,day:s.day,time:s.time},s.appointmentId);serviceFlow.booked(c,a);state(c,{});const promo=s.appointmentId?'':registration.marketingPrompt(c);return `Agendamento ${a.code} confirmado!\n${a.day.split('-').reverse().join('/')} às ${timeLabel(a.start)}\nPara cancelar: CANCELAR ${a.code}. Para alterar: REAGENDAR ${a.code}.${promo?`\n\n${promo}`:''}`;}catch(e){if(!isUserFacing(e))throw e;state(c,{...s,stage:'day'});return `${e.message} Informe a data novamente.`;}}
       if(s.stage==='quoteDescription'){if(raw.length<8)return 'Descreva o problema com um pouco mais de detalhe.';const q=core.saveQuote({customer_id:c.customer_id,vehicle_id:s.vehicleId,description:raw,lines:[]});run('UPDATE media SET quote_id=? WHERE conversation_id=? AND quote_id IS NULL',q.id,c.id);state(c,{});return `Solicitação ${q.code} registrada e enviada à equipe. Você pode mandar fotos ou vídeos nesta conversa para complementar. Um mecânico vai avaliar e preparar os valores. A execução só começa após sua aprovação.`;}
       const reservation=/^reservar\s+(\S+)(?:\s+(\d+))?$/i.exec(raw);if(reservation){const part=one('SELECT id FROM parts WHERE UPPER(sku)=?',reservation[1].toUpperCase());if(!part)return 'Não encontrei essa referência. Use RESERVAR seguido do código da peça mostrado na consulta.';const r=core.reserve(part.id,c.customer_id,Number(reservation[2]||1));return `Reserva ${r.code} confirmada por 24 horas. Peça: ${core.required('parts',part.id).name}. Quantidade: ${r.quantity}. Validade: ${new Date(r.expires_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}.`;} 
       if(/^(7|status|acompanhar|acompanhar servico)$/.test(n)||/como (esta|ta).*moto/.test(n)){const orders=all('SELECT * FROM orders WHERE customer_id=? ORDER BY created_at DESC LIMIT 4',c.customer_id);if(!orders.length)return 'Não há ordem de serviço no seu cadastro. Se sua moto já está na oficina, peça ATENDENTE para verificarmos.';return orders.map(o=>`${o.code}: ${statusLabels[o.status]} · ${money(o.total)}${o.paid?' · pagamento registrado':''}`).join('\n');}

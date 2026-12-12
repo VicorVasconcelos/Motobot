@@ -53,10 +53,12 @@ async function boot(t){
 let seq=0;
 const unique=()=>(++seq)+'-'+Math.random().toString(36).slice(2,8);
 // Each probe returns the HTTP response of one action; the payloads are valid, so an allowed profile gets 200 and anyone else 403.
+const HOURS_WEEK=[0,1,2,3,4,5,6].map(day=>day===0?{day,open:false,opening:null,closing:null,lunchStart:null,lunchEnd:null}:{day,open:true,opening:480,closing:1080,lunchStart:720,lunchEnd:780});
 const ACTIONS={
   whatsappConnect:[call=>call('/api/whatsapp')],
   whatsappUnlink:[call=>call('/api/whatsapp/disconnect','POST',{})],
-  companyEdit:[call=>call('/api/settings','PATCH',{name:'Oficina '+unique()})],
+  // The company data and, in its own request, the hours per weekday and the closed dates (the Empresa screen sends them separately).
+  companyEdit:[call=>call('/api/settings','PATCH',{name:'Oficina '+unique()}),call=>call('/api/settings','PATCH',{businessHours:HOURS_WEEK,closedDates:[{date:'2099-12-25',reason:'Natal'}]})],
   serviceEdit:[
     call=>call('/api/services','POST',{name:'Serviço '+unique(),duration:30,price:3000,resource_id:'mechanics'}),
     call=>call('/api/resources','POST',{name:'Tipo '+unique(),capacity:2})
@@ -72,8 +74,11 @@ test('can(user, action) in src/permissions.js agrees with what the server really
   const note=(action,allowed)=>outcomes.set(action,(outcomes.get(action)||new Set()).add(allowed));
   for(const [label,email] of PROFILES){
     const call=await as(email);
-    const user=(await (await call('/api/state')).json()).user;
+    const state=await (await call('/api/state')).json(),user=state.user;
     assert.ok(user&&typeof user.role==='string',label);
+    // Everybody reads the hours (the screen shows them read-only to whoever cannot edit): the week, the closed dates, the text and "open now".
+    const hours=state.settings;
+    assert.ok(Array.isArray(hours?.businessHours)&&hours.businessHours.length===7&&Array.isArray(hours.closedDates)&&typeof hours.hoursText==='string'&&typeof hours.openStatus?.text==='string',`${label}: o estado não traz o horário de funcionamento`);
     for(const [action,probes] of Object.entries(ACTIONS)){
       const expected=can(user,action);
       for(const probe of probes){

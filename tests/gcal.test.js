@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {createPlatform} from '../server/platform.js';
-import {fromEvent,minutesToTime} from '../server/gcal.js';
+import {fromEvent,localStamp,minutesToTime} from '../server/gcal.js';
 
 const tmp=prefix=>fs.mkdtempSync(path.join(os.tmpdir(),prefix));
 const TZ='America/Sao_Paulo';
@@ -169,4 +169,13 @@ test('disconnecting revokes access, removes links and the company sees it discon
 test('event times are read in the company time zone and all-day events are ignored',()=>{
   assert.deepEqual(fromEvent({start:{dateTime:'2026-12-10T15:30:00Z'},end:{dateTime:'2026-12-10T16:30:00Z'}}),{day:'2026-12-10',start:750,end:810});
   assert.equal(fromEvent({start:{date:'2026-12-10'},end:{date:'2026-12-11'}}),null);
+});
+
+test('an appointment that ends at midnight is sent as 00:00 of the next day, never as the invalid T24:00',()=>{
+  assert.equal(localStamp('2026-12-10',1080),'2026-12-10T18:00:00');
+  assert.equal(localStamp('2026-12-10',1439),'2026-12-10T23:59:00');
+  assert.equal(localStamp('2026-12-10',1440),'2026-12-11T00:00:00');
+  assert.equal(localStamp('2026-12-31',1440),'2027-01-01T00:00:00');
+  assert.equal(localStamp('2028-02-28',1440),'2028-02-29T00:00:00');
+  assert.equal(localStamp('2026-12-10',0),'2026-12-10T00:00:00');
 });

@@ -1,7 +1,8 @@
 import React,{useId,useState} from 'react';
 import {AlertCircle} from 'lucide-react';
 import {Button,Field,Form,Option} from './components';
-import {clock} from './companyForm';
+import BusinessHoursFields,{OpenNow} from './BusinessHours';
+import {hoursChanged,hoursForm,hoursPayload,problemLines,validateHours} from './companyForm';
 
 export const MODULE_LABELS={inbox:'Atendimento',agenda:'Agenda',workshop:'Orçamentos e serviços',stock:'Estoque',maintenance:'Trocas de óleo',campaigns:'Campanhas',insights:'Oportunidades',ai:'Inteligência artificial',whatsapp:'WhatsApp',export:'Exportação'};
 export const KIND_LABELS={setup:'Adesão',monthly:'Mensalidade',extra:'Extra'};
@@ -70,8 +71,7 @@ export function PlanForm({data,plan,onSubmit}){
 }
 
 // ---------- Company configuration (master panel) ----------
-const WEEKDAYS=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
-const SETTING_KEYS=['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays','welcome','reminderHours','followupDays','automations'];
+const SETTING_KEYS=['name','phone','address','welcome','reminderHours','followupDays','automations'];
 const BUSINESS_KEYS=['segment','assistantName','desiredImprovements'];
 const clean=value=>typeof value==='string'?value.trim():value;
 const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -80,8 +80,7 @@ function settingValues(settings){
   const business=settings.business||{};
   return {
     name:settings.name??'',phone:settings.phone??'',address:settings.address??'',welcome:settings.welcome??'',
-    opening:settings.opening,closing:settings.closing,lunchStart:settings.lunchStart,lunchEnd:settings.lunchEnd,
-    workingDays:[...(settings.workingDays||[])].sort((a,b)=>a-b),
+    hours:hoursForm(settings,{today:today()}),
     reminderHours:settings.reminderHours,followupDays:settings.followupDays,automations:!!settings.automations,
     segment:business.segment||settings.profile?.segment||'oficina',assistantName:business.assistantName??'',desiredImprovements:business.desiredImprovements??''
   };
@@ -93,19 +92,26 @@ function settingsPatch(before,after){
   for(const key of SETTING_KEYS){const next=clean(after[key]);if(!sameValue(next,clean(before[key])))patch[key]=next;}
   for(const key of BUSINESS_KEYS){const next=clean(after[key]);if(next!==clean(before[key]))business[key]=next;}
   if(Object.keys(business).length)patch.business=business;
+  // The hours travel as the server stores them; each part is sent only when it changed.
+  const was=hoursPayload(before.hours),now=hoursPayload(after.hours);
+  if(!sameValue(was.businessHours,now.businessHours))patch.businessHours=now.businessHours;
+  if(!sameValue(was.closedDates,now.closedDates))patch.closedDates=now.closedDates;
   return patch;
 }
 
 // Every field the company can configure except the AI ones (those stay on the main bot). The parent remounts this
 // form with the saved values (key), so the fields always show what the server holds.
 export function SettingsForm({settings,segments,onSubmit}){
-  const [before]=useState(()=>settingValues(settings)),[v,setV]=useState(before);
+  const [before]=useState(()=>settingValues(settings)),[v,setV]=useState(before),[showErrors,setShowErrors]=useState(false);
   const set=(key,value)=>setV(current=>({...current,[key]:value}));
   const number=key=>e=>set(key,e.target.value===''?'':Number(e.target.value));
-  const hour=key=>e=>{const [h,m]=e.target.value.split(':').map(Number);if(Number.isInteger(h)&&Number.isInteger(m))set(key,h*60+m);};
   const {busy,error,submit}=useSubmit(async()=>{
-    if(!v.workingDays.length)throw Error('Marque ao menos um dia de funcionamento.');
     const patch=settingsPatch(before,v);
+    // The hours are checked only when the week or the closed dates were edited, so a saved schedule never blocks changing only the name.
+    if(hoursChanged(patch)){
+      const problems=validateHours(v.hours,{today:today()});
+      if(problems.count){setShowErrors(true);throw Error(problemLines(problems).join(' '));}
+    }
     if(!Object.keys(patch).length)throw Error('Nenhuma alteração para salvar.');
     await onSubmit(patch);
   });
@@ -119,9 +125,8 @@ export function SettingsForm({settings,segments,onSubmit}){
       </div>
     </fieldset>
     <fieldset className="form-section"><legend>Horário de funcionamento</legend>
-      <div className="form-grid">{[['opening','Abre às'],['closing','Fecha às'],['lunchStart','Início do intervalo'],['lunchEnd','Fim do intervalo']].map(([key,label])=><Field key={key} label={label}><input type="time" value={clock(v[key])} onChange={hour(key)} required/></Field>)}</div>
-      <fieldset className="form-section weekdays-set"><legend>Dias de funcionamento</legend><div className="weekdays">{WEEKDAYS.map((name,n)=><label key={n}><input type="checkbox" checked={v.workingDays.includes(n)} onChange={e=>set('workingDays',(e.target.checked?[...v.workingDays,n]:v.workingDays.filter(x=>x!==n)).sort((a,b)=>a-b))}/>{name}</label>)}</div></fieldset>
-      <p className="muted">Para não ter intervalo, use o mesmo horário de início e de fim.</p>
+      <OpenNow status={settings.openStatus}/>
+      <BusinessHoursFields value={v.hours} onChange={hours=>set('hours',hours)} errors={showErrors?validateHours(v.hours,{today:today()}):null} today={today()}/>
     </fieldset>
     <fieldset className="form-section"><legend>Atendimento e avisos</legend>
       <Field label="Mensagem de boas-vindas" hint="É a primeira mensagem que o cliente recebe no WhatsApp."><textarea rows={4} value={v.welcome} onChange={e=>set('welcome',e.target.value)} required minLength={2} maxLength={1500}/></Field>

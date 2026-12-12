@@ -1,5 +1,6 @@
 import {z} from 'zod';
-import {normalize,normalizePlate,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
+import {normalize,normalizePlate,parseTime,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
+import {isUserFacing} from './errors.js';
 import {now} from './db.js';
 
 // Contact rows associate the WhatsApp conversation with its phone. A confirmed
@@ -93,7 +94,16 @@ export function createRegistration(store,core,ai,growth){
     if(active){
       if((s.field!=='plate'&&s.field!=='year'&&declined(text))||n==='cancelar'||(s.stage==='registrationConsent'&&declined(text))){save(c,{});mark(c,'declined');return {text:'Rascunho descartado. Podemos continuar sem pré-cadastro. O que sua moto precisa?',engine:'pré-cadastro',resume:s.stage==='registrationConsent'?s.intent:''};}
       if(s.stage==='registrationConsent'){
-        if(!accepted(text))return {text:'Responda SIM para autorizar o pré-cadastro ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
+        if(!accepted(text)){
+          // A time sent while the offer is pending is kept for the booking that resumes after the registration.
+          const picked=s.resumeState?.day&&s.resumeState.serviceId?parseTime(text):null;
+          if(picked){
+            const free=(()=>{try{return core.slots(s.resumeState.serviceId,s.resumeState.day,{demo:false}).some(x=>x.time===picked);}catch{return false;}})();
+            if(free){s.resumeState={...s.resumeState,time:picked};save(c,s);return {text:`Anotei ${picked} para o agendamento, mas ainda preciso do seu pré-cadastro para reservar. Responda SIM para autorizar ou NÃO para continuar sem cadastro.`,engine:'pré-cadastro'};}
+            return {text:`Às ${picked} não há vaga nessa data. Primeiro responda SIM para autorizar o pré-cadastro ou NÃO para continuar sem cadastro; depois escolho outro horário com você.`,engine:'pré-cadastro'};
+          }
+          return {text:'Responda SIM para autorizar o pré-cadastro ou NÃO para continuar sem cadastro.',engine:'pré-cadastro'};
+        }
         s.stage='registrationCollect';
         // The first request may already contain the name/model, but extraction
         // and persistence only proceed after the customer's consent.
@@ -119,6 +129,7 @@ export function createRegistration(store,core,ai,growth){
         return {text:savedText,engine:'pré-cadastro confirmado',vehicleId:vehicle.id,resumeState:current.resumeState,resume:current.intent};
       });}catch(e){
         // Limits and duplicate plates are explained and the plate can be corrected.
+        if(!isUserFacing(e)){save(c,{});throw e;}
         const latest=JSON.parse(core.required('conversations',c.id).state_json);
         if(/placa/i.test(e.message)){delete latest.draft.plate;latest.stage='registrationCollect';save(c,latest);return {text:`${e.message}\n\n${prompt(c,latest).text}`,engine:'pré-cadastro'};}
         save(c,{});

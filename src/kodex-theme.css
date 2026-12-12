@@ -468,3 +468,49 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 :root[data-theme="light"] .policy-line,:root[data-theme="light"] .draft-banner,:root[data-theme="light"] .chat-state{background:#E8F0FA;border-color:#C6D6EA}
 :root[data-theme="light"] .avatar{background:#DCE9F7;color:#0A2540}
 :root[data-theme="light"] .avatar.round{background:linear-gradient(135deg,#133152,#0A2540);color:#fff}
+
+/* ---------- Horário de funcionamento por dia e datas fechadas (Empresa e Painel mestre) ---------- */
+.hours-status{margin:0 0 4px}
+.hours-read,.hours-notice{margin:20px 24px;min-width:0}
+.hours-read>*+*{margin-top:14px}
+.hours-text{margin:0;color:var(--text);font-weight:650;overflow-wrap:anywhere}
+.hours-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px 20px;margin:0}
+.hours-list>div{display:grid;gap:2px;min-width:0;padding:10px 12px;border:1px solid var(--line-surface);border-radius:10px;background:var(--bg-surface)}
+.hours-list dt{color:var(--text-2);font-size:12px}
+.hours-list dd{margin:0;color:var(--text);overflow-wrap:anywhere}
+.hours-sub{margin:20px 0 0;font-size:13px;font-weight:700;color:var(--text)}
+.hours-week>p,.hours-closed>p{margin:0 0 10px}
+.hours-copy{margin:4px 0 6px}
+.hours-note{min-height:1.4em;margin:0 0 10px}
+.hours-days{display:grid;gap:10px}
+.hours-day{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:8px 16px;align-items:start;min-width:0;padding:12px 14px;border:1px solid var(--line-surface);border-radius:12px;background:var(--bg-surface)}
+.hours-day.closed{background:transparent;border-style:dashed}
+.hours-day-head{display:grid;gap:8px;align-content:start}
+.hours-day-head>b{color:var(--text);font-size:13px}
+.hours-switch{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--text);font-size:13px;cursor:pointer}
+.hours-switch:focus-within,.hours-lunch:focus-within{outline:2px solid var(--lime);outline-offset:2px;border-radius:8px}
+.hours-day-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:12px 16px;min-width:0;align-items:end}
+.hours-lunch{grid-column:1/-1;display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--text);font-size:13px;cursor:pointer}
+.hours-closed-note{margin:0;align-self:center}
+.hours-day>.error{grid-column:1/-1;margin:0}
+.hours-week>.error,.hours-closed>.error{margin:10px 0 0}
+.hours-problems{align-items:flex-start}
+.hours-problems ul{margin:6px 0 0;padding-left:18px}
+.closed-add{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr) auto;gap:12px 16px;align-items:end}
+.closed-add>.field{margin:0}
+.closed-dates{display:grid;gap:8px;margin:14px 0 0;padding:0;list-style:none}
+.closed-dates li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;min-width:0;padding:8px 12px;border:1px solid var(--line-surface);border-radius:10px;background:var(--bg-surface);color:var(--text)}
+.closed-dates li>span{min-width:0;overflow-wrap:anywhere}
+.closed-empty{margin:14px 0 0}.closed-count{margin:10px 0 0;font-size:12px}
+.hours-notice{padding:12px 14px;border:1px solid rgba(245,185,66,.45);border-radius:10px;background:rgba(245,185,66,.1);color:var(--text)}
+.hours-notice p{margin:0}.hours-notice ul{margin:8px 0;padding-left:18px}.hours-notice .row-actions{margin-top:10px}
+.audit-detail{display:block;margin-top:2px;color:var(--text-2);overflow-wrap:anywhere}
+@media(max-width:560px){
+  .hours-read,.hours-notice{margin:16px}
+  .hours-day{grid-template-columns:minmax(0,1fr)}
+  .hours-day-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .closed-add{grid-template-columns:minmax(0,1fr)}
+  .closed-add>.button{width:100%}
+  .hours-copy .button{width:100%}
+  .closed-dates li .button{min-height:44px}
+}
