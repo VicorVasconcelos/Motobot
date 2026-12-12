@@ -6,7 +6,7 @@ import {createServiceFlow} from './service-flow.js';
 import {resolveProfile} from './segments.js';
 import {isUserFacing,reportInternalError} from './errors.js';
 import {workshopPhone} from './contact.js';
-import {createHoursReply} from './hours-reply.js';
+import {createHoursReply} from './hours-reply.js';import {guardInbound,nextOpenNote} from './reply-guard.js';
 export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memory){
   const {one,all,run}=store;const hours=createHoursReply(store);
   const serviceFlow=createServiceFlow(store,core);
@@ -201,7 +201,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     return handle(c.id,option.label);
   }
   function parseDay(text){const n=normalize(text),clock=localClock();if(n==='hoje')return clock.day;if(n==='amanha'){const d=new Date(clock.day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);}const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());return m?`${m[3]}-${m[2]}-${m[1]}`:text.trim();}
-  function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});const closed=core.dayClosedMessage(day);return `Não há horários disponíveis para esse serviço nessa data.${closed?' '+closed:''} Informe outra data, por favor.`;}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
+  function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});const closed=core.dayClosedMessage(day);return `Não há horários disponíveis para esse serviço nessa data.${closed?' '+closed:''} Informe outra data, por favor.${closed?nextOpenNote(store.settings(),day):''}`;}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
   function repeatStage(c,s){
     if(['registrationConsent','registrationCollect','registrationConfirm','marketingConsent'].includes(s.stage))return registration.repeat(c,s);
     if(s.stage==='aiConfirm')return assistant.repeat(c,s);
@@ -298,7 +298,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(growth&&hasFeature('maintenance')&&/oleo/.test(n)&&/(proxim|quando|data|vence|prazo)/.test(n))return {text:growth.oilAnswer(c.customer_id),engine:'histórico de manutenção'};
     const stageModule=['service','vehicle','newVehicle','newVehicleConfirm','day','time','confirm'].includes(s.stage)?(s.purpose==='quote'?'workshop':'agenda'):s.stage==='quoteDescription'?'workshop':null;
     const requestModule=stageModule||(!s.stage&&/^(1|4|5|agendar|agendamento|agendamento de atendimento|manutencao|manutencao ou revisao|revisao|lavagem|agenda|reagendar|cancelar ag)/.test(cmd)?'agenda':!s.stage&&/^(2|7|orcamento|orcamento de servicos|status|aprovar|recusar)/.test(cmd)?'workshop':!s.stage&&/^(pecas|reservar)/.test(cmd)?'stock':null);
-    if(requestModule&&!hasFeature(requestModule))return {text:'Esta função não está disponível nesta oficina. Envie ATENDENTE para falar com a equipe.',engine:'plano da oficina'};
+    if(requestModule&&!hasFeature(requestModule))return {text:'Esta função não está disponível nesta oficina. Envie ATENDENTE para falar com a equipe.',engine:'plano da oficina'};/* Before the model, and also without it: an absurd fleet request, a price/discount/promise outside the registry and a closed day are answered by rule (registry + clock). */if(!s.stage||s.stage==='aiQuestion'){const guarded=guardInbound({text:raw,source:store.settings(),at:new Date(),services:all('SELECT id,name,price FROM services WHERE active=1'),vehicles:all('SELECT id,model,plate,year FROM vehicles WHERE customer_id=? ORDER BY rowid',c.customer_id),maxVehicles:MAX_VEHICLES_PER_CUSTOMER});if(guarded)return {text:guarded.text,engine:'fluxo · validação'};}
     const onboarding=await registration.handle(c,raw,s);
     if(onboarding){
       if(onboarding.vehicleId&&onboarding.resumeState)onboarding.text+='\n\n'+afterVehicle(c,onboarding.resumeState,onboarding.vehicleId);
@@ -327,7 +327,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
         planFailed(c,raw,e,'ai_question_failed');
         return {text:'Não consegui consultar os dados agora. Tente novamente ou envie ATENDENTE para falar com a equipe.',engine:'consulta informativa indisponível'};
       }
-      return {text:'Não encontrei essa informação nos dados disponíveis. Posso verificar com a equipe; envie ATENDENTE.',engine:'consulta informativa'};
+      return {text:'Não tenho essa informação aqui. Posso verificar com a equipe; envie ATENDENTE.',engine:'consulta informativa'};
     }
     if(s.stage==='day'&&!/^(hoje|amanha|\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})$/.test(cmd)){
       try{
