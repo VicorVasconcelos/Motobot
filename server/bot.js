@@ -1,6 +1,6 @@
 import {id,now} from './db.js';
 import {normalize,localClock,timeLabel,money,statusLabels,parseTime,isConfirmation,minuteOf,MAX_VEHICLES_PER_CUSTOMER,isCancelIntent,isBareCancelVerb,pickNumber,parseVehicleText} from './core.js';
-import {createAssistant} from './assistant.js';
+import {createAssistant,vehicleLabel,askVehicleLines} from './assistant.js';
 import {createRegistration} from './registration.js';
 import {createServiceFlow} from './service-flow.js';
 import {resolveProfile} from './segments.js';
@@ -18,9 +18,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   const isMenu=text=>/^(menu|menu principal|menu inicial|inicio|reiniciar|voltar|voltar ao menu|voltar ao menu principal|voltar para o menu|voltar para o menu principal|voltar pro menu)$/.test(command(text));
   const washBookingRequest=text=>/\b(?:quero|preciso|gostaria|agendar|marcar)\b.*\b(?:lavar|lavagem)\b/.test(command(text))&&!/\b(?:quanto|tempo|demora|preco|valor|custa|saber|informacao)\b/.test(command(text));
   const mainMenuChoice=text=>/^(1|2|3|4|5|6|manutencao|manutencao ou revisao|revisao|orcamento|orcamento de servicos|informacoes sobre sua moto|agendar|agendamento|agendamento de atendimento|lavagem|outras duvidas)$/.test(command(text));
+  const waitingChoice=s=>!!(s.pendingChoice&&Date.now()<=s.pendingChoice.expiresAt),waitingSlots=s=>!!(s.pendingSlots&&Date.now()<=s.pendingSlots.expiresAt),pendingStep=s=>!!s.stage||waitingChoice(s)||waitingSlots(s);
   const menu=(c,s={})=>{
     const flow=serviceFlow.current(c);
-    const pending=flow?.status==='stock_pending'?'Sua solicitação continua pendente de conferência pela equipe. Para desistir, envie CANCELAR.':flow?.status==='stock_unavailable'?'A equipe informou que não temos o produto desejado. Para combinar alternativas, envie ATENDENTE; para encerrar, envie CANCELAR.':s.stage?'Seu atendimento continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.':flow?.status==='awaiting_booking'?'Sua solicitação segue pendente. Para continuar, envie AGENDAR; para desistir, envie CANCELAR.':'';
+    const pending=flow?.status==='stock_pending'?'Sua solicitação continua pendente de conferência pela equipe. Para desistir, envie CANCELAR.':flow?.status==='stock_unavailable'?'A equipe informou que não temos o produto desejado. Para combinar alternativas, envie ATENDENTE; para encerrar, envie CANCELAR.':pendingStep(s)?'Seu atendimento continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.':flow?.status==='awaiting_booking'?'Sua solicitação segue pendente. Para continuar, envie AGENDAR; para desistir, envie CANCELAR.':'';
     return `${menuBody}\n\nDigite o número desejado ou escreva sua dúvida. 💬 Para voltar a este menu, envie MENU. 📋${pending?`\n\n${pending}`:''}`;
   };
   function welcome(c){
@@ -99,6 +100,61 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(!s.vehicleId)return vehiclePrompt(c,{...s,time});
     state(c,{...s,stage:'confirm',time});return confirmSummary(c,{...s,time});
   }
+  // The question that waits after a slot query: the times (and the numbered motorcycles when it is still unknown which one), always with what was already chosen.
+  function pendingSlotsPrompt(c,pending){
+    const chosen=pending.vehicleId?one('SELECT * FROM vehicles WHERE id=? AND customer_id=?',pending.vehicleId,c.customer_id):null;
+    const vehicles=(pending.vehicles||[]).map(vehicleId=>one('SELECT * FROM vehicles WHERE id=? AND customer_id=?',vehicleId,c.customer_id)).filter(Boolean);
+    const slots=core.slots(pending.serviceId,pending.day,slotOptions(c,{vehicleId:pending.vehicleId||''}));
+    if(!slots.length){state(c,{purpose:'booking',stage:'day',serviceId:pending.serviceId,vehicleId:pending.vehicleId});return 'Não há mais horários livres nessa data. Informe outra data (DD/MM/AAAA, HOJE ou AMANHÃ).';}
+    const head=`Horários disponíveis em ${pending.day.split('-').reverse().join('/')} para ${core.required('services',pending.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}`;
+    if(chosen)return `${head}\n\nMoto: ${vehicleLabel(chosen)}.\nQual horário prefere? Digite HH:MM.`;
+    if(vehicles.length>1)return `${head}\n\nQual horário prefere e para qual moto?\n${askVehicleLines(vehicles)}`;
+    return `${head}\n\nQual horário prefere? Digite HH:MM.`;
+  }
+  // The answer to "qual horário e qual moto?": a time, a motorcycle number, or both in any order ("17:00, 1", "1, 17:00", "às 17h, moto 2").
+  // null when the message is anything else, so the rest of the bot (and the AI) can read it.
+  function slotAnswer(raw,pending){
+    if(pending.suggestedTime&&/^(sim|pode|pode ser|isso|isso mesmo|ok|certo|quero|esse|esse mesmo|fechado|combinado)$/.test(command(raw)))return {time:pending.suggestedTime};
+    const whole=parseTime(raw);
+    if(whole)return {time:whole};
+    let rest=normalize(raw).replace(/[.!?]+$/,''),vehicleNumber;
+    const named=/\b(?:moto|opcao|numero|num|n)\s*(\d{1,2})\b/.exec(rest);
+    if(named){vehicleNumber=Number(named[1]);rest=rest.replace(named[0],' ');}
+    else{
+      // A bare number that is not part of a time ("às 9", "17:00", "17h") is the motorcycle.
+      const bare=[...rest.matchAll(/(?<![\d:])(?<!\b(?:as|a)\s)(\d{1,2})(?![\d:]|\s*(?:h|horas?)\b)/g)];
+      if(bare.length>1)return null;
+      if(bare.length){vehicleNumber=Number(bare[0][1]);rest=rest.slice(0,bare[0].index)+' '+rest.slice(bare[0].index+bare[0][0].length);}
+    }
+    rest=rest.replace(/[,;]+/g,' ').replace(/\b(?:e|com|para|pra|na|no|horario|moto|opcao|numero|num|sim|pode|ser)\b/g,' ').replace(/\s+/g,' ').trim();
+    const time=rest?parseTime(rest):null;
+    if(rest&&!time||!time&&vehicleNumber===undefined)return null;
+    return {...(time?{time}:{}),...(vehicleNumber!==undefined?{vehicleNumber}:{})};
+  }
+  // A number (or a time, or both) after a slot query is resolved against THAT question: it never falls through to the main menu.
+  function answerSlots(c,s,raw){
+    const pending=s.pendingSlots,answer=slotAnswer(raw,pending);
+    if(!answer)return null;
+    let vehicleId=pending.vehicleId;
+    if(answer.vehicleNumber!==undefined){
+      const ids=pending.vehicles||[];
+      if(!ids.length&&!vehicleId){
+        // No list was shown with this request: it is shown now (a number only means something against a list the customer has seen).
+        const own=all('SELECT id FROM vehicles WHERE customer_id=? ORDER BY rowid',c.customer_id).map(v=>v.id);
+        if(own.length>1){const next={...pending,vehicles:own,expiresAt:Date.now()+30*60000};state(c,{...s,pendingSlots:next});return {text:pendingSlotsPrompt(c,next),engine:'fluxo'};}
+        return {text:pendingSlotsPrompt(c,pending),engine:'fluxo'};
+      }
+      if(!ids.length)return {text:`Não entendi "${raw.trim()}" como um horário.\n\n${pendingSlotsPrompt(c,pending)}`,engine:'fluxo'};
+      const chosen=ids[answer.vehicleNumber-1];
+      if(!chosen||!one('SELECT id FROM vehicles WHERE id=? AND customer_id=?',chosen,c.customer_id))return {text:`Não encontrei a opção ${answer.vehicleNumber}.\n\n${pendingSlotsPrompt(c,pending)}`,engine:'fluxo'};
+      vehicleId=chosen;
+    }
+    const time=answer.time||(answer.vehicleNumber!==undefined?pending.suggestedTime:undefined);
+    if(time){const next={purpose:'booking',serviceId:pending.serviceId,day:pending.day,vehicleId,stage:'time'};state(c,next);return asResponse(chooseTime(c,next,time));}
+    const next={...pending,vehicleId,expiresAt:Date.now()+30*60000};
+    state(c,{...s,pendingSlots:next});
+    return {text:pendingSlotsPrompt(c,next),engine:'fluxo'};
+  }
   function afterVehicle(c,s,vehicleId){if(s.purpose==='quote'){state(c,{stage:'quoteDescription',vehicleId});return 'Descreva o problema e quando começou. Você pode enviar fotos ou vídeos pelo WhatsApp; os arquivos serão anexados ao pedido. O diagnóstico e o valor serão preparados pela equipe.';}const blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId,day:s.day,time:s.time},s.appointmentId);if(blocked)return blocked.text;if(s.day&&s.time){state(c,{...s,stage:'confirm',vehicleId});return confirmSummary(c,{...s,vehicleId});}if(s.day)return slotPrompt(c,{...s,vehicleId},s.day);state(c,{...s,stage:'day',vehicleId});return 'Para qual data? Digite DD/MM/AAAA ou AMANHÃ. Vou consultar a agenda real da oficina.';}
   function afterNewVehicle(c,s,vehicle){
     if(s.serviceId||s.purpose==='quote')return afterVehicle(c,s,vehicle.id);
@@ -148,7 +204,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});const closed=core.dayClosedMessage(day);return `Não há horários disponíveis para esse serviço nessa data.${closed?' '+closed:''} Informe outra data, por favor.`;}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
   function repeatStage(c,s){
     if(['registrationConsent','registrationCollect','registrationConfirm','marketingConsent'].includes(s.stage))return registration.repeat(c,s);
-    if(s.stage==='aiConfirm')return assistant.pending(c,'',s);
+    if(s.stage==='aiConfirm')return assistant.repeat(c,s);
     if(s.stage==='service'){const services=all('SELECT * FROM services WHERE active=1 ORDER BY name').filter(x=>s.category!=='maintenance'||!['wash','estimate'].includes(x.id));return `Qual serviço deseja agendar?\n${services.map((svc,i)=>`${i+1} · ${svc.name} · ${svc.duration} min · ${money(svc.price)}`).join('\n')}`;}
     if(s.stage==='vehicle')return vehiclePrompt(c,s);
     if(s.stage==='newVehicle')return 'Informe a marca, o modelo e o ano da moto. Ex.: Honda CG 160 2022.';
@@ -199,7 +255,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(s.pendingChoice&&choiceNumber===null&&cmd!=='retomar'){delete s.pendingChoice;state(c,s);}
     if(s.menuOpen){
       const flow=serviceFlow.current(c);
-      if(mainMenuChoice(raw)&&(s.stage&&s.stage!=='aiQuestion'||s.pendingChoice||!s.stage&&flow&&['stock_pending','awaiting_booking','stock_unavailable'].includes(flow.status)))return {text:'Seu atendimento anterior continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.',engine:'fluxo'};
+      if(mainMenuChoice(raw)&&(s.stage&&s.stage!=='aiQuestion'||waitingChoice(s)||waitingSlots(s)||!s.stage&&flow&&['stock_pending','awaiting_booking','stock_unavailable'].includes(flow.status)))return {text:'Seu atendimento anterior continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.',engine:'fluxo'};
     }
     if(cmd==='retomar'){
       delete s.menuOpen;
@@ -207,8 +263,13 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       if(s.pendingChoice)return {text:s.pendingChoice.text,engine:'fluxo'};
       const resumed=repeatStage(c,s);
       if(resumed)return typeof resumed==='string'?{text:resumed,engine:'fluxo'}:resumed;
-      const pending=serviceFlow.before(c,'status');
-      return pending||{text:menu(c,s),engine:'fluxo'};
+      if(waitingSlots(s))return {text:pendingSlotsPrompt(c,s.pendingSlots),engine:'fluxo'};
+      // A stock review (or a released request still waiting for its date) is an open flow too. A confirmed booking is NOT: its status is the STATUS command.
+      const released=one("SELECT * FROM service_flows WHERE conversation_id=? AND status='awaiting_booking' ORDER BY rowid DESC LIMIT 1",c.id);
+      if(released){state(c,{purpose:'booking',stage:'day',serviceId:released.service_id,vehicleId:released.vehicle_id,...(released.appointment_id?{appointmentId:released.appointment_id}:{})});return {text:`Retomando seu pedido de ${released.service_name}.\n${repeatStage(c,{stage:'day'})}`,engine:'fluxo'};}
+      const pending=serviceFlow.openStatus(c);
+      if(pending)return {text:pending,engine:'fluxo aprovado'};
+      return {text:`Não há nada para retomar no momento.\n\n${menu(c,s)}`,engine:'fluxo'};
     }
     if(s.menuOpen){
       delete s.menuOpen;
@@ -252,10 +313,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       return asResponse(vehiclePrompt(c,{purpose:'booking',serviceId:service.id}));
     }
     if(!s.stage&&s.pendingSlots){
-      // After a slot query, a bare time ("16:30", "às 9h") picks that slot and continues the booking.
-      const pendingSlots=s.pendingSlots,time=parseTime(raw)||(pendingSlots.suggestedTime&&/^(sim|pode|pode ser|isso|isso mesmo|ok|certo|quero|esse|esse mesmo|fechado|combinado)$/.test(cmd)?pendingSlots.suggestedTime:null);
+      // After a slot query the message is read inside that question: a time, a motorcycle number or both ("17:00, 1"), never as a main-menu option.
+      const pendingSlots=s.pendingSlots;
       if(Date.now()>pendingSlots.expiresAt){delete s.pendingSlots;state(c,s);}
-      else if(time){s={purpose:'booking',serviceId:pendingSlots.serviceId,day:pendingSlots.day,vehicleId:pendingSlots.vehicleId,stage:'time'};state(c,s);return asResponse(chooseTime(c,s,time));}
+      else{const answered=answerSlots(c,s,raw);if(answered)return answered;}
     }
     if(isConfirmation(raw)&&!s.stage)return {text:'Não há solicitação pendente para confirmar. Descreva o que deseja fazer.',engine:'operação'};
     if(s.stage==='aiQuestion'){
