@@ -1,5 +1,5 @@
 import {id,now} from './db.js';
-import {normalize,localClock,timeLabel,money,statusLabels,parseTime,isConfirmation,minuteOf,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
+import {normalize,localClock,timeLabel,money,statusLabels,parseTime,isConfirmation,minuteOf,MAX_VEHICLES_PER_CUSTOMER,isCancelIntent,isBareCancelVerb,pickNumber,parseVehicleText} from './core.js';
 import {createAssistant} from './assistant.js';
 import {createRegistration} from './registration.js';
 import {createServiceFlow} from './service-flow.js';
@@ -84,7 +84,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   function conversation(customerId,channel='demo',externalId){let c=externalId?one('SELECT * FROM conversations WHERE external_id=?',externalId):one('SELECT * FROM conversations WHERE customer_id=? AND channel=?',customerId,channel);if(!c){c={id:id(),customer_id:customerId,channel,external_id:externalId||null,human:0,state_json:'{}',unread:0,updated_at:now()};run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));}return c;}
   function message(conversationId,direction,body,{externalId=null,mediaId=null,engine='fluxo',status=direction==='in'?'received':'sent'}={}){if(externalId&&one('SELECT id FROM messages WHERE external_id=?',externalId))return null;const key=id();run('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',key,conversationId,externalId,direction,body,mediaId,engine,status,now());run('UPDATE conversations SET updated_at=?,unread=unread+? WHERE id=?',now(),direction==='in'?1:0,conversationId);return key;}
   function state(c,value){run('UPDATE conversations SET state_json=?,updated_at=? WHERE id=?',JSON.stringify(value),now(),c.id);}
-  function vehiclePrompt(c,s){const vehicles=all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id);if(!vehicles.length){if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Qual é o modelo da sua moto? Ex.: Honda CG 160, ano 2023.';}state(c,{...s,stage:'vehicle',vehicles:vehicles.map(v=>v.id)});return 'Qual moto deseja atender?\n'+vehicles.map((v,i)=>`${i+1} · ${v.model} ${v.plate?'· '+v.plate:''}`).join('\n')+(vehicles.length<MAX_VEHICLES_PER_CUSTOMER?'\nNOVA · Cadastrar outra moto':'');}
+  function vehiclePrompt(c,s){const vehicles=all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id);if(!vehicles.length){if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Qual é o modelo da sua moto? Ex.: Honda CG 160 2022 (marca, modelo e ano).';}state(c,{...s,stage:'vehicle',vehicles:vehicles.map(v=>v.id)});return 'Qual moto deseja atender?\n'+vehicles.map((v,i)=>`${i+1} · ${v.model} ${v.plate?'· '+v.plate:''}`).join('\n')+(vehicles.length<MAX_VEHICLES_PER_CUSTOMER?'\nNOVA · Cadastrar outra moto':'');}
   function confirmSummary(c,s){const svc=core.required('services',s.serviceId),v=core.required('vehicles',s.vehicleId);return `Confira: ${svc.name}\nMoto: ${v.model}${v.plate?' · '+v.plate:''}\nData: ${s.day.split('-').reverse().join('/')} às ${s.time}\nValor cadastrado do serviço: ${money(svc.price)}\n\nDigite CONFIRMAR para reservar ou CANCELAR para encerrar. Peças/serviços adicionais dependem de orçamento aprovado.`;}
   const slotOptions=(c,s)=>({excludeId:s.appointmentId||'',demo:!!core.required('customers',c.customer_id).is_demo,vehicleId:s.vehicleId||''});
   // Picks a time; without a motorcycle yet (after a slot query), asks which one before confirming.
@@ -100,6 +100,50 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     state(c,{...s,stage:'confirm',time});return confirmSummary(c,{...s,time});
   }
   function afterVehicle(c,s,vehicleId){if(s.purpose==='quote'){state(c,{stage:'quoteDescription',vehicleId});return 'Descreva o problema e quando começou. Você pode enviar fotos ou vídeos pelo WhatsApp; os arquivos serão anexados ao pedido. O diagnóstico e o valor serão preparados pela equipe.';}const blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId,day:s.day,time:s.time},s.appointmentId);if(blocked)return blocked.text;if(s.day&&s.time){state(c,{...s,stage:'confirm',vehicleId});return confirmSummary(c,{...s,vehicleId});}if(s.day)return slotPrompt(c,{...s,vehicleId},s.day);state(c,{...s,stage:'day',vehicleId});return 'Para qual data? Digite DD/MM/AAAA ou AMANHÃ. Vou consultar a agenda real da oficina.';}
+  function afterNewVehicle(c,s,vehicle){
+    if(s.serviceId||s.purpose==='quote')return afterVehicle(c,s,vehicle.id);
+    state(c,{});return `Moto ${vehicle.model}${vehicle.year?' · '+vehicle.year:''} cadastrada. Quer agendar um serviço ou pedir um orçamento? Envie MENU para ver as opções.`;
+  }
+  // The service a request names ("lavagem", "troca de óleo", "pneus", "revisão"), when it is in the catalogue.
+  function serviceHint(text){const n=normalize(text||''),key=/lavagem|lavar/.test(n)?'wash':/oleo/.test(n)?'oil':/pneu/.test(n)?'tires':/revisao/.test(n)?'review':null;return key&&one('SELECT id FROM services WHERE id=? AND active=1',key)?key:null;}
+  // "Cancel" in everyday words: it ends the step in progress (never a marked appointment, which needs its code). When the customer has both, the bare verb asks which one.
+  function cancelTarget(c,s,raw){
+    const flow=serviceFlow.current(c),open=!!flow&&['stock_pending','awaiting_booking','stock_unavailable'].includes(flow.status);
+    const pending=!!(s.stage||s.pendingChoice||(s.pendingSlots&&Date.now()<=s.pendingSlots.expiresAt)||open);
+    const marked=all("SELECT code,day,start FROM appointments WHERE customer_id=? AND status='confirmed' AND day>=? ORDER BY day,start",c.customer_id,localClock().day);
+    const list=marked.map(a=>`${a.code} (${a.day.split('-').reverse().join('/')} às ${timeLabel(a.start)})`).join('; ');
+    if(marked.length&&isBareCancelVerb(raw)){
+      if(pending)return {reply:{text:`Você tem um atendimento em andamento e o agendamento ${list}. Qual deseja cancelar?\n• Para encerrar o que estamos fazendo agora, envie CANCELAR.\n• Para cancelar o agendamento marcado, envie CANCELAR ${marked[0].code}.`,engine:'fluxo'}};
+      return {reply:{text:`Não há nenhum atendimento em andamento. Para cancelar o agendamento marcado (${list}), envie CANCELAR ${marked[0].code}.`,engine:'fluxo'}};
+    }
+    return pending?{pending:true}:{};
+  }
+  // A numeric answer to the numbered question Lara asked last (a list written by the AI): resolved against that list first, never as a main-menu option.
+  async function resolveChoice(c,s,pick){
+    const choice=s.pendingChoice,option=choice.options.find(o=>o.number===pick);
+    if(!option)return {text:`Não encontrei a opção ${pick}.\n\n${choice.text}`,engine:'fluxo'};
+    delete s.pendingChoice;state(c,s);
+    const hint=serviceHint(choice.origin);
+    if(option.kind==='newVehicle'&&!choice.readOnly){
+      if(registration.real(c))return registration.start(c,{intent:choice.origin});
+      state(c,{...s,stage:'newVehicle',purpose:hint?'booking':'register',...(hint?{serviceId:hint}:{})});
+      return {text:'Informe a marca, o modelo e o ano da moto. Ex.: Honda CG 160 2022.',engine:'fluxo'};
+    }
+    if(ai.plan){
+      try{const answer=await assistant.respond(c,`Escolhi a opção ${pick}: ${option.label}. Pedido original: ${choice.origin}`,{readOnly:!!choice.readOnly});if(answer)return answer;}
+      catch(e){planFailed(c,String(pick),e,'ai_plan_failed');}
+    }
+    // A list written during a read-only question never starts a booking by itself: the label goes back as a (read-only) question.
+    if(choice.readOnly)return handle(c.id,option.label);
+    // Without the AI the rule-based steps continue with what the choice already settled.
+    const serviceId=option.serviceId||hint;
+    if(option.vehicleId){
+      if(serviceId){state(c,{purpose:'booking',serviceId});return asResponse(afterVehicle(c,{purpose:'booking',serviceId},option.vehicleId));}
+      state(c,{stage:'service',purpose:'booking',vehicleId:option.vehicleId});return asResponse(repeatStage(c,{stage:'service'}));
+    }
+    if(option.serviceId)return asResponse(vehiclePrompt(c,{purpose:'booking',serviceId:option.serviceId}));
+    return handle(c.id,option.label);
+  }
   function parseDay(text){const n=normalize(text),clock=localClock();if(n==='hoje')return clock.day;if(n==='amanha'){const d=new Date(clock.day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);}const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(text.trim());return m?`${m[3]}-${m[2]}-${m[1]}`:text.trim();}
   function slotPrompt(c,s,day){const slots=core.slots(s.serviceId,day,slotOptions(c,s));if(!slots.length){state(c,{...s,stage:'day'});const closed=core.dayClosedMessage(day);return `Não há horários disponíveis para esse serviço nessa data.${closed?' '+closed:''} Informe outra data, por favor.`;}state(c,{...s,stage:'time',day});return `Horários disponíveis em ${day.split('-').reverse().join('/')} para ${core.required('services',s.serviceId).name}:\n${slots.map(x=>x.time).join(' · ')}\n\nQual horário prefere? Digite HH:MM.`;}
   function repeatStage(c,s){
@@ -107,7 +151,8 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(s.stage==='aiConfirm')return assistant.pending(c,'',s);
     if(s.stage==='service'){const services=all('SELECT * FROM services WHERE active=1 ORDER BY name').filter(x=>s.category!=='maintenance'||!['wash','estimate'].includes(x.id));return `Qual serviço deseja agendar?\n${services.map((svc,i)=>`${i+1} · ${svc.name} · ${svc.duration} min · ${money(svc.price)}`).join('\n')}`;}
     if(s.stage==='vehicle')return vehiclePrompt(c,s);
-    if(s.stage==='newVehicle')return 'Digite o modelo da sua moto. Ex.: Honda CG 160, ano 2023.';
+    if(s.stage==='newVehicle')return 'Informe a marca, o modelo e o ano da moto. Ex.: Honda CG 160 2022.';
+    if(s.stage==='newVehicleConfirm')return `Entendi: ${s.draft.model}${s.draft.year?', '+s.draft.year:''}. Está certo? Responda SIM para confirmar ou envie os dados da moto novamente.`;
     if(s.stage==='day')return 'Para qual data? Digite DD/MM/AAAA, HOJE ou AMANHÃ. Vou consultar a agenda real da oficina.';
     if(s.stage==='time')return slotPrompt(c,s,s.day);
     if(s.stage==='confirm'){
@@ -132,6 +177,8 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       return {text:'Desculpe, tive uma falha ao entender sua mensagem anterior e nada foi alterado. Pode repetir o que precisa? Se preferir, use AGENDAR, ORÇAMENTO, PEÇAS, STATUS ou ATENDENTE.',engine:'fluxo · retratação'};
     }
     if(cmd==='8'||/^(quero )?(falar com )?(um )?(atendente|humano|pessoa)( real)?$/.test(cmd)||/^(quero|preciso) falar com (um )?(atendente|uma pessoa)$/.test(cmd)){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return {text:'Vou encaminhar você para a equipe. O atendimento automático está pausado nesta conversa.'+(hours.handoff()?'\n\n'+hours.handoff():''),engine:'fluxo'};}
+    // "cancela", "deixa pra lá", "desisto", "não quero mais"... leave the step in progress from any state (the exact word CANCELAR keeps working everywhere).
+    if(cmd!=='cancelar'&&isCancelIntent(raw)){const target=cancelTarget(c,s,raw);if(target.reply)return target.reply;if(target.pending)return handle(conversationId,'CANCELAR');}
     // Questions about opening hours are answered by rule with the server's clock and settings, so they never depend on the AI.
     {const askable=!s.stage||['aiQuestion','day','time','service','vehicle'].includes(s.stage);const hoursReply=askable?hours.answer(raw):null;if(hoursReply){const again=({day:'Para continuar o agendamento, informe DD/MM/AAAA, HOJE ou AMANHÃ.',time:'Para continuar o agendamento, escolha um dos horários listados ou envie MENU.',service:'Para continuar, escolha um serviço da lista ou envie MENU.',vehicle:'Para continuar, escolha a moto ou envie MENU.'})[s.stage];return {...hoursReply,text:again?`${hoursReply.text}\n\n${again}`:hoursReply.text};}}
     if(isMenu(raw)){
@@ -145,13 +192,19 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       state(c,{...s,menuOpen:true});
       return {text:menu(c,s),engine:'fluxo'};
     }
+    const choiceNumber=pickNumber(raw);
+    if(s.pendingChoice&&Date.now()>s.pendingChoice.expiresAt){delete s.pendingChoice;state(c,s);}
+    if(s.pendingChoice&&!s.menuOpen&&choiceNumber!==null){const answered=await resolveChoice(c,s,choiceNumber);if(answered)return answered;}
+    // Anything but a number leaves the question behind (the AI already received it in its context: `c` is the conversation as it arrived).
+    if(s.pendingChoice&&choiceNumber===null&&cmd!=='retomar'){delete s.pendingChoice;state(c,s);}
     if(s.menuOpen){
       const flow=serviceFlow.current(c);
-      if(mainMenuChoice(raw)&&(s.stage&&s.stage!=='aiQuestion'||!s.stage&&flow&&['stock_pending','awaiting_booking','stock_unavailable'].includes(flow.status)))return {text:'Seu atendimento anterior continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.',engine:'fluxo'};
+      if(mainMenuChoice(raw)&&(s.stage&&s.stage!=='aiQuestion'||s.pendingChoice||!s.stage&&flow&&['stock_pending','awaiting_booking','stock_unavailable'].includes(flow.status)))return {text:'Seu atendimento anterior continua pendente. Envie RETOMAR para continuar ou CANCELAR para encerrar.',engine:'fluxo'};
     }
     if(cmd==='retomar'){
       delete s.menuOpen;
       state(c,s);
+      if(s.pendingChoice)return {text:s.pendingChoice.text,engine:'fluxo'};
       const resumed=repeatStage(c,s);
       if(resumed)return typeof resumed==='string'?{text:resumed,engine:'fluxo'}:resumed;
       const pending=serviceFlow.before(c,'status');
@@ -182,7 +235,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const preference=s.stage==='marketingConsent'?null:growth?.preferenceMessage(c,raw);if(preference)return {text:preference,engine:'preferências'};
     const flowResponse=serviceFlow.before(c,raw,{stage:s.stage});if(flowResponse)return flowResponse;
     if(growth&&hasFeature('maintenance')&&/oleo/.test(n)&&/(proxim|quando|data|vence|prazo)/.test(n))return {text:growth.oilAnswer(c.customer_id),engine:'histórico de manutenção'};
-    const stageModule=['service','vehicle','newVehicle','day','time','confirm'].includes(s.stage)?(s.purpose==='quote'?'workshop':'agenda'):s.stage==='quoteDescription'?'workshop':null;
+    const stageModule=['service','vehicle','newVehicle','newVehicleConfirm','day','time','confirm'].includes(s.stage)?(s.purpose==='quote'?'workshop':'agenda'):s.stage==='quoteDescription'?'workshop':null;
     const requestModule=stageModule||(!s.stage&&/^(1|4|5|agendar|agendamento|agendamento de atendimento|manutencao|manutencao ou revisao|revisao|lavagem|agenda|reagendar|cancelar ag)/.test(cmd)?'agenda':!s.stage&&/^(2|7|orcamento|orcamento de servicos|status|aprovar|recusar)/.test(cmd)?'workshop':!s.stage&&/^(pecas|reservar)/.test(cmd)?'stock':null);
     if(requestModule&&!hasFeature(requestModule))return {text:'Esta função não está disponível nesta oficina. Envie ATENDENTE para falar com a equipe.',engine:'plano da oficina'};
     const onboarding=await registration.handle(c,raw,s);
@@ -242,9 +295,9 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       const approval=/^(aprovar|recusar)\s+(ORC-[A-Z0-9]{8})$/i.exec(raw);
       if(approval){const q=one('SELECT * FROM quotes WHERE code=? AND customer_id=?',approval[2].toUpperCase(),c.customer_id);if(!q)return 'Não encontrei esse orçamento no seu cadastro.';if(approval[1].toLowerCase()==='aprovar'){const order=core.approveQuote(q.id,c.customer_id,c.channel==='demo'?'demo':'whatsapp');state(c,{});return `Aprovação registrada! Ordem de serviço ${order.code} criada. Total autorizado: ${money(order.total)}. Você pode consultar o andamento enviando STATUS.`;}if(q.status!=='sent')return 'Esse orçamento não está aguardando resposta.';run("UPDATE quotes SET status='rejected' WHERE id=?",q.id);state(c,{});return 'Orçamento recusado. A equipe foi informada e pode conversar sobre outras opções.';}
       if(n.startsWith('cancelar ')||n.startsWith('reagendar ')){const token=raw.split(/\s+/)[1]?.toUpperCase();const a=one("SELECT * FROM appointments WHERE code=? AND customer_id=? AND status='confirmed'",token,c.customer_id);if(!a)return 'Não encontrei esse agendamento no seu cadastro. Envie CANCELAR AG-XXXXXXXX ou REAGENDAR AG-XXXXXXXX.';if(store.one("SELECT id FROM service_flows WHERE appointment_id=? AND status IN ('in_service','waiting_part','ready')",a.id))return 'O serviço já foi iniciado. Fale com a equipe para alterar.';if(n.startsWith('cancelar ')){run("UPDATE appointments SET status='cancelled' WHERE id=?",a.id);serviceFlow.cancelled(a.id);state(c,{});return `Agendamento ${a.code} cancelado. Se desejar, envie AGENDAR para escolher outro horário.`;}state(c,{purpose:'booking',stage:'day',serviceId:a.service_id,vehicleId:a.vehicle_id,appointmentId:a.id});return 'Para qual nova data? O horário anterior só será liberado depois de você confirmar o novo.';}
-      if(s.stage==='service'){const services=all('SELECT * FROM services WHERE active=1 ORDER BY name').filter(x=>s.category!=='maintenance'||!['wash','estimate'].includes(x.id));const svc=services[Number(n)-1]||services.find(x=>normalize(x.name)===n);if(!svc)return 'Escolha o número de um serviço da lista ou envie MENU.';return vehiclePrompt(c,{purpose:'booking',serviceId:svc.id});}
-      if(s.stage==='vehicle'){if(n==='nova'){if(all('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id).length>=MAX_VEHICLES_PER_CUSTOMER)return `Você já tem ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas, que é o limite por cliente. Escolha uma delas pelo número ou envie ATENDENTE.`;if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Digite o modelo e ano da moto.';}const v=s.vehicles[Number(n)-1];if(!v)return 'Escolha o número da moto ou digite NOVA.';return afterVehicle(c,s,v);}
-      if(s.stage==='newVehicle'){if(registration.real(c))return registration.start(c,{resumeState:s});if(raw.length<3||raw.length>200)return 'Informe o modelo da moto, por favor.';try{const vehicle=core.createVehicle({customer_id:c.customer_id,model:raw});return afterVehicle(c,s,vehicle.id);}catch(e){if(!isUserFacing(e))throw e;return e.message;}}
+      if(s.stage==='service'){const services=all('SELECT * FROM services WHERE active=1 ORDER BY name').filter(x=>s.category!=='maintenance'||!['wash','estimate'].includes(x.id));const pick=pickNumber(raw),svc=(pick!==null?services[pick-1]:null)||services.find(x=>normalize(x.name)===n);if(!svc)return `Não encontrei essa opção. Escolha o número de um serviço da lista ou envie MENU.\n${repeatStage(c,s)}`;if(s.vehicleId)return afterVehicle(c,{purpose:'booking',serviceId:svc.id},s.vehicleId);return vehiclePrompt(c,{purpose:'booking',serviceId:svc.id});}
+      if(s.stage==='vehicle'){if(n==='nova'){if(all('SELECT id FROM vehicles WHERE customer_id=?',c.customer_id).length>=MAX_VEHICLES_PER_CUSTOMER)return `Você já tem ${MAX_VEHICLES_PER_CUSTOMER} motos cadastradas, que é o limite por cliente. Escolha uma delas pelo número ou envie ATENDENTE.`;if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Digite o modelo e ano da moto.';}const pick=pickNumber(raw);let v=pick!==null?s.vehicles[pick-1]:null;if(!v&&pick===null){const named=all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id).filter(x=>s.vehicles.includes(x.id)&&(n.length>=3&&normalize(x.model).includes(n)||n.includes(normalize(x.model))||x.plate&&n===normalize(x.plate)));if(named.length===1)v=named[0].id;}if(!v)return `Não encontrei essa opção. Escolha o número da moto ou digite NOVA.\n${vehiclePrompt(c,s)}`;return afterVehicle(c,s,v);}
+      if(s.stage==='newVehicle'||s.stage==='newVehicleConfirm'){if(registration.real(c))return registration.start(c,{resumeState:s});if(s.stage==='newVehicleConfirm'){if(/^(sim|s|isso|isso mesmo|certo|correto|esta certo|ta certo|exato|confirmo|confirmar|pode ser|ok)$/.test(cmd)){try{const vehicle=core.createVehicle({customer_id:c.customer_id,model:s.draft.model,year:s.draft.year});const base={...s};delete base.draft;delete base.stage;return afterNewVehicle(c,base,vehicle);}catch(e){if(!isUserFacing(e))throw e;state(c,{...s,stage:'newVehicle',draft:undefined});return e.message;}}if(/^(nao|n|errado|incorreto|corrigir|nao esta certo|nao e isso)$/.test(cmd)){state(c,{...s,stage:'newVehicle',draft:undefined});return 'Sem problema. Informe a marca, o modelo e o ano da moto novamente. Ex.: Honda CG 160 2022.';}}const parsed=parseVehicleText(raw);if(!parsed)return 'Não consegui identificar a moto. Informe a marca, o modelo e o ano, como "Honda CG 160 2022" (o ano é opcional).';state(c,{...s,stage:'newVehicleConfirm',draft:parsed});return `Entendi: ${parsed.model}${parsed.year?', '+parsed.year:''}. Está certo? Responda SIM para confirmar ou envie os dados da moto novamente.`;}
       if(s.stage==='day'){try{return slotPrompt(c,s,parseDay(raw));}catch(e){if(!isUserFacing(e))throw e;return 'Não consegui identificar a data. Use DD/MM/AAAA, HOJE ou AMANHÃ.';}}
       if(s.stage==='time')return chooseTime(c,s,parseTime(raw));
       if(s.stage==='confirm'){if(!isConfirmation(raw))return 'Digite CONFIRMAR para reservar ou CANCELAR para encerrar.';let blocked;try{blocked=serviceFlow.gate(c,{serviceId:s.serviceId,vehicleId:s.vehicleId,day:s.day,time:s.time},s.appointmentId);}catch(e){if(!isUserFacing(e))throw e;state(c,{});return `${e.message} Envie MENU para recomeçar.`;}try{if(blocked)return blocked.text;const a=core.book({customer_id:c.customer_id,vehicle_id:s.vehicleId,service_id:s.serviceId,day:s.day,time:s.time},s.appointmentId);serviceFlow.booked(c,a);state(c,{});const promo=s.appointmentId?'':registration.marketingPrompt(c);return `Agendamento ${a.code} confirmado!\n${a.day.split('-').reverse().join('/')} às ${timeLabel(a.start)}\nPara cancelar: CANCELAR ${a.code}. Para alterar: REAGENDAR ${a.code}.${promo?`\n\n${promo}`:''}`;}catch(e){if(!isUserFacing(e))throw e;state(c,{...s,stage:'day'});return `${e.message} Informe a data novamente.`;}}

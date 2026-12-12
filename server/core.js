@@ -20,6 +20,57 @@ export function requestedTime(text) {
   const m=/(?:^|[^\d:])([01]?\d|2[0-3])(?:\s*:\s*([0-5]\d)|\s*h\s*([0-5]\d)?(?![a-z0-9]))/.exec(clean)||/\bas\s+([01]?\d|2[0-3])(?![\d:\/])(?:\s*(?:h|horas?))?(?![a-z0-9])/.exec(clean);
   return m?`${String(Number(m[1])).padStart(2,'0')}:${m[2]||m[3]||'00'}`:null;
 }
+export const fold=text=>normalize(String(text??'').replace(/\p{Cf}/gu,'')).replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+// "Cancel what I am doing right now", in everyday words, as the WHOLE message ("cancela, deixa pra lá", "desisto", "não quero mais").
+// A sentence about a marked appointment ("cancelar meu agendamento de amanhã") is NOT this: it has other words and goes to the appointment flow.
+const CANCEL_PHRASE='(?:cancel(?:ar|a|e|o)(?: tudo| isso| esse pedido| o pedido| a solicitacao| minha solicitacao| o atendimento)?|deixa(?: pra| para)? la|deixa quieto|deixa isso|desist(?:o|i|ir|imos)|(?:quero|vou|resolvi|prefiro) desistir|esquec(?:e|a|er)(?: isso| tudo| o pedido)?|pode esquecer|(?:nao|n) (?:quero|preciso|vou querer) mais(?: nao)?|nao precisa mais|nao vou querer|encerrar|encerra)';
+const CANCEL_FILLER='(?:ok|entao|bom|pode|por favor|pf|pfv|obrigado|obrigada|valeu|ah|olha|e|ta|tudo bem|mas|na verdade)';
+const CANCEL_INTENT=new RegExp(`^(?:${CANCEL_FILLER} )*${CANCEL_PHRASE}(?: (?:${CANCEL_FILLER}|${CANCEL_PHRASE}))*$`);
+// "Não, quero mais" (comma right after the "não") answers "no, I want more": the fold erases the comma, so the original text is checked here.
+const NO_COMMA_WANT_MORE=/(?:^|\s)(?:nao|n)\s*[,;:.!?…-]+\s*(?:quero|preciso|vou querer)\s+mais\b/;
+export const isCancelIntent=text=>{const n=fold(text);return n.length>0&&n.length<=70&&!NO_COMMA_WANT_MORE.test(normalize(String(text??'').replace(/\p{Cf}/gu,'')))&&CANCEL_INTENT.test(n);};
+// The cancel verb alone ("cancela", "cancelar"): it may mean the step in progress or a marked appointment. "deixa pra lá" / "desisto" cannot mean an appointment.
+export const isBareCancelVerb=text=>isCancelIntent(text)&&/\bcancel/.test(fold(text))&&!/\b(?:deixa|desist|esquec|nao quero|nao preciso|nao vou|encerr)/.test(fold(text));
+// A request to book something, in everyday words. Price/time questions, cancellations and appointment codes are not booking requests.
+export const isBookingRequest=text=>{
+  const n=fold(text);
+  if(!n||/\b(?:quanto|preco|valor|custa|custo|tempo|demora|duracao|funciona|abre|fecha|aberto|aberta)\b/.test(n)||/\b(?:cancel\w*|desmarc\w*|reagend\w*|remarc\w*)\b/.test(n)||/\bag [a-z0-9]{8}\b/.test(n))return false;
+  return /\b(?:agendar|agendamento|marcar|marcacao)\b/.test(n)||(/\b(?:quero|preciso|gostaria|queria|vou querer)\b/.test(n)&&/\b(?:lavagem|lavar|troca de oleo|trocar o oleo|trocar oleo|revisao|pneus?|manutencao)\b/.test(n));
+};
+// A short numeric answer ("2", "2.", "opção 2", "número 2", "2️⃣"): the number, or null when the message is anything else.
+export function pickNumber(text){const m=/^(?:opcao|numero|num|n|a|o)?\s*(\d{1,2})$/.exec(fold(text));return m?Number(m[1]):null;}
+// The numbered options of a message ("1 · Yamaha MT-03", "2) Honda CG 160"): consecutive from 1, at least two. [] when there is no list.
+export function parseNumberedOptions(text){
+  let options=[];
+  for(const line of String(text??'').split(/\r?\n/)){
+    const m=/^\s*(\d{1,2})\s*(?:\uFE0F?\u20E3|[.)\]:·•–-])\s*(\S.*?)\s*$/.exec(line);
+    if(!m)continue;
+    const number=Number(m[1]);
+    if(number===1)options=[{number,label:m[2]}];
+    else if(number===options.length+1&&options.length)options.push({number,label:m[2]});
+  }
+  return options.length>=2?options:[];
+}
+// Brand, model and year in everyday words ("Honda CG 160 2022", "Honda, CG 160, 2022", "minha moto é uma Honda CG 160 2022", "2021 Honda Biz 125").
+// The year is a four-digit number from 1950 to next year; an implausible 19xx/20xx number is dropped; the rest is brand + model. null when there is no model.
+export function parseVehicleText(text){
+  let t=String(text??'').replace(/\p{Cf}/gu,' ').replace(/\s+/g,' ').trim();
+  t=t.replace(/^(?:(?:oi|ola|olá|bom dia|boa tarde|boa noite)[,!.\s]+)?(?:(?:a\s+)?minha(?:\s+moto)?\s+(?:e|é|seria)\s+|(?:eu\s+)?(?:tenho|possuo|uso)\s+|(?:e|é)\s+)?(?:uma?\s+|a\s+|o\s+)?/i,'');
+  const limit=new Date().getFullYear()+1,tokens=t.split(/[\s,;·]+/).map(x=>x.replace(/^[.,;:!?()]+|[.,;:!?()]+$/g,'')).filter(Boolean);
+  let yearAt=-1;
+  tokens.forEach((token,index)=>{if(/^(?:18|19|20)\d{2}$/.test(token)&&Number(token)>=1950&&Number(token)<=limit)yearAt=index;});
+  const kept=[];
+  tokens.forEach((token,index)=>{
+    if(index===yearAt)return;
+    if(/^(?:18|19|20)\d{2}$/.test(token)&&(Number(token)<1950||Number(token)>limit))return;
+    if(/^ano:?$/i.test(token)&&index+1===yearAt)return;
+    kept.push(token);
+  });
+  while(kept.length&&/^(?:moto|motocicleta)$/i.test(kept.at(-1)))kept.pop();
+  const model=kept.join(' ').trim();
+  if(model.length<2||model.length>100||(model.match(/\p{L}/gu)||[]).length<2||/^\d+$/.test(model)||/^(?:sim|nao|ok|confirmar|confirmo|cancelar|menu|pular|atendente|voltar|retomar|obrigado|obrigada|oi|ola)$/.test(fold(model)))return null;
+  return {model,year:yearAt>=0?tokens[yearAt]:''};
+}
 export function phone(value) { const p=digits(value); if (!/^\d{10,15}$/.test(p)) throw new UserFacingError('Informe um telefone válido com DDI e DDD.'); return p; }
 export function localClock(date=new Date()) { const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value])); return {day:`${parts.year}-${parts.month}-${parts.day}`,minute:Number(parts.hour)*60+Number(parts.minute)}; }
 export const timeLabel = minute => `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;
@@ -31,7 +82,7 @@ export const customerSchema=z.object({name:text,phone:z.string().transform(phone
 export const vehicleSchema=z.object({customer_id:z.string(),model:text,plate:z.string().trim().max(12).default(''),year:z.string().max(4).default(''),notes:z.string().max(3000).default('')});
 export const MAX_VEHICLES_PER_CUSTOMER=3;
 export const normalizePlate=value=>String(value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
-export const serviceSchema=z.object({name:text,duration:z.number().int().min(15).max(480),price:z.number().int().min(0).max(100000000),resource_id:text,active:z.boolean().default(true)});
+export const serviceSchema=z.object({name:text,duration:z.number().int().min(15).max(480),price:z.number().int().min(0).max(100000000),resource_id:text,active:z.boolean().default(true),requires_stock_check:z.boolean().optional()});
 export const partSchema=z.object({name:text,sku:text,compatibility:z.string().max(500).default(''),stock:z.number().int().min(0).max(1000000),price:z.number().int().min(0).max(100000000),minimum:z.number().int().min(0).max(10000).default(2),is_demo:z.boolean().default(false)});
 export const lineSchema=z.object({kind:z.enum(['service','part','labor']),partId:z.string().optional(),description:text,quantity:z.number().int().min(1).max(1000),unitPrice:z.number().int().min(0).max(10000000)});
 export const quoteSchema=z.object({customer_id:text,vehicle_id:z.string().nullable().optional(),description:z.string().trim().min(5).max(6000),lines:z.array(lineSchema).max(50).default([]),version:z.number().int().optional(),is_demo:z.boolean().default(false)});

@@ -12,9 +12,11 @@ import {createMemory} from '../server/memory.js';
 import {createPrivacy} from '../server/privacy.js';
 import {parseTime,isConfirmation} from '../server/core.js';
 
-function setup(t,{plan,withMemory=false}={}){
+function setup(t,{plan,withMemory=false,stockCheck=[]}={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-bot-'));
   const store=createStore(directory),core=createCore(store),growth=createGrowth(store,core);
+  // The stock check is configured per service (requires_stock_check): these tests exercise it on the services they list.
+  for(const serviceId of stockCheck)store.run('UPDATE services SET requires_stock_check=1 WHERE id=?',serviceId);
   const privacy=withMemory?createPrivacy(store,{basePath:'/',publicUrl:'https://motobot.example.test'}):undefined,memory=withMemory?createMemory(store,privacy):undefined;
   const ai={plan:plan||(async()=>({action:'reply',text:'A revisão cadastrada custa R$ 450,00.'})),reply:async()=>null};
   const bot=createBot(store,core,ai,growth,()=>true,privacy,memory);
@@ -122,7 +124,7 @@ test('a date-stage question uses read-only data and keeps the booking step',asyn
 });
 
 test('the wash menu choice enters the human-review flow before offering times',async t=>{
-  const {core,bot,store}=setup(t),cst=customer(core),vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'});
+  const {core,bot,store}=setup(t,{stockCheck:['wash']}),cst=customer(core),vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'});
   const conversation=bot.conversation(cst.id,'whatsapp');
 
   await bot.respond(conversation.id,'5');
@@ -287,7 +289,7 @@ test('a bare time after the AI listed slots continues the booking with the same 
 });
 
 test('a time chosen after a slot query asks which motorcycle when there are several',async t=>{
-  const {store,core,bot}=setup(t,{plan:async()=>({action:'slots',serviceId:'wash',day:'2099-01-01'})});
+  const {store,core,bot}=setup(t,{stockCheck:['wash'],plan:async()=>({action:'slots',serviceId:'wash',day:'2099-01-01'})});
   const cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
   const first=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022',plate:'AAA1B23'});
   core.createVehicle({customer_id:cst.id,model:'Yamaha Factor 150',year:'2020',plate:'CCC4D56'});
@@ -307,7 +309,7 @@ test('a time chosen after a slot query asks which motorcycle when there are seve
 });
 
 test('a motorcycle can have several scheduled services at different times but never overlapping ones',t=>{
-  const {store,core,bot}=setup(t),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
+  const {store,core,bot}=setup(t,{stockCheck:['wash']}),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
   const vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022',plate:'PBR1010'});
   const current=core.required('conversations',conversation.id);
 
@@ -361,7 +363,7 @@ test('each customer can register up to three motorcycles and a plate identifies 
 });
 
 test('the vehicle list stops offering NOVA at the limit of three motorcycles',async t=>{
-  const {core,bot}=setup(t),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
+  const {core,bot}=setup(t,{stockCheck:['wash']}),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
   for(const model of ['Honda CG 160','Honda Biz 125','Yamaha Factor 150'])core.createVehicle({customer_id:cst.id,model});
   bot.message(conversation.id,'out','Olá','fluxo');
 
@@ -468,7 +470,7 @@ test('customers waiting for the stock review are reminded once after ten minutes
 });
 
 test('choosing service number 7 during a booking is not mistaken for the STATUS shortcut',async t=>{
-  const {store,core,bot}=setup(t),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
+  const {store,core,bot}=setup(t,{stockCheck:['wash']}),cst=customer(core),conversation=bot.conversation(cst.id,'whatsapp');
   const vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'}),current=core.required('conversations',conversation.id);
   bot.serviceFlow.gate(current,{serviceId:'wash',vehicleId:vehicle.id});
   bot.serviceFlow.review(bot.serviceFlow.current(current).id,{result:'available',notes:'Tudo certo para lavar.'},'attendant');

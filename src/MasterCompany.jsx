@@ -313,7 +313,7 @@ function SettingsTab({id,ctx}){
   const {act,data:state,go}=ctx,path=`/workshops/${seg(id)}/settings`,{data,error,reload}=useResource(path);
   if(!data)return <Loading error={error} retry={reload}/>;
   // A saved change remounts its form with what the server holds now; the other form keeps whatever is being typed.
-  const mainKey=JSON.stringify([data.name,data.phone,data.address,data.businessHours,data.closedDates,data.welcome,data.reminderHours,data.followupDays,data.automations,data.business]);
+  const mainKey=JSON.stringify([data.name,data.phone,data.address,data.businessHours,data.closedDates,data.welcome,data.reminderHours,data.followupDays,data.automations,data.stockCheckTimeoutMinutes,data.business]);
   const demoKey=JSON.stringify([data.demoWhatsApp,data.demoCustomerId,data.botScope,data.demoCustomers]);
   const save=(patch,message)=>act(()=>api(path,patch,'PATCH'),message,false).then(reload);
   return <>

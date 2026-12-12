@@ -15,14 +15,31 @@ test('every audit event the server can write has a plain-language label',()=>{
     const source=fs.readFileSync(path.join(serverDir,file),'utf8');
     for(const m of source.matchAll(/audit\((?:req|actor|userId|row\.user_id|u\.id|'[a-z]+'|[a-zA-Z.]+),\s*(?:[a-z]+\?\s*)?'([a-z_]+)'/g))codes.add(m[1]);
     for(const m of source.matchAll(/audit\([^)]*?,\s*'([a-z_]+_(?:by_console|failed|unresolved|fallback))'/g))codes.add(m[1]);
+    // The same calls written with double quotes (service-flow.js is kept in that style): audit("system","service_stock_timeout",id).
+    for(const m of source.matchAll(/audit\(\s*[^,()]+,\s*"([a-z_]+)"/g))codes.add(m[1]);
   }
-  codes.delete('appointment_');codes.delete('order_');codes.delete('assistant_');
+  codes.delete('appointment_');codes.delete('order_');codes.delete('assistant_');codes.delete('service_flow_');
   const missing=[...codes].filter(code=>auditLabel(code)==='Evento do sistema');
   assert.deepEqual(missing,[],'eventos sem tradução: '+missing.join(', '));
   assert.equal(auditLabel('whatsapp_phone_unresolved'),'Número de WhatsApp não identificado');
   assert.equal(auditLabel('user_deleted_by_console'),'Usuário removido pelo painel do servidor');
   assert.equal(auditLabel('order_ready'),'Ordem de serviço: Pronta para retirada');
   assert.equal(auditLabel('algo_novo'),'Evento do sistema');
+});
+
+test('the stock check and every service flow step have their own plain label, and the master deadline field is named in the trail',()=>{
+  assert.equal(auditLabel('service_stock_timeout'),'Prazo da conferência de estoque vencido');
+  assert.notEqual(auditLabel('service_stock_review'),'Evento do sistema');
+  // service-flow.js writes audit(...,"service_flow_"+action): every action the route accepts needs its own label.
+  const flow=fs.readFileSync(path.join(serverDir,'service-flow.js'),'utf8');
+  const actions=/enum\(\[("start"[^\]]*)\]/.exec(flow);
+  assert.ok(actions,'a lista de ações do fluxo de serviço mudou: atualize este teste');
+  const names=[...actions[1].matchAll(/"([a-z]+)"/g)].map(m=>m[1]);
+  assert.ok(names.length>=6,'ações do fluxo: '+names.join(', '));
+  for(const name of names)assert.notEqual(auditLabel('service_flow_'+name),'Evento do sistema','service_flow_'+name);
+  assert.equal(auditLabel('service_flow_novo_passo'),'Etapa do serviço registrada pela equipe');
+  assert.equal(auditDetail('settings_saved','stockCheckTimeoutMinutes'),'Campos alterados: Prazo da conferência de estoque');
+  assert.equal(auditDetail('settings_saved','reminderHours,stockCheckTimeoutMinutes'),'Campos alterados: Aviso antes do agendamento, Prazo da conferência de estoque');
 });
 
 test('the hours and closed-dates events keep the plain label and show the readable change, never an identifier',()=>{

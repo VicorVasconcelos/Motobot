@@ -10,7 +10,7 @@ export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', addr
   opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6], businessHours: null, closedDates: [],
   autoReply: false, replyScope: 'test', testPhone: '', demoWhatsApp: false, demoCustomerId: '', aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
   business: { segment: 'oficina' },
-  personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false });
+  personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false, stockCheckTimeoutMinutes: 30 });
 
 export function createStore(directory) {
   const dir = path.resolve(directory);
@@ -58,7 +58,7 @@ export function createStore(directory) {
   `);
   // Individual memories now require human approval; rows saved earlier are held for review.
   if(!db.prepare('PRAGMA table_info(customer_memories)').all().some(c=>c.name==='status')){db.exec("ALTER TABLE customer_memories ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");db.exec('ALTER TABLE customer_memories ADD COLUMN approved_by TEXT');db.exec('ALTER TABLE customer_memories ADD COLUMN approved_at TEXT');}
-  if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0');
+  if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0'); if(!db.prepare('PRAGMA table_info(services)').all().some(c=>c.name==='requires_stock_check')){db.exec('BEGIN IMMEDIATE');try{db.exec('ALTER TABLE services ADD COLUMN requires_stock_check INTEGER NOT NULL DEFAULT 0');db.exec("UPDATE services SET requires_stock_check=1 WHERE id NOT IN ('wash','estimate')");db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
   if(!db.prepare('PRAGMA table_info(orders)').all().some(c=>c.name==='delivered_at')){db.exec('ALTER TABLE orders ADD COLUMN delivered_at TEXT');db.exec("UPDATE orders SET delivered_at=updated_at WHERE status='delivered'");}
   const one = (sql,...params) => db.prepare(sql).get(...params);
   const all = (sql,...params) => db.prepare(sql).all(...params);
@@ -73,7 +73,7 @@ export function createStore(directory) {
   function audit(actor,action,entity='') { run('INSERT INTO audit VALUES(?,?,?,?,?)',id(),actor,action,entity,now()); }
   if (!one('SELECT id FROM resources LIMIT 1')) transaction(()=>{
     for (const row of [['mechanics','Bancadas de manutenção',2],['wash','Lavagem',1],['reception','Recepção / diagnóstico',1]]) run('INSERT INTO resources VALUES(?,?,?)',...row);
-    for (const row of [['oil','Troca de óleo',60,8000,'mechanics'],['review','Revisão',120,45000,'mechanics'],['maintenance','Manutenção simples',60,15000,'mechanics'],['complex','Manutenção complexa',180,35000,'mechanics'],['wash','Lavagem',30,4500,'wash'],['estimate','Avaliação para orçamento',30,8000,'reception'],['tires','Troca de pneus',60,9000,'mechanics']]) run('INSERT INTO services(id,name,duration,price,resource_id) VALUES(?,?,?,?,?)',...row);
+    for (const row of [['oil','Troca de óleo',60,8000,'mechanics',1],['review','Revisão',120,45000,'mechanics',1],['maintenance','Manutenção simples',60,15000,'mechanics',1],['complex','Manutenção complexa',180,35000,'mechanics',1],['wash','Lavagem',30,4500,'wash',0],['estimate','Avaliação para orçamento',30,8000,'reception',0],['tires','Troca de pneus',60,9000,'mechanics',1]]) run('INSERT INTO services(id,name,duration,price,resource_id,requires_stock_check) VALUES(?,?,?,?,?,?)',...row);
   });
   return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,encrypt,decrypt,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
 }

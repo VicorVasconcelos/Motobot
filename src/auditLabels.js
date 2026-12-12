@@ -54,6 +54,14 @@ const LABELS={
   reservation_cancelled:'Reserva de peça cancelada',
   resource_saved:'Tipo de agendamento configurado',
   service_saved:'Serviço salvo',
+  service_stock_review:'Conferência de estoque registrada pela equipe',
+  service_stock_timeout:'Prazo da conferência de estoque vencido',
+  service_flow_start:'Serviço iniciado: o cliente chegou à oficina',
+  service_flow_occurrence:'Ocorrência registrada no serviço',
+  service_flow_resume:'Serviço retomado: a peça chegou',
+  service_flow_ready:'Moto pronta para retirada',
+  service_flow_deliver:'Retirada da moto registrada',
+  service_flow_close:'Atendimento encerrado pela equipe',
   scheduler_failed:'Falha em uma rotina automática',
   workshop_scheduler_failed:'Falha em uma rotina automática da empresa',
   settings_saved:'Configurações salvas',
@@ -95,7 +103,7 @@ const LABELS={
 // The part of an event that the label does not say. For settings the server writes the readable change in `entity`
 // ("Horário de funcionamento: Seg a sex, 08:00–18:00", "Datas fechadas: 25/12 (Natal)"); the master panel writes the list
 // of the fields it changed. Anything else stays out: an entity is often an internal identifier, which means nothing to the reader.
-const SETTING_FIELDS={name:'Nome da empresa',phone:'Telefone',address:'Endereço',opening:'Horário de funcionamento',closing:'Horário de funcionamento',lunchStart:'Horário de funcionamento',lunchEnd:'Horário de funcionamento',workingDays:'Horário de funcionamento',businessHours:'Horário de funcionamento',closedDates:'Datas fechadas',welcome:'Mensagem de boas-vindas',reminderHours:'Aviso antes do agendamento',followupDays:'Acompanhamento depois da entrega',automations:'Avisos automáticos',business:'Segmento e assistente',demoWhatsApp:'Demonstração',demoCustomerId:'Demonstração'};
+const SETTING_FIELDS={name:'Nome da empresa',phone:'Telefone',address:'Endereço',opening:'Horário de funcionamento',closing:'Horário de funcionamento',lunchStart:'Horário de funcionamento',lunchEnd:'Horário de funcionamento',workingDays:'Horário de funcionamento',businessHours:'Horário de funcionamento',closedDates:'Datas fechadas',welcome:'Mensagem de boas-vindas',reminderHours:'Aviso antes do agendamento',followupDays:'Acompanhamento depois da entrega',automations:'Avisos automáticos',stockCheckTimeoutMinutes:'Prazo da conferência de estoque',business:'Segmento e assistente',demoWhatsApp:'Demonstração',demoCustomerId:'Demonstração'};
 export function auditDetail(action,entity){
   if(action!=='settings_saved'||typeof entity!=='string'||!entity.trim())return '';
   const text=entity.trim();
@@ -109,6 +117,7 @@ export function auditLabel(action){
   if(LABELS[action])return LABELS[action];
   if(action?.startsWith('order_'))return 'Ordem de serviço: '+(labels[action.slice(6)]||action.slice(6));
   if(action?.startsWith('assistant_'))return 'A assistente executou uma ação para o cliente';
+  if(action?.startsWith('service_flow_'))return 'Etapa do serviço registrada pela equipe';
   return 'Evento do sistema';
 }
 

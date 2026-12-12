@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {normalize,normalizePlate,parseTime,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
+import {normalize,normalizePlate,parseTime,parseVehicleText,MAX_VEHICLES_PER_CUSTOMER} from './core.js';
 import {isUserFacing} from './errors.js';
 import {now} from './db.js';
 
@@ -60,7 +60,7 @@ export function createRegistration(store,core,ai,growth){
     if(year&&!extracted.year)extracted.year=year;
     const question=/^(quanto|qual|como|por que|tem |quero |pode |o que)/.test(normalize(raw));
     if(s.field==='name'&&!extracted.name&&/^[\p{L}][\p{L} .'-]{1,119}$/u.test(raw)&&!accepted(raw)&&!skip(raw)&&!question)extracted.name=raw.replace(/^(me chamo|meu nome [ée]|sou o|sou a|sou)\s+/i,'');
-    if(s.field==='model'&&!extracted.model&&raw.length>=3&&raw.length<=100&&/[\p{L}]/u.test(raw)&&!/[?!]/.test(raw)&&!accepted(raw)&&!skip(raw)&&!question&&!/^\d+$/.test(raw))extracted.model=raw.replace(/\s*[,·-]?\s*(?:ano\s*)?(19\d{2}|20\d{2})\s*$/i,'').trim();
+    if(s.field==='model'&&!extracted.model&&raw.length>=3&&raw.length<=100&&/[\p{L}]/u.test(raw)&&!/[?!]/.test(raw)&&!accepted(raw)&&!skip(raw)&&!question&&!/^\d+$/.test(raw))extracted.model=parseVehicleText(raw)?.model||raw.replace(/\s*[,·-]?\s*(?:ano\s*)?(19\d{2}|20\d{2})\s*$/i,'').trim();
     if(s.field==='year'&&skip(raw))extracted.year='';
     if(s.field==='plate'){const plate=raw.replace(/[-\s]/g,'').toUpperCase();if(/^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$/.test(plate))extracted.plate=plate;else if(skip(raw))extracted.plate='';}
     // Only the pending field and later motorcycle fields can be collected;
@@ -68,7 +68,7 @@ export function createRegistration(store,core,ai,growth){
     const order=['name','model','year','plate'],from=s.field?order.indexOf(s.field):0;
     if(s.field==='model'&&s.pendingModel&&skip(raw)){extracted.model=s.pendingModel;s.modelUnconfirmed=true;}
     for(const field of order.slice(from)){if(extracted[field]!==undefined)s.draft[field]=extracted[field];}
-    if(s.draft.year&&(+s.draft.year<1900||+s.draft.year>new Date().getFullYear()+1)){delete s.draft.year;}
+    if(s.draft.year&&(+s.draft.year<1950||+s.draft.year>new Date().getFullYear()+1)){delete s.draft.year;}
     if(s.draft.model&&incompleteModel(s.draft.model)){
       if(!s.modelAsked){
         const given=s.draft.model;
@@ -77,7 +77,9 @@ export function createRegistration(store,core,ai,growth){
       }
       s.modelUnconfirmed=true;
     }
-    s.stage='registrationCollect';return prompt(c,s);
+    s.stage='registrationCollect';const heardModel=s.field==='model'&&!!extracted.model,next=prompt(c,s);
+    // What was understood is echoed back, so the customer sees it instead of a bare repeat of the question.
+    return heardModel&&s.stage!=='registrationConfirm'?{...next,text:`Entendi: ${s.draft.model}${s.draft.year?', '+s.draft.year:''}. ${next.text}`}:next;
   }
   async function handle(c,text,s){
     if(!real(c))return null;
