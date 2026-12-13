@@ -18,13 +18,14 @@ import {createBot} from './bot.js';
 import {createWhatsApp} from './whatsapp.js';
 import {createGrowth} from './growth.js';
 import {createPrivacy} from './privacy.js';
+import {legalFooterLinks} from './legal-pages.js';
 import {createLgpd} from './lgpd.js';
 import {createMemory} from './memory.js';
 
 export function createApp(store,options={}){
   const hasFeature=key=>!options.features||options.features().includes(key);
   const effective={...store,features:()=>options.features?.()||['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','whatsapp','export'],settings:()=>{const s=store.settings();return {...s,aiEnabled:s.aiEnabled&&hasFeature('ai'),autoReply:s.autoReply&&hasFeature('whatsapp')};}};
-  const app=express(),core=createCore(store),auth=createAuth(store,{...options.auth,workshopRoles:true}),growth=createGrowth(store,core),lgpd=createLgpd(store,{env:options.env,calendarRemove:options.calendarRemove,clock:options.lgpdClock,purgeLimits:options.lgpdPurgeLimits}),privacy=createPrivacy(store,{basePath:options.auth?.cookiePath||'/',publicUrl:options.publicUrl,lgpd:lgpd.consents}),memory=createMemory(store,privacy),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature,privacy,memory),wa=createWhatsApp(effective,core,bot,{...options,privacy});
+  const app=express(),core=createCore(store),auth=createAuth(store,{...options.auth,workshopRoles:true}),growth=createGrowth(store,core),lgpd=createLgpd(store,{env:options.env,calendarRemove:options.calendarRemove,clock:options.lgpdClock,purgeLimits:options.lgpdPurgeLimits}),privacy=createPrivacy(store,{basePath:options.auth?.cookiePath||'/',publicUrl:options.publicUrl,lgpd:lgpd.consents,createCustomer:core.createCustomer}),memory=createMemory(store,privacy),ai=createAi(effective,options.fetcher),bot=createBot(effective,core,ai,growth,hasFeature,privacy,memory),wa=createWhatsApp(effective,core,bot,{...options,privacy});
   const {one,all,run}=store;const management=auth.allow('admin','manager'),front=auth.allow('admin','manager','attendant'),inventory=auth.allow('admin','manager','attendant','stock'),kodex=auth.kodex;
   app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
   app.use(express.json({limit:'256kb'}));app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin,auth.body);
@@ -35,7 +36,7 @@ export function createApp(store,options={}){
   const simulatorLimited=perUser(40,'Muitas mensagens de teste em pouco tempo. Aguarde um minuto.'),suggestLimited=perUser(10,'Muitas sugestões em pouco tempo. Aguarde um minuto.');
   const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
-  app.get('/apresentacao',consentLimited,(req,res)=>{res.set('Cache-Control','no-store').type('html').send(renderPresentation({settings:store.publicSettings(),services:all('SELECT name,duration,price FROM services WHERE active=1 ORDER BY name')}));});
+  app.get('/apresentacao',consentLimited,(req,res)=>{res.set('Cache-Control','no-store').type('html').send(renderPresentation({settings:store.publicSettings(),services:all('SELECT name,duration,price FROM services WHERE active=1 ORDER BY name'),legalLinks:legalFooterLinks(options.env||process.env)}));});
   app.get('/consent/:token',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderConsent(req.params.token,store.settings()));});
   app.get('/consent/:token/terms',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderTerms(req.params.token,store.settings()));});
   // These public forms use a one-time bearer token, not a session cookie.

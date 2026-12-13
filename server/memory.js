@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {id,now} from './db.js';
+import {classifyLearning} from './learning-class.js';
 
 const factSchema=/[^\s]/;
 const sensitivePatterns=[
@@ -18,16 +19,16 @@ const redact=value=>cleanFact(value)
   .replace(/\b[A-Z]{3}-?\d[A-Z\d]\d{2}\b/gi,'[removido]')
   .replace(/(?:\+?\d[\s().-]*){8,}/g,'[removido]')
   .slice(0,240);
-const MAX_SHARED_KNOWLEDGE=200,MAX_PENDING_REVIEWS=200;
+const MAX_SHARED_KNOWLEDGE=200,MAX_PENDING_REVIEWS=200,MAX_PENDING_CANDIDATES=200;
 export const reviewKinds=['ai_failure','unmatched','negative_feedback','lesson_suggestion'];
 
 export function createMemory(store,privacy){
   const {one,all,run}=store;
-  const anonymous=(fact,customer)=>{
-    if(/\d/.test(fact))return false;
+  const namesCustomer=(fact,customer)=>{
     const text=fact.toLocaleLowerCase('pt-BR');
-    return !String(customer?.name||'').toLocaleLowerCase('pt-BR').split(/\s+/).some(part=>part.length>=4&&text.includes(part));
+    return String(customer?.name||'').toLocaleLowerCase('pt-BR').split(/\s+/).some(part=>part.length>=4&&text.includes(part));
   };
+  const anonymous=(fact,customer)=>!/\d/.test(fact)&&!namesCustomer(fact,customer);
   function addReview({kind,customerId=null,trigger='',reply='',detail='',suggested=''}){
     const trig=redact(trigger),answer=redact(reply),info=cleanFact(detail).slice(0,300),lesson=cleanFact(suggested);
     const key=fingerprint([kind,trig.toLocaleLowerCase('pt-BR'),info,lesson].join('|'));
@@ -57,9 +58,15 @@ export function createMemory(store,privacy){
         const total=one('SELECT COUNT(*) count FROM customer_memories WHERE customer_id=?',conversation.customer_id).count;
         const pending=one("SELECT COUNT(*) count FROM customer_memories WHERE customer_id=? AND status='pending'",conversation.customer_id).count;
         if(total<30&&pending<10)run("INSERT OR IGNORE INTO customer_memories(id,customer_id,fingerprint,fact,status,created_at,updated_at) VALUES(?,?,?,?,'pending',?,?)",id(),conversation.customer_id,key,fact,now(),now());
-      }else if(update.scope==='general'&&anonymous(fact,customer)){
-        // Shared, anonymous workshop knowledge is learned automatically.
-        if(one('SELECT COUNT(*) count FROM workshop_knowledge').count<MAX_SHARED_KNOWLEDGE)run('INSERT OR IGNORE INTO workshop_knowledge(id,fingerprint,fact,approved_at,approved_by) VALUES(?,?,?,?,?)',id(),key,fact,now(),'auto');
+      }else if(update.scope==='general'&&!namesCustomer(fact,customer)){
+        // M11 (owner decision): what affects a PRICE, a RULE or a COMMERCIAL FACT never learns by itself. Only a simple preference (form of address, contact
+        // time, style, favourite motorcycle), without digits or names, is approved automatically; everything else, and any doubt, waits for a person in the
+        // "Aprendizado da Lara" screen (knowledge_candidates) and stays out of the assistant's context until a person approves it.
+        if(classifyLearning(fact)==='preference'&&anonymous(fact,customer)){
+          if(one('SELECT COUNT(*) count FROM workshop_knowledge').count<MAX_SHARED_KNOWLEDGE)run('INSERT OR IGNORE INTO workshop_knowledge(id,fingerprint,fact,approved_at,approved_by) VALUES(?,?,?,?,?)',id(),key,fact,now(),'auto');
+        }else if(!one('SELECT id FROM workshop_knowledge WHERE fingerprint=?',key)&&one('SELECT COUNT(*) count FROM knowledge_candidates').count<MAX_PENDING_CANDIDATES){
+          run('INSERT OR IGNORE INTO knowledge_candidates(id,customer_id,fingerprint,fact,created_at) VALUES(?,?,?,?,?)',id(),conversation.customer_id,key,fact,now());
+        }
       }else if(update.scope==='review'&&anonymous(fact,customer)){
         addReview({kind:'lesson_suggestion',customerId:conversation.customer_id,suggested:fact});
       }

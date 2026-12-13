@@ -149,7 +149,8 @@ test('a second invalid answer is reported as a retried failure with the field is
 });
 
 test('the prompt teaches the three learning scopes and the motorcycle rules',()=>{
-  assert.match(assistantInstructions,/scope general:[^.]*aprendido automaticamente/);
+  // M11 (owner decision): general learning that touches price, rule or commercial fact waits for a person; only simple preferences are approved automatically.
+  assert.match(assistantInstructions,/scope general:[^.]*pendente de revisão humana[^.]*NUNCA é usado antes da aprovação[^.]*aprovadas automaticamente/);
   assert.match(assistantInstructions,/scope customer:[^.]*pendente de aprovação humana/);
   assert.match(assistantInstructions,/scope review:[^.]*pendente de revisão humana/);
   assert.match(assistantInstructions,/placa identifica uma moto/);

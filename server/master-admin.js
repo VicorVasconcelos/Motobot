@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import {z} from 'zod';
 import {effectiveRole,hashPassword,isKodex,kodexEmails} from './auth.js';
 import {backupDatabase} from './sqlite-backup.js';
+import {backupSecretFromEnv,sha256File,writeEncryptedPackage} from './backup-crypto.js';
 import {SEGMENT_IDS,businessSchema} from './segments.js';
 import {hoursPatch,hoursView} from './business-hours.js';
 import {enabled as lgpdEnabled,RETENTION_FIELDS,retentionView} from './lgpd.js';
@@ -142,15 +143,27 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
 
   // ---------- Backup ----------
   // The copy is made in a private temporary folder inside the company's own data directory, sent, and always removed afterwards (also on error).
+  // M12: when BACKUP_KEY_FILE / BACKUP_PASSPHRASE is configured the download is an ENCRYPTED package (AES-256-GCM, see server/backup-crypto.js; restore with
+  // scripts/backup-decrypt.mjs). Without either, the behavior is the one that always existed (the plain SQLite file) and the response carries the header
+  // X-MotoBot-Backup: unencrypted (the body is not changed). A configured but invalid secret is refused: it never falls back to a plain download.
   master.get('/api/workshops/:id/backup',backupLimited,wrap(async(req,res)=>{
-    const runtime=tenant(req),dir=fs.mkdtempSync(path.join(runtime.store.dir,'backups','download-'));
+    const runtime=tenant(req),secret=backupSecretFromEnv(env),dir=fs.mkdtempSync(path.join(runtime.store.dir,'backups','download-'));
     try{
       const file=path.join(dir,'motobot.sqlite');
       await backupDatabase(runtime.store.db,file);
       fs.chmodSync(file,0o600);
       record(req,runtime,'database_backup');
       res.set('Cache-Control','no-store');
-      await new Promise((resolve,reject)=>res.download(file,'motobot-'+workshop(req.params.id).slug+'.sqlite',err=>err?reject(err):resolve()));
+      const slug=workshop(req.params.id).slug;
+      if(secret){
+        const packed=path.join(dir,'backup.mbk'),manifest={version:1,kind:'motobot-company-backup',createdAt:new Date().toISOString(),entries:[{name:'motobot.sqlite',size:fs.statSync(file).size,sha256:await sha256File(file)}]};
+        await writeEncryptedPackage(packed,[{name:'motobot.sqlite',file},{name:'MANIFEST.json',data:Buffer.from(JSON.stringify(manifest,null,2))}],secret);
+        res.set('X-MotoBot-Backup','encrypted-v1');
+        await new Promise((resolve,reject)=>res.download(packed,'motobot-'+slug+'.mbk',err=>err?reject(err):resolve()));
+      }else{
+        res.set('X-MotoBot-Backup','unencrypted');
+        await new Promise((resolve,reject)=>res.download(file,'motobot-'+slug+'.sqlite',err=>err?reject(err):resolve()));
+      }
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
   }));
 

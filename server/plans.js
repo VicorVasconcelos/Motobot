@@ -3,6 +3,10 @@ import {id,now} from './db.js';
 
 // Hard ceiling of bots per company, whatever the plan says (a plan without a bot limit is capped here).
 export const MAX_BOTS_PER_WORKSHOP=50;
+// The open (self-service) signup gives at most this many trial days. A longer trial (e.g. the 2 months of the commercial proposal) is an assisted
+// commercial condition granted by the KodeX team in the master panel, on a plan that is not the open signup plan or with the company's trial end date.
+export const SELF_SERVICE_TRIAL_MAX_DAYS=7;
+export const SELF_SERVICE_TRIAL_MESSAGE=`O cadastro aberto (self-service) tem no máximo ${SELF_SERVICE_TRIAL_MAX_DAYS} dias de teste. Períodos maiores são uma condição comercial assistida (2 meses), concedida pela equipe KodeX: use um plano sem cadastro aberto e informe o fim do teste ao cadastrar ou editar a empresa.`;
 
 // Tells the master panel WHICH field of a plan (or other master form) is wrong, in Portuguese. It uses only fixed labels and
 // the numeric bounds of the schema, so nothing typed by the user is echoed back and no internal detail leaks.
@@ -41,7 +45,7 @@ export function createPlans({masterStore,modules:MODULES,env=process.env}){
   // Only one plan may be the open signup plan. A table that predates the index and holds two keeps the most recently edited one.
   masterStore.transaction(()=>masterStore.db.exec(`UPDATE plans SET public_signup=0 WHERE public_signup=1 AND id<>(SELECT id FROM plans WHERE public_signup=1 ORDER BY updated_at DESC,id DESC LIMIT 1);CREATE UNIQUE INDEX IF NOT EXISTS plans_public_signup ON plans(public_signup) WHERE public_signup=1;`));
   // The open signup creates companies on its own, so the plan it hands out cannot be inactive.
-  const check=p=>{if(p.public_signup&&!p.active)throw Error('O plano do cadastro aberto precisa estar ativo. Desmarque o cadastro aberto para desativar este plano.');return p;};
+  const check=p=>{if(p.public_signup&&!p.active)throw Error('O plano do cadastro aberto precisa estar ativo. Desmarque o cadastro aberto para desativar este plano.');if(p.public_signup&&p.trial_days>SELF_SERVICE_TRIAL_MAX_DAYS)throw Error(SELF_SERVICE_TRIAL_MESSAGE);return p;};
 
   const view=r=>r&&{id:r.id,name:r.name,monthly:r.monthly,setup_fee:r.setup_fee,trial_days:r.trial_days,modules:JSON.parse(r.modules_json),limits:JSON.parse(r.limits_json),active:!!r.active,public_signup:!!r.public_signup,created_at:r.created_at,updated_at:r.updated_at};
   const list=()=>all('SELECT * FROM plans ORDER BY active DESC,monthly,name').map(view);
@@ -77,11 +81,12 @@ export function createPlans({masterStore,modules:MODULES,env=process.env}){
   // plan once, when the catalog is empty, so the public signup keeps working. KodeX can edit it.
   function seedSignupPlan(){
     if(one('SELECT id FROM plans LIMIT 1'))return;
-    const days=Math.max(1,Math.min(60,Number(env.SIGNUP_TRIAL_DAYS)||7));
+    const days=Math.max(1,Math.min(SELF_SERVICE_TRIAL_MAX_DAYS,Number(env.SIGNUP_TRIAL_DAYS)||7));
     const chosen=env.SIGNUP_MODULES?String(env.SIGNUP_MODULES).split(',').map(x=>x.trim()).filter(x=>MODULES.includes(x)):MODULES.filter(x=>x!=='whatsapp');
     create({name:'Teste gratuito',monthly:0,setup_fee:0,trial_days:days,modules:chosen.length?chosen:MODULES.filter(x=>x!=='whatsapp'),limits:{users:null,bots:null},active:true,public_signup:true});
   }
 
-  const signupPlan=()=>view(one('SELECT * FROM plans WHERE public_signup=1 AND active=1'));
+  // Plans saved before the 7-day ceiling may hold more: what the open signup shows and grants is never above it.
+  const signupPlan=()=>{const plan=view(one('SELECT * FROM plans WHERE public_signup=1 AND active=1'));return plan&&{...plan,trial_days:Math.min(plan.trial_days,SELF_SERVICE_TRIAL_MAX_DAYS)};};
   return {planSchema,list,get,required,create,update,seedSignupPlan,signupPlan};
 }

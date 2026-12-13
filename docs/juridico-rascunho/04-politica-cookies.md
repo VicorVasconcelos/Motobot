@@ -1,9 +1,9 @@
 > **RASCUNHO — revisar com advogado antes de qualquer uso.**
-> Não publicar. Descreve o que o código faz hoje (branch `melhorias-lara`, HEAD `2379c69`). `[A DEFINIR]` = decisão do dono/advogado.
+> Não publicar. Descreve o que o código faz (branch `melhorias-lara`; conferido em 13/12/2026). `[A DEFINIR]` = decisão do dono/advogado; marcadores `[EM_MAIÚSCULAS]` = dados que faltam (ver `11-pontos-de-preenchimento.md`). A página pública de cookies está **aprovada e em implementação**, atrás de flag; só será publicada depois da revisão do advogado.
 
 # Política de Cookies e Armazenamento Local — MotoBot
 
-**Versão:** `[A DEFINIR]` · **Responsável:** `[A DEFINIR — razão social da KodeX]`
+**Versão:** `[VERSAO]` · **Vigência:** `[DATA_VIGENCIA]` · **Responsável:** `[RAZAO_SOCIAL]` (KodeX Software House), CNPJ `[CNPJ]`
 
 ## 1. Resumo
 
@@ -35,8 +35,8 @@ Por serem estritamente necessários ou de preferência solicitada por você, **n
 
 ## 6. Contato
 
-`[A DEFINIR — canal do titular]`
+Dúvidas sobre cookies e dados pessoais: `[CANAL_PRIVACIDADE]` (encarregado: `[ENCARREGADO]` — Victor Vasconcelos, KodeX). Política de privacidade completa: `01-politica-privacidade-kodex.md`.
 
 ## 7. Alterações
 
-`[A DEFINIR]`
+Mudanças serão informadas em `[URL_PUBLICA]` `[A DEFINIR — antecedência]`.

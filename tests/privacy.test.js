@@ -84,7 +84,7 @@ test('declining prevents assistant access until the client requests a new consen
   assert.equal(privacy.accepted(customer.id),true);
 });
 
-test('individual memories wait for human approval while shared knowledge is learned automatically',async t=>{
+test('individual memories and commercial knowledge wait for human approval; only simple preferences are learned automatically (M11)',async t=>{
   const {store,core,privacy,memory,customer}=setup(t);
   privacy.accept(tokenFrom(privacy.invitation(customer.id)));
   store.saveSettings({aiEnabled:true,aiKey:'test',aiModel:'test'});
@@ -104,9 +104,15 @@ test('individual memories wait for human approval while shared knowledge is lear
   assert.equal(pending[0].status,'pending');
   assert.deepEqual(memory.context(customer.id).customerMemories,[]);
 
+  // M11 (owner decision): a statement about the workshop is commercial knowledge, so it waits for a person and stays out of the context until approved.
+  assert.deepEqual(memory.listForStaff().knowledge,[]);
+  const [candidate]=memory.listForStaff().candidates;
+  assert.equal(candidate.fact,'A oficina confirma a compatibilidade das peças com a equipe antes de reservar.');
+  assert.deepEqual(memory.context(customer.id).workshopKnowledge,[]);
+  memory.reviewCandidate(candidate.id,'approved','manager-1');
   const shared=memory.listForStaff().knowledge;
   assert.equal(shared.length,1);
-  assert.equal(shared[0].approved_by,'auto');
+  assert.equal(shared[0].approved_by,'manager-1');
   assert.deepEqual(memory.context(customer.id).workshopKnowledge,[shared[0].fact]);
 
   const review=memory.listForStaff().reviews[0];
@@ -161,8 +167,10 @@ test('revoking consent clears personal memory and pending suggestions, but share
   const conversation={customer_id:customer.id};
   memory.record(conversation,[
     {scope:'customer',fact:'Prefere receber mensagens no período da manhã.'},
-    {scope:'general',fact:'A oficina confirma a compatibilidade das peças com a equipe antes de reservar.'}
+    {scope:'general',fact:'A oficina confirma a compatibilidade das peças com a equipe antes de reservar.'},
+    {scope:'general',fact:'Muitos preferem respostas curtas e objetivas.'}
   ]);
+  assert.equal(memory.listForStaff().candidates.length,1,'a sugestão comercial aguarda revisão (M11)');
   const [shared]=memory.listForStaff().knowledge;
 
   assert.equal(privacy.revoke(customer.id),true);

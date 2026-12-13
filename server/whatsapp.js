@@ -6,6 +6,8 @@ import {id,now} from './db.js';
 import {clearStaleBrowserLocks} from './profile-lock.js';
 import {workshopPhone} from './contact.js';
 import {isUserFacing,reportInternalError} from './errors.js';
+import {AI_NOTICE_SHORT,wantsHuman} from './ai-notice.js';
+import {resolveProfile} from './segments.js';
 const require=createRequire(import.meta.url);
 const normalizeReply=value=>String(value||'').trim().normalize('NFD').replace(/\p{Diacritic}/gu,'').toUpperCase();
 export function messageKey(message){const value=message.id;if(typeof value==='string'&&value)return value;if(typeof value?._serialized==='string'&&value._serialized)return value._serialized;if(typeof value?.id==='string'&&value.id&&typeof message.from==='string'&&message.from)return 'wa:'+message.from+':'+value.id;return null;}
@@ -14,6 +16,17 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
   let client=null,starting=false,stopping=false,startedAt=0,epoch=0;
   let state={status:'disconnected',qr:null,number:null,name:null,error:null,updatedAt:now()};
   const queue=new Map(),seen=new Map(),invited=new Map();
+  // M8: numbers that have no record yet. Only in memory, keyed by a keyed hash of the number (never the number): when the last invitation was sent
+  // (idempotence of 60 s; a pending invitation answers "1"/"2" for 48 h) and who already received the refusal notice. A restart empties both: "1" then
+  // simply sends the invitation again, and the link in the invitation (a sealed token, see privacy.js) keeps working.
+  const waiting=new Map(),noticed=new Map(),MAX_KEYS=5000,PENDING_TTL_MS=48*3600000,NOTICE_TTL_MS=30*86400000;
+  function sweepKeys(map,ttl){const at=Date.now();for(const [key,when] of map)if(at-when>=ttl)map.delete(key);while(map.size>MAX_KEYS)map.delete(map.keys().next().value);}
+  const contactLine=settings=>workshopPhone(settings)?`Para atendimento humano, ligue para ${workshopPhone(settings)}.`:'Para atendimento humano, ligue para o telefone comercial da oficina.';
+  const declinedText=settings=>`Você escolheu não aceitar. O atendimento automatizado não será iniciado. ${contactLine(settings)}`;
+  const assistantOf=settings=>resolveProfile(settings.business).assistantName;
+  // M9: the invitation and the acknowledgement say who answers: an AI assistant (text of docs/juridico-rascunho/08-aviso-ia-transparencia.md, section 2).
+  const invitationText=(settings,link,contactInfo)=>`Olá! Antes de começar: o atendimento da ${settings.name||'oficina'} por aqui é feito por uma ${AI_NOTICE_SHORT}, a ${assistantOf(settings)}. Para responder, trechos da conversa podem ser enviados a um provedor de IA. Leia as informações e escolha:\n1 - ACEITAR\n2 - RECUSAR\nLink para consultar o termo completo: ${link}\nSem o aceite, a ${assistantOf(settings)} não iniciará o atendimento. ${contactInfo}`;
+  const ackText=settings=>`Autorização registrada. Não é necessário abrir o link; agora você pode enviar sua mensagem por aqui. A ${assistantOf(settings)} é uma ${AI_NOTICE_SHORT}; para falar com uma pessoa da equipe, envie ATENDENTE.`;
   // The same WhatsApp message can be delivered more than once (reconnection, duplicated events): it is handled once.
   // A customer also receives one consent request per burst, even when the duplicates carry different ids.
   const DELIVERY_TTL_MS=10*60000,INVITATION_COOLDOWN_MS=60000;
@@ -39,16 +52,43 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
   }
   async function stop(logout=false){stopping=true;epoch++;const old=client;client=null;starting=false;if(old){if(logout)await old.logout().catch(()=>{});await old.destroy().catch(()=>{});}update({status:'disconnected',qr:null,number:null,name:null,error:null});}
   async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){const customer=core.required('customers',conversation.customer_id);const presentation=demoRoute(conversation,customer);if(conversation.channel==='demo'||(customer.is_demo&&!presentation)){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}if(!privacy?.accepted(customer.id)&&!(automated&&privacyNotice))throw Error('O cliente ainda não aceitou o termo de atendimento e memória.');if(automated&&!privacyNotice&&!eligible(customer))return {skipped:true};if(state.status!=='ready'||!client)throw Error('Conecte o WhatsApp antes de enviar.');if(typeof text!=='string'||!text.trim()||text.length>10000)throw Error('Mensagem inválida.');const sent=await client.sendMessage(presentation?store.settings().testPhone+'@c.us':conversation.external_id||customer.phone+'@c.us',text,{sendSeen:false});bot.message(conversation.id,'out',text,{externalId:messageKey(sent||{}),status:sent?'sent':'submitted',engine:privacyNotice?'privacidade':automated?'MotoBot':'equipe'});return {sent:true,confirmed:!!sent};}
+  async function unknownSender(message,number,settings,choice){
+    const key=privacy.numberKey(number);
+    sweepKeys(waiting,PENDING_TTL_MS);sweepKeys(noticed,NOTICE_TTL_MS);
+    if(privacy.suppressed(number)){
+      // Someone who refused: at most one notice per window; a request for a person still gets the workshop channel.
+      if(wantsHuman(message.body)){await client.sendMessage(message.from,`Certo. ${contactLine(settings)}`,{sendSeen:false});return;}
+      if(noticed.has(key))return;
+      noticed.set(key,Date.now());await client.sendMessage(message.from,declinedText(settings),{sendSeen:false});return;
+    }
+    const invitedAt=waiting.get(key);
+    if(choice==='1'&&invitedAt){
+      const customerId=privacy.acceptNumber(number,{channel:'whatsapp',via:'resposta 1'});waiting.delete(key);
+      const c=bot.conversation(customerId,'whatsapp',message.from);
+      await send(c,ackText(settings),{automated:true,privacyNotice:true});return;
+    }
+    if(choice==='2'&&invitedAt){
+      privacy.declineNumber(number);waiting.delete(key);noticed.set(key,Date.now());
+      await client.sendMessage(message.from,declinedText(settings),{sendSeen:false});return;
+    }
+    if(invitedAt&&Date.now()-invitedAt<INVITATION_COOLDOWN_MS)return;
+    const link=privacy.sealedInvitation(number,message.from),contactInfo=workshopPhone(settings)?`Se preferir atendimento humano, ligue para ${workshopPhone(settings)}.`:'Depois de aceitar, se preferir falar com uma pessoa, envie ATENDENTE.';
+    waiting.set(key,Date.now());
+    try{await client.sendMessage(message.from,invitationText(settings,link,contactInfo),{sendSeen:false});}catch(e){waiting.delete(key);throw e;}
+    store.audit('system','privacy_consent_link_sent',key.slice(0,12));
+  }
   async function receive(message){let receiveStage='dedupe';try{const externalId=messageKey(message);if(!externalId){store.audit('system','whatsapp_message_id_unresolved',JSON.stringify({type:typeof message.id,keys:message.id&&typeof message.id==='object'?Object.keys(message.id).slice(0,12):[]}));return;}if(store.one('SELECT id FROM messages WHERE external_id=?',externalId))return;
     receiveStage='contact';let contact={};try{contact=(await message.getContact())||{};}catch{store.audit('system','whatsapp_contact_fallback');}
     receiveStage='phone';const number=await customerPhone(client,message,contact);if(!number){store.audit('system','whatsapp_phone_unresolved');return;}
     receiveStage='customer';const settings=store.settings();const demo=settings.demoWhatsApp&&settings.replyScope==='test'&&settings.testPhone===number?store.one('SELECT * FROM customers WHERE id=? AND is_demo=1',settings.demoCustomerId):null;
-    let customer=demo||store.one('SELECT * FROM customers WHERE phone=?',number);if(!customer)customer=core.createCustomer({name:number,phone:number});
+    const customer=demo||store.one('SELECT * FROM customers WHERE phone=?',number);
     const consentChoice=normalizeReply(message.body);
+    // M8: a number without a record is never stored before it accepts (no customer, conversation, message or clear phone): see unknownSender.
+    if(!customer){if(!privacy||!settings.autoReply||!withinReplyScope(number,settings))return;receiveStage='consent';await unknownSender(message,number,settings,consentChoice);return;}
     if(!demo&&!privacy?.accepted(customer.id)&&(!settings.autoReply||!withinReplyScope(number,settings)))return;
     if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='1'){
       receiveStage='consent_accept';const acceptedCustomer=privacy?.acceptPending(customer.id);
-      if(acceptedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);await send(c,'Autorização registrada. Não é necessário abrir o link; agora você pode enviar sua mensagem por aqui.',{automated:true,privacyNotice:true});return;}
+      if(acceptedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);await send(c,ackText(settings),{automated:true,privacyNotice:true});return;}
     }
     if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='2'){
       receiveStage='consent_decline';const declinedCustomer=privacy?.declinePending(customer.id);
@@ -57,7 +97,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
     if(!demo&&!privacy?.accepted(customer.id)){
       receiveStage='consent';const lastInvitation=recentInvitation(customer.id);if(lastInvitation)return;const link=privacy?.invitation(customer.id);if(!link)throw Error('Não foi possível iniciar o fluxo de consentimento.');invited.set(customer.id,Date.now());
       const contactInfo=workshopPhone(settings)?`Se preferir atendimento humano, ligue para ${workshopPhone(settings)}.`:'Depois de aceitar, se preferir falar com uma pessoa, envie ATENDENTE.';
-      const invitation=`Olá! Antes de iniciar o atendimento automatizado da ${settings.name||'oficina'}, leia as informações e escolha:\n1 - ACEITAR\n2 - RECUSAR\nLink para consultar o termo completo: ${link}\nSem o aceite, a Lara não iniciará o atendimento. ${contactInfo}`;
+      const invitation=invitationText(settings,link,contactInfo);
       try{await client.sendMessage(message.from,invitation,{sendSeen:false});}catch(e){invited.delete(customer.id);throw e;}
       store.audit('system','privacy_consent_link_sent',customer.id);return;
     }

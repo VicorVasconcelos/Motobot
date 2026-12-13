@@ -280,11 +280,14 @@ test('consent log (flag on): WhatsApp "1", revocation, "2" and the link are each
     assert.match(row.created_at,/^\d{4}-\d{2}-\d{2}T/);
     assert.equal(typeof JSON.parse(row.meta),'object');
   }
-  // B: "2" declines.
+  // B: "2" declines. M8 (approved by the owner): a refusal creates no customer, so there is no subject to log; only the keyed suppression remains and the log does not grow.
+  const loggedBefore=countOf(ctx.store,'consents');
   await say(ctx,'b1','Olá',PHONE_B);await say(ctx,'b2','2',PHONE_B);
-  assert.deepEqual(rowsOf(customerOf(PHONE_B)).map(r=>[r.scope,r.granted,r.channel]),[['atendimento',0,'whatsapp']]);
+  assert.equal(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_B),undefined);
+  assert.equal(countOf(ctx.store,'consent_suppressions'),1);
+  assert.equal(countOf(ctx.store,'consents'),loggedBefore,'a recusa não cria cliente nem registro no log');
   // C: accepts by the link on the web.
-  const phoneC='5511966665555',invitation=await say(ctx,'c1','Olá',phoneC),token=/\/consent\/([A-Za-z0-9_-]{40,50})/.exec(invitation.content)[1];
+  const phoneC='5511966665555',invitation=await say(ctx,'c1','Olá',phoneC),token=/\/consent\/([A-Za-z0-9_-]{40,})/.exec(invitation.content)[1];
   const accepted=await fetch(`${ctx.base}/consent/${token}/accept`,{method:'POST'});
   assert.equal(accepted.status,200);
   const c=rowsOf(customerOf(phoneC));
@@ -295,7 +298,7 @@ test('consent log (flag on): WhatsApp "1", revocation, "2" and the link are each
   assert.ok(!JSON.stringify(c).includes(token),'o token do link nunca entra no log');
   // the existing state machine is intact.
   assert.equal(ctx.runtime.privacy.accepted(customerOf(phoneC)),true);
-  assert.equal(ctx.runtime.privacy.accepted(customerOf(PHONE_B)),false);
+  assert.equal(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_B),undefined,'quem recusou segue sem cadastro');
 });
 
 test('GET /api/lgpd/consents?customer_id= answers managers and KodeX only, and only about the customer asked',async t=>{

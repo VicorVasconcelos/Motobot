@@ -6,6 +6,7 @@ import {createServiceFlow} from './service-flow.js';
 import {resolveProfile} from './segments.js';
 import {isUserFacing,reportInternalError} from './errors.js';
 import {workshopPhone} from './contact.js';
+import {AI_NOTICE_SHORT,identityReply,isIdentityQuestion} from './ai-notice.js';
 import {createHoursReply} from './hours-reply.js';import {guardInbound,nextOpenNote} from './reply-guard.js';
 export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memory){
   const {one,all,run}=store;const hours=createHoursReply(store);
@@ -28,7 +29,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const settings=store.settings(),profile=one('SELECT status FROM customer_profiles WHERE customer_id=?',c.customer_id);
     const name=profile?.status==='confirmed'?core.required('customers',c.customer_id).name.split(/\s+/)[0]:'';
     const configured=String(settings.welcome||'').trim().replace(/^ol[aá][!.,]?\s*/i,'').replace(/\bsou (?:o )?(?:motobot|lara)[^.!?\n]*[.!?]?/gi,'').replace(/\bcomo posso ajudar[?!]?/gi,'').trim();
-    return `Olá${name?`, ${name}`:''}! Seja bem-vindo(a) à ${settings.name||'nossa oficina'}! 🏍️\nSou a ${resolveProfile(settings.business).assistantName}, assistente virtual da equipe. Como posso ajudar? 😊${configured?`\n${configured}`:''}`;
+    return `Olá${name?`, ${name}`:''}! Seja bem-vindo(a) à ${settings.name||'nossa oficina'}! 🏍️\nSou a ${resolveProfile(settings.business).assistantName}, ${AI_NOTICE_SHORT} da equipe. Uma pessoa da equipe confirma estoque, preços e o início do serviço; para falar com ela a qualquer momento, envie ATENDENTE. Como posso ajudar? 😊${configured?`\n${configured}`:''}`;
   }
   // Replies are {text,engine}. Helpers may hand back a bare string or a reply nested in `text`; any other non-string text is a bug.
   function asResponse(value,engine='fluxo'){
@@ -225,7 +226,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   async function handle(conversationId,text){const c=core.required('conversations',conversationId);const raw=String(text).trim(),n=normalize(raw),cmd=command(raw);let s=JSON.parse(c.state_json);
     if(/^(ver )?(minha )?memoria$/.test(n)){const facts=memory?.customerFacts(c.customer_id)||[],approved=facts.filter(item=>item.status==='approved'),waiting=facts.filter(item=>item.status!=='approved'),parts=[];if(approved.length)parts.push('Estas informações, aprovadas pela equipe, personalizam seu atendimento:\n'+approved.map(item=>'• '+item.fact).join('\n'));if(waiting.length)parts.push('Aguardando a aprovação da equipe (ainda não são usadas):\n'+waiting.map(item=>'• '+item.fact).join('\n'));return {text:parts.join('\n\n')||'Não há informações guardadas na sua memória individual.',engine:'privacidade'};}
     if(/^(apagar|limpar) (minha )?memoria$/.test(n)){memory?.clearCustomer(c.customer_id,'customer:'+c.customer_id);return {text:'Apaguei sua memória individual e as sugestões gerais ainda pendentes. A autorização continua ativa, então fatos úteis poderão ser guardados em conversas futuras. O histórico de mensagens e registros de serviço é separado. Para pausar o atendimento automático e retirar sua autorização, envie REVOGAR AUTORIZAÇÃO.',engine:'privacidade'};}
-    if(/^(revogar (minha )?autorizacao|retirar (minha )?autorizacao)$/.test(n)){privacy?.revoke(c.customer_id);run("UPDATE conversations SET human=1,state_json='{}' WHERE id=?",c.id);const phone=workshopPhone(store.settings());return {text:`Sua autorização foi retirada. A Lara foi pausada e sua memória individual e sugestões pendentes foram removidas.${phone?`\n\nPara falar com a equipe, ligue para ${phone}.`:''}`,engine:'privacidade'};}
+    if(/^(revogar (minha )?autorizacao|retirar (minha )?autorizacao)$/.test(n)){privacy?.revoke(c.customer_id);run("UPDATE conversations SET human=1,state_json='{}' WHERE id=?",c.id);const phone=workshopPhone(store.settings()),mail=privacy?.contactEmail?.()||'';return {text:`Sua autorização foi retirada. A Lara foi pausada e sua memória individual e sugestões pendentes foram removidas.${phone?`\n\nPara falar com a equipe, ligue para ${phone}.`:''}${mail?`\n\nDúvidas sobre privacidade: ${mail}.`:''}`,engine:'privacidade'};}
     if(c.human)return null;
     // The promotions question is optional: any other message just continues the conversation.
     if(s.stage==='marketingConsent'&&!registration.marketingAnswer(raw)){s={};state(c,s);}
@@ -234,6 +235,8 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       return {text:'Desculpe, tive uma falha ao entender sua mensagem anterior e nada foi alterado. Pode repetir o que precisa? Se preferir, use AGENDAR, ORÇAMENTO, PEÇAS, STATUS ou ATENDENTE.',engine:'fluxo · retratação'};
     }
     if(cmd==='8'||/^(quero )?(falar com )?(um )?(atendente|humano|pessoa)( real)?$/.test(cmd)||/^(quero|preciso) falar com (um )?(atendente|uma pessoa)$/.test(cmd)){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return {text:'Vou encaminhar você para a equipe. O atendimento automático está pausado nesta conversa.'+(hours.handoff()?'\n\n'+hours.handoff():''),engine:'fluxo'};}
+    // M9: "are you a person / a robot / an AI?" is answered by rule, in any step, without the model and without changing the step in progress.
+    if(isIdentityQuestion(raw))return {text:identityReply(store.settings()),engine:'transparência'};
     // "cancela", "deixa pra lá", "desisto", "não quero mais"... leave the step in progress from any state (the exact word CANCELAR keeps working everywhere).
     if(cmd!=='cancelar'&&isCancelIntent(raw)){const target=cancelTarget(c,s,raw);if(target.reply)return target.reply;if(target.pending)return handle(conversationId,'CANCELAR');}
     // Questions about opening hours are answered by rule with the server's clock and settings, so they never depend on the AI.

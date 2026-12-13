@@ -1,9 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:crypto';
+import { randomBytes, randomUUID, createCipheriv, createDecipheriv, createHmac, hkdfSync } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProfile } from './segments.js';
 import { LGPD_SCHEMA } from './lgpd-schema.js';
+import { resolveMasterKey } from './master-key.js';
 import { ensureFlowSchema, holdMinutesOf } from './flow-schema.js';
 
 export const id = () => randomUUID();
@@ -14,13 +15,12 @@ export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', addr
   business: { segment: 'oficina' },
   personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false, stockCheckTimeoutMinutes: 30, stockHoldMinutes: 120 });
 
-export function createStore(directory) {
+export function createStore(directory, { env = process.env, keyName } = {}) {
   const dir = path.resolve(directory);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const folder of ['media','whatsapp','backups']) fs.mkdirSync(path.join(dir, folder), { recursive: true, mode: 0o700 });
-  const keyFile = path.join(dir, 'master.key');
-  if (!fs.existsSync(keyFile)) fs.writeFileSync(keyFile, randomBytes(32), { mode: 0o600, flag: 'wx' });
-  const masterKey = fs.readFileSync(keyFile);
+  // The master key comes from the volume (master.key, as always) or, when MOTOBOT_MASTER_KEY_FILE / MOTOBOT_MASTER_KEY are set, from outside it (server/master-key.js).
+  const masterKey = resolveMasterKey(dir, { env, keyName });
   const setupFile = path.join(dir, 'setup.key');
   if (!fs.existsSync(setupFile)) fs.writeFileSync(setupFile, process.env.SETUP_TOKEN || randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
   const db = new DatabaseSync(path.join(dir, 'motobot.sqlite'));
@@ -57,6 +57,7 @@ export function createStore(directory) {
     CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, entity TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS learning_reviews (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', customer_id TEXT, fingerprint TEXT NOT NULL, trigger_text TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', suggested_lesson TEXT NOT NULL DEFAULT '', lesson TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by TEXT);
     CREATE INDEX IF NOT EXISTS learning_reviews_status ON learning_reviews(status,created_at);
+    CREATE TABLE IF NOT EXISTS consent_suppressions (hmac TEXT PRIMARY KEY, until TEXT NOT NULL);
   `);
   // LGPD tools: additive tables only (consents, lgpd_requests...); nothing writes to them unless LGPD_TOOLS is on.
   db.exec(LGPD_SCHEMA);
@@ -64,6 +65,10 @@ export function createStore(directory) {
   if(!db.prepare('PRAGMA table_info(customer_memories)').all().some(c=>c.name==='status')){db.exec("ALTER TABLE customer_memories ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");db.exec('ALTER TABLE customer_memories ADD COLUMN approved_by TEXT');db.exec('ALTER TABLE customer_memories ADD COLUMN approved_at TEXT');}
   if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0'); if(!db.prepare('PRAGMA table_info(services)').all().some(c=>c.name==='requires_stock_check')){db.exec('BEGIN IMMEDIATE');try{db.exec('ALTER TABLE services ADD COLUMN requires_stock_check INTEGER NOT NULL DEFAULT 0');db.exec("UPDATE services SET requires_stock_check=1 WHERE id NOT IN ('wash','estimate')");db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
   if(!db.prepare('PRAGMA table_info(orders)').all().some(c=>c.name==='delivered_at')){db.exec('ALTER TABLE orders ADD COLUMN delivered_at TEXT');db.exec("UPDATE orders SET delivered_at=updated_at WHERE status='delivered'");}
+  // Random id of this database, created once: it salts the keys derived from the master key, so a key shared by several databases
+  // (MOTOBOT_MASTER_KEY) still gives every database its own derived keys.
+  if(!db.prepare("SELECT 1 FROM settings WHERE key='instance_id'").get())db.prepare("INSERT INTO settings(key,value) VALUES('instance_id',?)").run(randomUUID());
+  const instanceId = db.prepare("SELECT value FROM settings WHERE key='instance_id'").get().value;
   const one = (sql,...params) => db.prepare(sql).get(...params);
   const all = (sql,...params) => db.prepare(sql).all(...params);
   const run = (sql,...params) => db.prepare(sql).run(...params);
@@ -71,6 +76,12 @@ export function createStore(directory) {
   function transaction(fn) { const nested=depth>0;const savepoint=`tx_${depth}`;db.exec(nested?`SAVEPOINT ${savepoint}`:'BEGIN IMMEDIATE');depth++;try { const value=fn();db.exec(nested?`RELEASE ${savepoint}`:'COMMIT');return value;} catch(e) { db.exec(nested?`ROLLBACK TO ${savepoint}`:'ROLLBACK');if(nested)db.exec(`RELEASE ${savepoint}`);throw e;}finally{depth--;} }
   function encrypt(value) { if (!value) return ''; const iv=randomBytes(12); const cipher=createCipheriv('aes-256-gcm',masterKey,iv); const data=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]); return [iv,cipher.getAuthTag(),data].map(x=>x.toString('base64')).join('.'); }
   function decrypt(value) { if (!value) return ''; const [iv,tag,data]=value.split('.').map(x=>Buffer.from(x,'base64')); const cipher=createDecipheriv('aes-256-gcm',masterKey,iv); cipher.setAuthTag(tag); return Buffer.concat([cipher.update(data),cipher.final()]).toString('utf8'); }
+  // Purpose-bound keys derived from the master key (HKDF-SHA256, salted with the database id): a keyed hash and a sealed (AES-256-GCM) stateless token.
+  // Used by the consent flow so that a phone number is never stored in clear before the consent: `hmac` is the only thing kept about a refusal.
+  const derived = purpose => Buffer.from(hkdfSync('sha256', masterKey, instanceId, 'motobot:'+purpose, 32));
+  function hmac(purpose, value) { return createHmac('sha256', derived('hmac:'+purpose)).update(String(value)).digest('hex'); }
+  function seal(purpose, payload) { const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',derived('seal:'+purpose),iv); cipher.setAAD(Buffer.from(purpose)); const data=Buffer.concat([cipher.update(JSON.stringify(payload),'utf8'),cipher.final()]); return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url'); }
+  function unseal(purpose, token) { try { if(typeof token!=='string'||!/^[A-Za-z0-9_-]{40,600}$/.test(token))return null; const raw=Buffer.from(token,'base64url'); if(raw.length<29)return null; const decipher=createDecipheriv('aes-256-gcm',derived('seal:'+purpose),raw.subarray(0,12)); decipher.setAAD(Buffer.from(purpose)); decipher.setAuthTag(raw.subarray(12,28)); return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)),decipher.final()]).toString('utf8')); } catch { return null; } }
   function settings() { const row=one('SELECT value FROM settings WHERE key=?','workshop'); const value={...defaultSettings(), ...(row ? JSON.parse(row.value):{})}; value.aiKey=decrypt(value.aiKey); return value; }
   function saveSettings(value) { const current=settings(); const next={...current,...value}; const stored={...next,aiKey:encrypt(next.aiKey)}; run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','workshop',JSON.stringify(stored)); return next; }
   function publicSettings() { const {aiKey,...value}=settings(); return {...value,hasApiKey:!!aiKey,profile:resolveProfile(value.business)}; }
@@ -81,5 +92,5 @@ export function createStore(directory) {
   });
   // The service flow (stock-check requests and their provisional holds) is read by core.slots/core.book, so its schema exists on every store.
   ensureFlowSchema(db, { holdMinutes: () => holdMinutesOf(settings()) });
-  return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,encrypt,decrypt,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
+  return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,encrypt,decrypt,hmac,seal,unseal,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
 }

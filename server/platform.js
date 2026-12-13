@@ -15,6 +15,7 @@ import {createBilling} from './billing.js';
 import {createMailer} from './mailer.js';
 import {kodexContact} from './contact.js';
 import {signupSchema,slugify,trialEnd,renderSignup,signupHeaders,welcomeText} from './signup.js';
+import {legalFooterLinks,registerLegalPages} from './legal-pages.js';
 import {randomInt} from 'node:crypto';
 import {createPlans,validationMessage} from './plans.js';
 import {createBots,PROVIDERS} from './botkeys.js';
@@ -31,7 +32,7 @@ const workshopSchema=z.object({name:z.string().trim().min(2).max(120),slug:z.str
 const chargeSchema=z.object({kind:z.enum(['setup','monthly','extra']),description:z.string().trim().min(3).max(300),amount:z.number().int().min(1).max(100000000),due_on:z.string(),period:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional()});
 
 export function createPlatform(directory,options={}){
-  const root=path.resolve(directory),masterStore=createStore(path.join(root,'platform')),legacyStore=createStore(root),{one,all,run}=masterStore;
+  const root=path.resolve(directory),keyEnv=options.env||process.env,masterStore=createStore(path.join(root,'platform'),{env:keyEnv,keyName:'platform'}),legacyStore=createStore(root,{env:keyEnv,keyName:'legacy'}),{one,all,run}=masterStore;
   masterStore.db.exec(`CREATE TABLE IF NOT EXISTS workshops(id TEXT PRIMARY KEY,name TEXT NOT NULL,slug TEXT NOT NULL UNIQUE,joined_on TEXT NOT NULL,monthly INTEGER NOT NULL,setup_fee INTEGER NOT NULL,modules_json TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS platform_charges(id TEXT PRIMARY KEY,workshop_id TEXT NOT NULL REFERENCES workshops(id),kind TEXT NOT NULL,description TEXT NOT NULL,amount INTEGER NOT NULL CHECK(amount>0),due_on TEXT NOT NULL,period TEXT,received_at TEXT,created_at TEXT NOT NULL);
     CREATE UNIQUE INDEX IF NOT EXISTS monthly_charge_unique ON platform_charges(workshop_id,period) WHERE kind='monthly';`);
@@ -61,7 +62,7 @@ export function createPlatform(directory,options={}){
   // applies at once to every company that holds it; limits never delete or deactivate what already exists, they only block new ones.
   const planLimits=key=>{const w=one('SELECT plan_id FROM workshops WHERE id=?',key);return (w?.plan_id&&plans.get(w.plan_id)?.limits)||{users:null,bots:null};};
   function denyAccess(req,res,message){if(req.path.startsWith('/api/'))return res.status(403).json({error:message,blocked:true});return res.status(403).type('html').send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Acesso bloqueado</title><body style="font-family:sans-serif;background:#1E2226;color:#F2F4F7;display:grid;place-items:center;min-height:100vh;margin:0"><main style="max-width:420px;padding:24px;text-align:center"><h1>Acesso bloqueado</h1><p>'+message+'</p><p>Fale com a KodeX: <a style=\"color:#76D600\" href=\"'+kodexContact(env).whatsapp+'\">'+kodexContact(env).phone+'</a></p></main>');}
-  function getRuntime(key){if(instances.has(key))return instances.get(key);if(erasing.has(key))throw Error('Empresa em exclusão.');const w=workshop(key),store=key==='legacy'?legacyStore:createStore(path.join(root,'tenants',key)),cookiePath=key==='legacy'?'/':'/w/'+w.slug;
+  function getRuntime(key){if(instances.has(key))return instances.get(key);if(erasing.has(key))throw Error('Empresa em exclusão.');const w=workshop(key),store=key==='legacy'?legacyStore:createStore(path.join(root,'tenants',key),{env:keyEnv,keyName:key}),cookiePath=key==='legacy'?'/':'/w/'+w.slug;
     const pillar=createPillarLink(root,key),runtime=createApp(store,{...options,env,calendarRemove:ids=>google.removeEvents(key,ids),allowKodexSetup:key==='legacy',signupUrl:key==='legacy'&&env.SIGNUP_ENABLED!=='false'?'/cadastro':null,auth:{cookieName:key==='legacy'?'motobot_session':'motobot_'+key.replaceAll('-',''),cookiePath},features:()=>pillar?pillar.features():JSON.parse(workshop(key).modules_json),workshop:()=>({name:workshop(key).name,joined_on:workshop(key).joined_on}),limits:()=>planLimits(key),calendar:()=>google.publicStatus(key)});
     store.run("UPDATE jobs SET status='failed',error='Envio interrompido por reinício; confira a conversa antes de reenviar.' WHERE status='sending'");
     const gate=express();gate.use(async(req,res,next)=>{try{if(pillar&&req.path.startsWith('/api/')&&!['/api/session','/api/logout','/api/health'].includes(req.path))await pillar.check();next();}catch(e){res.status(403).json({error:e.message});}});gate.use(runtime.app);instances.set(key,{...runtime,app:gate,store,pillar});if(!options.noAutoStart&&w.status==='active'&&JSON.parse(w.modules_json).includes('whatsapp')&&fs.existsSync(path.join(store.dir,'whatsapp','session-oficina')))(async()=>{if(pillar){await pillar.check();if(!pillar.features().includes('whatsapp'))return;}await runtime.wa.start();})().catch(()=>store.audit('system','whatsapp_restore_failed'));return instances.get(key);
@@ -152,8 +153,10 @@ export function createPlatform(directory,options={}){
   const systemFailure=e=>typeof e?.syscall==='string'||/^E[A-Z0-9]+$/.test(String(e?.code||''));
   master.use((e,req,res,next)=>{if(res.headersSent)return next(e);if(!(e instanceof z.ZodError)&&systemFailure(e)){console.error('[master] falha do sistema ao concluir a operação:',e.code||'sem código',e.syscall||'');return res.status(400).json({error:'Não foi possível concluir a operação.'});}res.status(400).json({error:e instanceof z.ZodError?validationMessage(e):String(e.code||'').includes('SQLITE')?'Registro duplicado ou vínculo inválido.':e.message||'Não foi possível concluir.'});});
   const app=express();app.set('trust proxy',1);app.disable('x-powered-by');if(fs.existsSync(path.join(root,'pillar-licenses.json'))){const central=new URL(JSON.parse(fs.readFileSync(path.join(root,'pillar-licenses.json'),'utf8')).url);if(central.protocol!=='https:')throw Error('Pillar exige HTTPS.');app.use('/master',(_,res)=>res.redirect(303,central.origin+'/'));}else app.use('/master',master);
+  // Public legal pages (flag LGPD_PUBLIC_PAGES, off by default): privacy policy, terms and cookies, read from approved files (see server/legal-pages.js).
+  registerLegalPages(app,{env});
   // Open self-service signup: creates an isolated workshop with a free trial. Wired only when enabled.
-  const signupPage=(res,status,error,values={})=>res.status(status).set(signupHeaders).type('html').send(renderSignup({error,values,trialDays:plans.signupPlan()?.trial_days||0,env,terms:lgpdEnabled(env)?signupTermsView():undefined}));
+  const signupPage=(res,status,error,values={})=>res.status(status).set(signupHeaders).type('html').send(renderSignup({error,values,trialDays:plans.signupPlan()?.trial_days||0,env,terms:lgpdEnabled(env)?signupTermsView():undefined,legalLinks:legalFooterLinks(env)}));
   if(env.SIGNUP_ENABLED!=='false'){
     const signupLimited=rateLimit({windowMs:60*60000,limit:Number(env.SIGNUP_LIMIT_PER_HOUR)||5,standardHeaders:'draft-8',legacyHeaders:false,handler:(req,res)=>signupPage(res,429,'Muitas tentativas. Tente novamente mais tarde.')});
     // Global ceiling on top of the per-address one: counts only signups that succeeded (invalid attempts create nothing).
@@ -192,7 +195,7 @@ export function createPlatform(directory,options={}){
       for(let i=0;i<8&&one('SELECT id FROM workshops WHERE slug=?',slug);i++)slug=slugify(p.company).slice(0,34)+'-'+randomInt(100,1000);
       let w;
       try{
-        w=provision({name:p.company,slug,joined_on:today,status:'active',segment:DEFAULT_SEGMENT,plan_id:plan.id});
+        w=provision({name:p.company,slug,joined_on:today,status:'active',segment:DEFAULT_SEGMENT,plan_id:plan.id,trial_ends_on:plan.trial_days>0?trialEnd(today,plan.trial_days):null});
         const r=getRuntime(w.id),tenantAuth=createAuth(r.store,{cookieName:'motobot_'+w.id.replaceAll('-',''),cookiePath:'/w/'+w.slug});
         const owner=tenantAuth.createUser({name:p.name,email:p.email,password:p.password,role:'manager'});
         if(lgpdEnabled(env))recordSignupAcceptance(masterStore,{workshopId:w.id,userId:owner.id,ip:req.ip,ua:req.get('user-agent'),env});

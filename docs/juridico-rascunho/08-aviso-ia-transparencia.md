@@ -1,5 +1,5 @@
 > **RASCUNHO — revisar com advogado antes de qualquer uso.**
-> Textos curtos para a Lara informar que é uma assistente virtual com IA e oferecer atendimento humano. Nada aqui foi aplicado no sistema (não houve alteração em `server/`/`src/`). `{campos}` vêm das configurações da oficina; `[A DEFINIR]` depende de decisão.
+> Textos curtos para a Lara informar que é uma assistente virtual com IA e oferecer atendimento humano. **Decisão do dono (13/12/2026):** o aviso de IA no texto da Lara está **aprovado e em implementação** por outro agente; este documento fornece o texto-base, e a coluna "Hoje" da seção 0 descreve o que o código fazia na data da auditoria (não foi alterado por este documento). `{campos}` vêm das configurações da oficina; `[A DEFINIR]` depende de decisão; marcadores `[EM_MAIÚSCULAS]` constam em `11-pontos-de-preenchimento.md`.
 
 # Aviso de IA e transparência — textos para a Lara
 
@@ -51,14 +51,15 @@
 
 ## 8. Trecho para o termo / política (decisões humanas e revisão)
 
-> A {Lara} é uma assistente virtual com inteligência artificial. Ela **não decide sozinha** serviços que dependem de peças, preço ou início de execução: esses passos são conferidos por uma pessoa da equipe. Você pode pedir atendimento humano a qualquer momento e solicitar a revisão de qualquer orientação recebida da assistente. `[A DEFINIR com advogado — direito de revisão de decisões automatizadas, LGPD art. 20]`
+> A {Lara} é uma assistente virtual com inteligência artificial. Ela **não decide sozinha** serviços que dependem de peças, preço ou início de execução: esses passos são conferidos por uma pessoa da equipe. Você pode pedir atendimento humano a qualquer momento e solicitar a revisão de qualquer orientação recebida da assistente. **Memória:** se você aceitar, a assistente guarda informações úteis e não sensíveis para personalizar o atendimento; o que ela aprender e que **afete preço, regra ou fato comercial** só passa a valer depois de **revisão de uma pessoa da equipe**, e uma preferência simples sua pode ser registrada automaticamente; você pode ver e apagar a memória a qualquer momento (**VER MEMÓRIA**, **APAGAR MEMÓRIA**). **Provedor de IA:** o provedor é configurado pela KodeX (não pela oficina), recebe trechos da conversa e **não usa o conteúdo para treinar seus modelos, conforme o contrato de API** `[A DEFINIR com advogado — confirmar por escrito com o provedor]`. Dúvidas ou pedidos sobre seus dados: `{canal do titular}` (oficina) ou `[CANAL_PRIVACIDADE]` (KodeX). `[A DEFINIR com advogado — direito de revisão de decisões automatizadas, LGPD art. 20]`
 
 ## 9. O que **não** prometer
-- Que a IA "nunca erra" ou "não usa seus dados". O provedor de IA recebe trechos da conversa.
-- Que o treinamento "do modelo" ocorre ou não ocorre dentro do provedor: o MotoBot **não treina** modelos com o histórico (usa só contexto), mas o que o provedor faz segue os termos dele `[A DEFINIR]`.
-- Disponibilidade 24 horas: depende de WhatsApp conectado, resposta automática ligada e alcance configurado.
+- Que a IA "nunca erra" ou "não usa seus dados". O provedor de IA recebe trechos da conversa (hoje, segundo o dono, a Anthropic, nos EUA e/ou global — `09-…`).
+- Que o provedor "não retém nada": a retenção padrão informada pela Anthropic é de exclusão automática em até 30 dias (retenção zero só por contrato) e há divergência entre páginas dela `[A DEFINIR — confirmar por escrito]`.
+- Que o treinamento "do modelo" não ocorre sem ressalva: o MotoBot **não treina** modelos com o histórico (usa só contexto) e o contrato de API do provedor proíbe treino com o conteúdo enviado, mas isso vale para **o provedor contratado em produção** — o código aceita outros provedores e chaves gratuitas, e o padrão para empresas novas é NVIDIA (`server/db.js:13`); **não afirmar "sem treino" até a lista de provedores permitidos existir ou o padrão ser trocado** `[A DEFINIR — decisão do dono]`.
+- Disponibilidade 24 horas: depende de WhatsApp conectado (canal não oficial, sujeito a bloqueio — `03-…` §8), resposta automática ligada e alcance configurado.
 
 ## 10. Pontos de decisão
-1. A palavra "inteligência artificial" na 1ª mensagem (recomendado) ou só "assistente virtual"? `[A DEFINIR]`
+1. A palavra "inteligência artificial" na 1ª mensagem (recomendado) ou só "assistente virtual"? `[A DEFINIR]` (a Usage Policy da Anthropic, vigência 08/12/2026, exige que chatbots voltados ao consumidor informem que o usuário fala com IA — `09-…`; reforça a recomendação)
 2. Nome do provedor de IA no aviso ao cliente final? `[A DEFINIR]`
 3. Como a oficina personaliza o nome da assistente (`assistantName`) mantendo o aviso de IA? `[A DEFINIR]`

@@ -4,7 +4,8 @@
 # 00 — Auditoria LGPD do MotoBot (KodeX Software House)
 
 - **Repositório analisado:** `motobot-original`, branch `melhorias-lara`, HEAD `2379c69` (somente leitura; nenhum arquivo de `server/`, `src/` ou `tests/` foi alterado).
-- **Data da análise:** 12/12/2026.
+- **Data da análise:** 12/12/2026. **Atualização de 13/12/2026:** decisões do dono incorporadas (seções 4.2, 5.1, 8.1, 9-A e 9-B); as seções 1 a 8 e 10 continuam descrevendo o repositório no **HEAD `2379c69` de 12/12/2026** (linha de base da auditoria) e **não** foram reescritas.
+- **Marcadores:** dados que faltam aparecem como `[EM_MAIÚSCULAS]` (`[RAZAO_SOCIAL]`, `[CNPJ]`, `[CANAL_PRIVACIDADE]`, `[ENCARREGADO]`…) e estão listados em `11-pontos-de-preenchimento.md`; `[A DEFINIR]` continua significando decisão em aberto.
 - **Método:** leitura do código (`server/*.js`, `src/*`, `Dockerfile`, `.env.example`, `package.json`), execução somente-leitura de `eslint` em `src/` e de um cálculo de contraste WCAG, e leitura dos dois guias operacionais que ficam fora do repositório, na pasta-mãe `Motobot/` (`Passo-a-passo-atualizar-VPS.txt` e `Comandos-administradores-VPS.txt`). Fatos vindos desses guias estão marcados **[doc externo]**: descrevem a produção, mas não estão no código.
 - **Não foi feito:** nenhum acesso à VPS/produção, nenhuma leitura do `.env` real, nenhum teste com dados reais. O que depende de configuração de produção (qual provedor de IA, qual gateway de cobrança, rotação de logs, criptografia de disco, backup automático da VPS) aparece como **não verificado** ou **[A DEFINIR]**.
 - **Convenção de evidência:** `arquivo:linha` relativo a `motobot-original/` (os de `server/` e `src/` são do repositório).
@@ -157,6 +158,14 @@ Legenda: **[código]** = comprovado no repositório; **[doc externo]** = guias d
   3. **Dependência de engenharia reversa**: qualquer mudança do WhatsApp Web pode derrubar o serviço.
   4. **Privacidade:** a sessão do WhatsApp (credenciais da conta) fica em disco, em claro, na VPS (`…/whatsapp/session-oficina`).
 - **Implicação para os documentos:** o contrato/termos **não podem** prometer disponibilidade/continuidade do canal WhatsApp nem descrevê-lo como "integração oficial"; precisam de cláusula expressa de risco, aviso ao cliente e plano B (migração para API oficial) **[A DEFINIR]**.
+- **Decisão do dono (13/12/2026):** o canal **segue no curto prazo** com `whatsapp-web.js`, com o **risco explícito no contrato** (cláusula nova em `03-termos-de-uso-saas.md` §8 e `05-contrato-operador-dpa-modelo.md` §8: banimento/instabilidade, sem garantia de disponibilidade, responsabilidade, plano de migração). O plano de migração para a API oficial está em `10-plano-migracao-whatsapp-oficial.md` (separado; **nada implementado**). **Alerta de coexistência/número (doc. 10, seções 0 e 8):** um número já usado no WhatsApp comum só é registrado na API oficial se for **excluído** do app; a "coexistência" vale para número do **WhatsApp Business app**, com limitações (20 msgs/s, sem listas de transmissão etc.); o piloto deve usar **número novo**; o procedimento de voltar ao app depois de registrar o número **não foi confirmado** — a migração de cada oficina precisa de plano de retorno validado.
+
+### 4.2 Atualização de 13/12/2026 — provedor de IA (S1)
+
+- **Decisão do dono:** manter o provedor atual — o dono informa **Anthropic/Claude** na produção (**não verificável pelo código**; confirmar no Painel mestre). Documentar DPA, retenção e proibição de treino (`09-provedor-ia-dpa-alternativas.md`): DPA incorporado aos Commercial Terms; sem treino com dados da API; retenção padrão com exclusão automática (30 dias segundo uma página da Anthropic; outra diverge — **confirmar por escrito**); retenção zero (ZDR) só por contrato e por organização. Se o provedor atual não oferecer, o dono quer alternativas **com custo antes de trocar** (o `09-…` já traz o comparativo; pela regra do dono, **não há motivo para trocar**).
+- **ALERTA 1 — padrão do código:** o provedor padrão para empresas novas é **NVIDIA** (`aiProvider:'nvidia'`, `server/db.js:13` — a auditoria citou `:11`, o `09-…` `:12`; a linha mudou entre versões — e `server/botkeys.js:41` também cai em `'nvidia'`), e a chave é **por oficina**: nada impede uma chave **gratuita do Gemini** (o nível gratuito usa o conteúdo para melhorar produtos, com revisão humana possível) ou o **API Trial da NVIDIA** (prototipação; termos não lidos) de receber nomes, placas, conversas de clientes. Isso contradiria a cláusula de "sem treino". **Pergunta ao dono (aberta, N1):** trocar o padrão do código e restringir os provedores permitidos (backlog do `09-…`, 4.4)?
+- **ALERTA 2 — revenda:** os Commercial Terms da Anthropic proíbem "revender os Services" sem aprovação (cl. D.4). O modelo "chave por oficina + KodeX repassa/cobra o consumo" é seguro se a **oficina for titular da conta e pagar a Anthropic diretamente** (cenário A); se a **KodeX** for titular e repassar (cenário B), pode haver revenda. **Recomendação:** cenário A, ou **autorização por escrito** da Anthropic. Decisão do dono: aberta (N2).
+- **Transferência internacional (pendência jurídica a validar):** a Anthropic processa nos EUA e/ou globalmente (sem região Brasil na API direta); o DPA tem cláusulas-padrão da UE/UK/Suíça e o texto lido **não cita LGPD nem as cláusulas-padrão da ANPD** (Res. CD/ANPD nº 19/2024). O advogado define o mecanismo do art. 33 da LGPD.
 
 ---
 
@@ -176,6 +185,23 @@ Legenda — **Status:** existe / falta / parcial. **Risco:** alto/médio/baixo. 
 | 8 | Página `/apresentacao` | **Existe; parcial** | Gerada só de dados da oficina e serviços (`server/presentation.js:1-29`); **sem** depoimentos/avaliações; **sem** CNPJ/razão social (não existem no sistema); logo só da KodeX; sem imagem gerada por IA no código; sem link de privacidade; promete "lembrete" que depende de `automations` (padrão `false`) (`server/db.js:13`) | **Baixo–médio** | P | Ver 6.8: identificar controlador, link da política, ajustar promessas, `noindex` opcional |
 | 9 | Acessibilidade | **Parcial** | `eslint-plugin-jsx-a11y` rebaixado a **aviso** (`eslint.config.js:7-18`); 38 avisos a11y hoje; sem teste automatizado de acessibilidade; contraste de texto OK nas telas públicas; bordas de campo abaixo de 3:1 em `/cadastro` | **Médio** | M | Ver 6.9 (lista); transformar regras críticas em erro; adicionar teste |
 | 10 | Analytics e embeds de terceiros | **Não encontrado (bom)** | Nenhum script/fonte/iframe externo (seção 4, S10); CSP bloqueia externos | **Baixo** | P | Declarar na política de cookies/privacidade; manter CSP |
+
+### 5.1 Status atual dos 10 itens (atualização de 13/12/2026)
+
+A tabela acima registra a **linha de base de 12/12/2026**. Estado em 13/12/2026, segundo o dono e o código (flag `LGPD_TOOLS` **desligada** até o dono mandar ligar — `server/lgpd.js:54`, `.env.example`):
+
+| # | Item | Status atual | Observação |
+|---|---|---|---|
+| 1 | Política de privacidade e termo do WhatsApp | **Rascunhos 01 e 02 revisados** (marcadores `[RAZAO_SOCIAL]`, `[CNPJ]`, `[CANAL_PRIVACIDADE]`, `[ENCARREGADO]`); páginas públicas de privacidade/termos/cookies **aprovadas, em implementação, atrás de flag, só publicadas após o advogado** (M10); termo do cliente final alinhado ao código — **aprovado, em implementação** (M11) | divergência de memória ainda existe no código até a entrega (`server/memory.js:60-62`) |
+| 2 | Termos de uso do SaaS | **Rascunho 03 revisado** (teste 7 dias × 2 meses decidido; reembolso proporcional com 7 dias do CDC a validar; carência de 30 dias; cláusula de risco do WhatsApp) | aceite no `/cadastro` (M1) **implementado atrás da flag, desligada** |
+| 3 | Cookies | **Rascunho 04 revisado**; página pública em implementação (atrás de flag) | sem banner (recomendação adotada, Q12) |
+| 4 | Consentimento | registro de consentimento versionado e imutável (M2) **implementado atrás da flag** (`server/lgpd-schema.js:7`); "não gravar cliente antes do aceite" (M8) **aprovado, em implementação** | hoje `server/whatsapp.js:46` ainda cria o cliente antes do aceite |
+| 5 | Direitos do titular | exportação/exclusão por titular, exportação/exclusão de empresa e solicitações (M3–M5) **implementados atrás da flag** (`server/lgpd.js:494-506`, `server/lgpd-master.js:204-256`) | desligada: continua manual |
+| 6 | Transparência da IA | aviso de IA no texto da Lara (M9) **aprovado, em implementação**; textos em `08-…` | |
+| 7 | Retenção e backup | retenção (M6) e trilha de acesso (M7) **implementadas atrás da flag**; backup cifrado e chave mestre fora do volume (M12) **aprovados, em implementação**; plano de incidente `06-…` revisado | prazos são **proposta** (12 meses / 5 anos / 30 dias de carência) |
+| 8 | `/apresentacao` | identificação do controlador e links (M10) **aprovados, em implementação**; razão social/CNPJ virão depois (`11-…`) | |
+| 9 | Acessibilidade | acessibilidade crítica (M13) **aprovada, em implementação** | |
+| 10 | Analytics e embeds | sem mudança — continua sem terceiros | |
 
 ---
 
@@ -341,11 +367,30 @@ Outros (menores): teste de 7 dias no código × "2 meses" na proposta; `Secure` 
 | **P2** | **M12 — Criptografia e backup** | backup cifrado (senha/KMS), `master.key` fora do volume de dados/backups, política de retenção de backup, backup automático com teste de restauração; criptografia de disco na VPS (infra) |
 | **P2** | **M13 — Acessibilidade e cookies** | regras `jsx-a11y` críticas como **erro**; corrigir os 38 avisos; teste automatizado (axe/pa11y) para `/cadastro`, `/apresentacao`, `/consent`, login; borda de campos ≥ 3:1; banner de cookies apenas se o advogado exigir |
 
+### 8.1 Status dos mecanismos (atualização de 13/12/2026)
+
+| Mecanismo | Status em 13/12/2026 |
+|---|---|
+| M1 — aceite no `/cadastro` | **implementado atrás da flag `LGPD_TOOLS` (desligada)**; textos do aceite ainda são marcadores de rascunho (`server/lgpd-texts.js`) |
+| M2 — registro de consentimento | **implementado atrás da flag** (`consents`, `server/lgpd-schema.js:7`: escopos atendimento, memória, pré-cadastro, marketing, termos, privacidade; hash e cópia do texto; IPv4 truncado a /24 e IPv6 a /48; sem user-agent — `server/lgpd.js:23-24`) |
+| M3 — exportação por titular | **implementado atrás da flag** (`GET /api/lgpd/customers/:id/export`, `server/lgpd.js:501`) |
+| M4 — exclusão/anonimização por titular | **implementado atrás da flag** (`POST /api/lgpd/customers/:id/erase`, `server/lgpd.js:506`; solicitações em `lgpd_requests`) |
+| M5 — exportação e exclusão de empresa | **implementado atrás da flag**, com carência (padrão 30 dias, mínimo 7 — `server/lgpd.js:20-22`) e registro imutável (`server/lgpd-master.js:204-256`, `server/lgpd-schema.js:20-22`) |
+| M6 — retenção/expurgo | **implementado atrás da flag** (mensagens, mídia, clientes inativos, auditoria técnica; mínimo 30 dias, máximo 3.650 — `server/lgpd.js:25-26`); **valores padrão são a proposta do dono, não são aplicados automaticamente** |
+| M7 — trilha de acesso ampliada | **implementado atrás da flag** (conforme o dono) |
+| M8 — não gravar cliente antes do aceite | **aprovado, em implementação** |
+| M9 — aviso de IA no texto da Lara | **aprovado, em implementação** |
+| M10 — páginas públicas e identificação do controlador | **aprovado, em implementação** (páginas atrás de flag; só publicar após revisão do advogado; variáveis em `11-…`) |
+| M11 — coerência termo × comportamento (memória, provedor configurado pela KodeX, sem treino conforme contrato) | **aprovado, em implementação** |
+| M12 — backup cifrado e chave mestre fora do volume | **aprovado, em implementação** |
+| M13 — acessibilidade crítica | **aprovado, em implementação** |
+| Flag `LGPD_TOOLS` (exportação, exclusão, retenção) | **desligada até o dono mandar ligar** |
+
 ---
 
 ## 9. Perguntas de decisão do dono (com recomendação)
 
-> Recomendações são **propostas de trabalho, sujeitas a advogado**. Onde pede prazo, **não** sugiro número: ele deve sair de política do negócio + obrigações legais da oficina (garantia/CDC, fiscal, prescrição), que o advogado precisa confirmar.
+> Recomendações são **propostas de trabalho, sujeitas a advogado**. **As respostas de 13/12/2026 estão na seção 9-A e o que segue aberto, na 9-B.** Onde pede prazo, **não** sugiro número: ele deve sair de política do negócio + obrigações legais da oficina (garantia/CDC, fiscal, prescrição), que o advogado precisa confirmar.
 
 | # | Pergunta | Opções | Recomendação |
 |---|---|---|---|
@@ -366,6 +411,58 @@ Outros (menores): teste de 7 dias no código × "2 meses" na proposta; `Secure` 
 | Q15 | **Papéis** (oficina controladora × KodeX operadora) e regime de pequeno porte | confirmar ou ajustar | Validar com advogado, sobretudo pelo fato de a KodeX escolher IA e hospedagem |
 | Q16 | **Identificação da KodeX e das oficinas** | razão social, CNPJ, endereço, e-mail | Coletar CNPJ/razão social das oficinas no onboarding (campo novo) e preencher os dados da KodeX nos rascunhos **[A DEFINIR]** |
 | Q17 | **Dados de menores e de terceiros em mídia** | proibir nos termos; orientar | Cláusula nos termos/aviso: não enviar dados sensíveis/de terceiros sem necessidade |
+
+---
+
+## 9-A. Respostas às 17 perguntas da auditoria (13/12/2026)
+
+> A tabela da seção 9 fica como foi feita (pergunta + recomendação). Abaixo, a resposta de cada uma. "**Decidido pelo dono em 13/12/2026**" = decisão do dono; "**recomendação da auditoria adotada**" = o dono não decidiu diferente, então vale a recomendação da seção 9 (sempre sujeita ao advogado). **Prazos e enquadramentos jurídicos abaixo são PROPOSTA a validar pelo advogado.** Respostas parciais indicam o que resta em aberto (ver 9-B).
+
+| # | Pergunta (seção 9) | Decisão / resposta | Origem |
+|---|---|---|---|
+| Q1 | Prazo de retenção de clientes, motos, OS/orçamentos/pagamentos | **Registros financeiros (cobranças, orçamentos/OS/pagamentos): 5 anos**; configurável por oficina. Fundamento (garantia/fiscal/prescrição): advogado confirma. **Resta:** prazo para clientes/motos sem atividade (9-B) | **Decidido pelo dono em 13/12/2026** (proposta); parcial |
+| Q2 | Retenção de conversas e mídia | **Conversas: 12 meses** (mensagens e mídia associada; o código tem prazos separados para mensagens e mídia, `retentionMessagesDays`/`retentionMediaDays` — `server/lgpd.js:27` — a mídia acompanha as conversas, **confirmar**); exportar na saída | **Decidido pelo dono em 13/12/2026** (proposta) |
+| Q3 | Provedor de IA: qual, contrato, onde processa, retém/treina | **Manter o atual (Anthropic/Claude em produção, segundo o dono)**; documentar DPA, retenção e **proibição de treino** na lista de suboperadores (`05-…` §6, `09-…`). Se o provedor não oferecer, alternativas com custo **antes** de trocar (já no `09-…`; pela regra do dono não há motivo para trocar). Alerta do padrão NVIDIA e da revenda: seção 4.2 | **Decidido pelo dono em 13/12/2026** |
+| Q4 | Encarregado (DPO) e canal do titular | **O próprio dono, Victor Vasconcelos (KodeX), por enquanto**, com **canal de privacidade dedicado** (`[CANAL_PRIVACIDADE]`, e-mail a criar); a oficina indica o seu. Regime simplificado de pequeno porte: advogado | **Decidido pelo dono em 13/12/2026** |
+| Q5 | Base legal por finalidade | atendimento/agenda/OS → execução de contrato ou procedimentos preliminares; memória individual e promoções → consentimento; segurança/auditoria → legítimo interesse; conta SaaS/cobrança → execução de contrato; guarda → obrigação legal (ver `07-…`) | **recomendação da auditoria adotada** (advogado confirma) |
+| Q6 | Texto de consentimento | **Separar**: (1) ciência do atendimento automatizado, (2) memória individual (opcional), (3) promoções (opcional); texto único versionado, igual em link e WhatsApp. O alinhamento do consentimento ao código (memória, provedor configurado pela KodeX, sem treino conforme contrato) está **aprovado e em implementação** | **recomendação da auditoria adotada**; alinhamento aprovado pelo dono em 13/12/2026 |
+| Q7 | Prazo de exclusão na saída e formato de exportação | **Exportação completa + carência de 30 dias e depois expurgo** (padrão do código `LGPD_ERASE_GRACE_DAYS`, mínimo 7 — `server/lgpd.js:20-22`), com registro/certificado de exclusão; formato: exportação completa (SQLite + JSON + mídia), como em M5. **Resta:** ciclo de expiração dos backups (9-B) | **Decidido pelo dono em 13/12/2026** (30 dias); formato: **recomendação da auditoria adotada**; parcial |
+| Q8 | Conhecimento geral da Lara: auto-aprovar ou revisão humana | **Revisão humana obrigatória para aprendizado que afete preço, regra ou fato comercial**; **preferência inocente do cliente pode ser aprovada automaticamente**. Código e termo **em ajuste** por outro agente (hoje ainda auto-aprova: `server/memory.js:60-62`); descrito em `01`, `02`, `03`, `05`, `07`, `08` | **Decidido pelo dono em 13/12/2026** |
+| Q9 | Reembolso, cancelamento e suspensão | **Reembolso proporcional, respeitados os 7 dias do direito de arrependimento do CDC (art. 49)** — ponto **a validar pelo advogado** (o art. 49 trata de contratação fora do estabelecimento comercial; aplicabilidade a contratante pessoa jurídica e contagem a partir do teste: advogado). **Resta:** hipóteses de suspensão/cancelamento, aviso prévio, multa e juros (9-B) | **Decidido pelo dono em 13/12/2026** (proposta); parcial |
+| Q10 | Teste gratuito: 7 dias ou 2 meses? o teste inclui WhatsApp? | **7 dias no cadastro aberto (self-service)**; **2 meses somente na proposta comercial assistida pela KodeX** — alinhado em `03-…` §3 e `01-…`; "2 meses" deixa de ser regra geral. **Resta:** se o teste inclui WhatsApp (9-B) | **Decidido pelo dono em 13/12/2026**; parcial |
+| Q11 | Logs (aplicação, Docker, Caddy, auditoria) | sem resposta do dono — ver 9-B | — |
+| Q12 | Aviso de cookies | **Só política pública; banner somente se o advogado exigir** (`04-…`) | **recomendação da auditoria adotada** |
+| Q13 | Domínio e infraestrutura (DuckDNS, Gmail como remetente, datacenter) | sem resposta do dono — ver 9-B | — |
+| Q14 | WhatsApp: manter `whatsapp-web.js` ou migrar para API oficial | **Segue no curto prazo, com o risco explícito no contrato** (cláusula nova em `03-…` §8 e `05-…` §8: banimento/instabilidade, sem garantia de disponibilidade, responsabilidade, plano de migração); plano de migração separado em `10-…` (sem implementar). **Resta:** quando migrar (9-B) | **Decidido pelo dono em 13/12/2026**; parcial |
+| Q15 | Papéis (oficina controladora × KodeX operadora) e regime de pequeno porte | sem resposta definitiva: os rascunhos **adotam a proposta** (oficina controladora; KodeX operadora e controladora da conta), mas a confirmação é do advogado — ver 9-B | — |
+| Q16 | Identificação da KodeX e das oficinas | **Razão social e CNPJ da KodeX virão depois: marcadores `[RAZAO_SOCIAL]` e `[CNPJ]`** em todos os pontos (lista em `11-…`); **oficinas:** coletar razão social/CNPJ no onboarding (campo novo) | **Decidido pelo dono em 13/12/2026** (marcadores); oficinas: **recomendação da auditoria adotada** |
+| Q17 | Dados de menores e de terceiros em mídia | **Cláusula nos termos/aviso: não enviar dado sensível/de terceiros sem necessidade** (`03-…` §9; `02-…` §2); menores: `01-…` §12 segue `[A DEFINIR com advogado]` | **recomendação da auditoria adotada** |
+
+## 9-B. Perguntas que continuam abertas
+
+> Somente o que segue **sem resposta** do dono (ou depende do advogado). Cada item traz a recomendação.
+
+**Da auditoria (seção 9):**
+
+| # | O que falta decidir | Recomendação |
+|---|---|---|
+| Q1 (resto) | Prazo para **clientes e motos sem atividade** (sem serviço ativo) | Prazo **menor** que o dos registros financeiros, configurável por oficina e com modo simulação antes de ligar (o código já tem `retentionInactiveCustomersDays`, mínimo 30 dias — `server/lgpd.js:26-27,41`); número a validar com o advogado |
+| Q7 (resto) | **Ciclo de expiração dos backups** (ex.: backups manuais da VPS e backups cifrados) | Ciclo fixo e informado no DPA, de modo que dado expurgado saia dos backups em prazo conhecido; backups cifrados e com validade finita; definir o número junto com a política de backup e o advogado; documentar o procedimento de reaplicar exclusões após restaurar (`server/lgpd.js:15-18`) |
+| Q9 (resto) | **Hipóteses de suspensão e cancelamento, aviso prévio, multa/juros/reajuste** (`03-…` §4–5) | Regras simples e explícitas; suspensão por inadimplência e por risco de segurança com aviso; sem multa de rescisão no teste; advogado redige |
+| Q10 (resto) | O **teste inclui o módulo WhatsApp?** (o plano de teste padrão não inclui — `server/plans.js:82`) | Teste de 7 dias **sem** WhatsApp (como no código); WhatsApp só na proposta assistida de 2 meses, **com a cláusula de risco já aceita** (`03-…` §8) e orientação sobre o número a usar |
+| Q11 | **Logs**: IP/user-agent, retenção de logs e rotação do Docker; Marco Civil | Registrar IP/UA do ator **só onde necessário** (login, exportação, backup, acesso a conversa); prazo de log **a definir com o advogado** (Marco Civil); configurar rotação do Docker |
+| Q13 | **Domínio e infraestrutura**: manter DuckDNS e Gmail como remetente? onde fica o datacenter? | Domínio próprio da KodeX e e-mail transacional com DPA **antes de vender**; confirmar o país do datacenter da HostGator (`[A CONFIRMAR]`); o doc. 10 também precisa de domínio HTTPS definitivo para o webhook da API oficial |
+| Q14 (resto) | **Quando migrar** para a API oficial (gatilho e prazo) e as 12 perguntas do `10-…` §11 (tipo de parceiro, quem paga a Meta, número/coexistência, mensagens proativas essenciais…) | Executar a **Fase 0** do `10-…` (respostas do dono + confirmação escrita sobre "AI Provider"); migrar oficina a oficina, com **piloto de número novo**; o gatilho sugerido é o primeiro banimento reiterado **ou** a primeira oficina que exigir canal oficial |
+| Q15 | **Papéis** (oficina controladora × KodeX operadora) e regime de pequeno porte | Manter a proposta nos rascunhos e **validar com o advogado**, sobretudo porque a KodeX escolhe e configura a IA e a hospedagem (isso pode afastar o enquadramento de "operadora pura") |
+
+**Novas (surgidas depois da auditoria, ainda sem resposta):**
+
+| # | Pergunta | Recomendação |
+|---|---|---|
+| N1 | **Trocar o padrão do código** de NVIDIA para o provedor homologado e restringir a lista de provedores/chaves permitidos? (alerta 1, seção 4.2) | **Sim**: trocar o padrão e bloquear Gemini gratuito e NVIDIA Trial para dados de clientes (backlog do `09-…`, 4.4); até lá, conferir no Painel mestre o provedor de **cada** oficina |
+| N2 | **Titularidade da conta Anthropic**: oficina como titular e pagadora direta (cenário A) ou KodeX repassando (cenário B)? (alerta 2) | **Cenário A**, ou **autorização escrita** da Anthropic (cl. D.4 dos Commercial Terms); cobrar da oficina serviço de gestão, não o consumo |
+| N3 | **Pendências com a Anthropic** (6 perguntas do `09-…` 4.2): retenção por escrito, ZDR, cláusulas-padrão da ANPD, suboperadores, aviso de incidente | Enviar as 6 perguntas ao comercial/privacidade da Anthropic e arquivar as respostas; o advogado decide o mecanismo de transferência |
+| N4 | **Número e coexistência do WhatsApp**: os números das oficinas estão no WhatsApp comum ou no WhatsApp Business app? (`10-…` §11, pergunta 4) | Levantar por oficina; no piloto da API oficial, usar **número novo**; comunicar a perda de recursos da coexistência (listas de transmissão etc.) |
 
 ---
 

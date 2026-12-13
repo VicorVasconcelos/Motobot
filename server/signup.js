@@ -35,8 +35,11 @@ const THEME_HASH=createHash('sha256').update(THEME_SCRIPT).digest('base64');
 
 export const signupHeaders={'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${THEME_HASH}'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'};
 
-export function renderSignup({error='',values={},trialDays=7,env=process.env,terms}={}){
+export function renderSignup({error='',values={},trialDays=7,env=process.env,terms,legalLinks=[]}={}){
   const c=kodexContact(env);
+  // Legal links (flag LGPD_PUBLIC_PAGES, only for approved pages): nothing is added to the page while there are none.
+  const legalFooter=legalLinks.length?`<footer class="legal"><nav aria-label="Documentos legais"><ul>${legalLinks.map(link=>`<li><a href="${esc(link.href)}">${esc(link.label)}</a></li>`).join('')}</ul></nav></footer>`:'';
+  const legalCss=legalLinks.length?'.legal{margin-top:18px;text-align:center}.legal ul{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;list-style:none;margin:0;padding:0;font-size:.92rem}':'';
   return `<!doctype html><html lang="pt-BR" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Criar conta — MotoBot</title><script>${THEME_SCRIPT}</script><style>
 :root{--bg:#1E2226;--panel:#262B30;--line:#343A40;--input:#1B1F23;--input-line:#383E45;--text:#F2F4F7;--text-2:#9BA3AE;--lime:#76D600;--on-lime:#121518;--glow:0 0 14px rgba(118,214,0,.25);color-scheme:dark}
 :root[data-theme="light"]{--bg:#F3F5F7;--panel:#FFFFFF;--line:#DDE2E8;--input:#FFFFFF;--input-line:#C4CCD5;--text:#14181C;--text-2:#47525D;--lime:#346F00;--on-lime:#FFFFFF;--glow:none;color-scheme:light}
@@ -47,7 +50,7 @@ input{width:100%;padding:12px;border-radius:10px;border:1px solid var(--input-li
 small{color:var(--text-2);display:block;margin-top:4px}button.cta{width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px;background:var(--lime);color:var(--on-lime);font:inherit;font-weight:700;cursor:pointer;box-shadow:var(--glow)}
 #theme-toggle{position:absolute;top:22px;right:18px;width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--text);font-size:18px;cursor:pointer}
 .err{background:rgba(255,90,90,.12);border:1px solid rgba(255,90,90,.5);border-radius:10px;padding:10px 12px;color:var(--text);margin-bottom:6px}
-.hp{position:absolute;left:-9999px;height:0;overflow:hidden}.contact{text-align:center;margin-top:22px;font-size:.92rem}a{color:var(--lime)}
+.hp{position:absolute;left:-9999px;height:0;overflow:hidden}.contact{text-align:center;margin-top:22px;font-size:.92rem}a{color:var(--lime)}${legalCss}
 </style></head><body><main>
 <button type="button" id="theme-toggle" aria-label="Acender a luz (tema claro)" title="Acender a luz (tema claro)">&#9728;</button>
 <header><img src="/logo-kodex.png" alt="" width="72" height="66"><h1>Crie sua conta no MotoBot</h1><p>${esc(trialDays)} dias de teste gratuito, sem cartão. Atendimento, agenda e histórico de cada moto no mesmo lugar.</p></header>
@@ -59,6 +62,6 @@ small{color:var(--text-2);display:block;margin-top:4px}button.cta{width:100%;mar
 <label for="acceptTerms" style="display:flex;gap:8px;align-items:flex-start;font-weight:400"><input id="acceptTerms" name="acceptTerms" type="checkbox" value="true" required style="width:auto;margin-top:5px"><span>${esc(terms.label)}</span></label><input type="hidden" name="termsVersion" value="${esc(terms.version)}">`:''}
 <div class="hp" aria-hidden="true"><label for="website">Não preencha</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
 <button type="submit" class="cta">Criar minha conta</button></form>
-<p class="contact">Precisa de algo personalizado para o seu negócio? Fale com a KodeX:<br><a href="${esc(c.whatsapp)}" rel="noopener">${esc(c.phone)}</a> · <a href="${esc(c.instagram)}" rel="noopener">@kodexsoftwarehouse</a></p>
+<p class="contact">Precisa de algo personalizado para o seu negócio? Fale com a KodeX:<br><a href="${esc(c.whatsapp)}" rel="noopener">${esc(c.phone)}</a> · <a href="${esc(c.instagram)}" rel="noopener">@kodexsoftwarehouse</a></p>${legalFooter}
 </main></body></html>`;
 }
