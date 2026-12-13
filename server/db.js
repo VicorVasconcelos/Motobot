@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProfile } from './segments.js';
 import { LGPD_SCHEMA } from './lgpd-schema.js';
+import { ensureFlowSchema, holdMinutesOf } from './flow-schema.js';
 
 export const id = () => randomUUID();
 export const now = () => new Date().toISOString();
@@ -11,7 +12,7 @@ export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', addr
   opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6], businessHours: null, closedDates: [],
   autoReply: false, replyScope: 'test', testPhone: '', demoWhatsApp: false, demoCustomerId: '', aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
   business: { segment: 'oficina' },
-  personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false, stockCheckTimeoutMinutes: 30 });
+  personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false, stockCheckTimeoutMinutes: 30, stockHoldMinutes: 120 });
 
 export function createStore(directory) {
   const dir = path.resolve(directory);
@@ -78,5 +79,7 @@ export function createStore(directory) {
     for (const row of [['mechanics','Bancadas de manutenção',2],['wash','Lavagem',1],['reception','Recepção / diagnóstico',1]]) run('INSERT INTO resources VALUES(?,?,?)',...row);
     for (const row of [['oil','Troca de óleo',60,8000,'mechanics',1],['review','Revisão',120,45000,'mechanics',1],['maintenance','Manutenção simples',60,15000,'mechanics',1],['complex','Manutenção complexa',180,35000,'mechanics',1],['wash','Lavagem',30,4500,'wash',0],['estimate','Avaliação para orçamento',30,8000,'reception',0],['tires','Troca de pneus',60,9000,'mechanics',1]]) run('INSERT INTO services(id,name,duration,price,resource_id,requires_stock_check) VALUES(?,?,?,?,?,?)',...row);
   });
+  // The service flow (stock-check requests and their provisional holds) is read by core.slots/core.book, so its schema exists on every store.
+  ensureFlowSchema(db, { holdMinutes: () => holdMinutesOf(settings()) });
   return {dir,db,one,all,run,transaction,settings,saveSettings,publicSettings,audit,encrypt,decrypt,setupToken:()=>fs.readFileSync(setupFile,'utf8').trim()};
 }

@@ -23,6 +23,7 @@
   --warn:#F5B942;
   --danger:#FF7A7A;
   --info:#8FB8E8;
+  --hold-bg:#2E2A22;
   color-scheme:dark;
   color:var(--text);
   background:var(--bg-base);
@@ -306,6 +307,26 @@ dialog>header{border-bottom-color:var(--line-surface)}
 .agenda-card .mono{color:var(--lime);font-size:12px}
 .agenda-card strong{font-size:13px}
 .agenda-card .row-actions{margin-top:6px}
+/* Provisional holds (virtual reservation while the team checks the stock): dashed border, clock icon and text, never colour alone. Not an appointment: no edit/cancel/drag. */
+.agenda-card.agenda-hold{border:2px dashed var(--warn);background:var(--hold-bg)}
+.agenda-hold>*{min-width:0;overflow-wrap:anywhere}
+.hold-badge{display:inline-flex;align-items:flex-start;gap:6px;width:fit-content;max-width:100%;padding:3px 10px;border:1px solid var(--warn);border-radius:999px;color:var(--warn);font-size:12px;font-weight:800;line-height:1.4}
+.hold-badge svg,.hold-wait svg,.flow-hold svg{flex:none;margin-top:2px}
+.hold-wait{display:flex;align-items:flex-start;gap:6px;color:var(--text-2);font-size:12px;line-height:1.4}
+.agenda-hold .hold-code{color:var(--text);font-size:12px;font-weight:700}
+.hold-column>header h2{display:flex;align-items:center;gap:6px}
+.table-scroll tr.hold-row>td{background:var(--hold-bg)}
+.table-scroll tr.hold-row>td:first-child{border-left:3px dashed var(--warn)}
+.hold-summary{display:flex;align-items:flex-start;gap:8px;margin:12px 0 0;color:var(--text-2);font-size:13px;line-height:1.4}
+.hold-summary svg{flex:none;margin-top:2px;color:var(--warn)}
+.agenda-count .hold-count{color:var(--warn);font-weight:700}
+/* The request on the service flow list: the reserved time, the freed time and the automatic confirmation say it in words and with an icon. */
+.flow-hold{display:flex;align-items:flex-start;gap:6px;font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.flow-hold-active{color:var(--warn)}
+.flow-hold-converted{color:var(--lime)}
+.flow-hold-expired,.flow-hold-released{color:var(--text-2)}
+.table-scroll tr.flow-focus>td{background:var(--bg-hover)}
+.table-scroll tr.flow-focus{outline:2px solid var(--lime);outline-offset:-2px}
 
 /* ---------- Settings tabs ---------- */
 .settings-tabs{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 20px;border-bottom:1px solid var(--line-chrome)}
@@ -406,6 +427,7 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
   --warn:#8A5A00;
   --danger:#B42323;
   --info:#1F5F9E;
+  --hold-bg:#FFF6E0;
   color-scheme:light;
 }
 :root[data-theme="light"] ::selection{background:rgba(63,138,0,.25);color:#14181C}

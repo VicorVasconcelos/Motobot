@@ -42,6 +42,23 @@ test('the stock check and every service flow step have their own plain label, an
   assert.equal(auditDetail('settings_saved','reminderHours,stockCheckTimeoutMinutes'),'Campos alterados: Aviso antes do agendamento, Prazo da conferência de estoque');
 });
 
+test('the provisional hold has a plain label for every code the server writes, under one prefix rule',async()=>{
+  const {HOLD_AUDIT_CODES}=await import('../server/booking-hold.js');
+  const expected={
+    service_hold_created:'Horário reservado provisoriamente',
+    service_hold_expired:'Reserva do horário vencida',
+    service_hold_confirmed:'Lara confirmou o agendamento após a conferência',
+    service_hold_released:'Reserva liberada',
+    service_hold_slot_lost:'Horário não estava mais disponível na liberação'
+  };
+  assert.deepEqual([...HOLD_AUDIT_CODES].sort(),Object.keys(expected).sort(),'o servidor passou a gravar outro código de reserva: dê um rótulo a ele');
+  for(const [code,label] of Object.entries(expected))assert.equal(auditLabel(code),label,code);
+  assert.notEqual(auditLabel('service_hold_novo'),'Evento do sistema','um código novo com o prefixo continua legível');
+  assert.equal(auditLabel('service_hold'),'Evento do sistema','sem o sublinhado final não é uma reserva');
+  assert.equal(auditDetail('settings_saved','stockHoldMinutes'),'Campos alterados: Prazo de reserva do horário');
+  assert.equal(auditDetail('settings_saved','stockCheckTimeoutMinutes,stockHoldMinutes'),'Campos alterados: Prazo da conferência de estoque, Prazo de reserva do horário');
+});
+
 test('the hours and closed-dates events keep the plain label and show the readable change, never an identifier',()=>{
   assert.equal(auditLabel('settings_saved'),'Configurações salvas');
   // The server writes these prefixes in `entity` of settings_saved; the trail reads them as they are.

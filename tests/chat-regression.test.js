@@ -448,7 +448,10 @@ test('replay of the exported chat: no step leaks an error and the booking contex
   assert.match((await step('pular'))[0],/Confira seu pré-cadastro/);
   const [done]=await step('confirmar');
   assert.match(done,/Pré-cadastro de Carlos salvo!/);
-  assert.match(done,/A equipe vai conferir pessoalmente o estoque/);
+  assert.match(done,/Confira: Troca de óleo[\s\S]*11:00/,'ordem aprovada: com o horário já informado, a Lara mostra o resumo para o CONFIRMAR');
+  assert.equal(w.store.all("SELECT id FROM service_flows").length,0,'a conferência só é pedida depois do CONFIRMAR do resumo');
+  const [held]=await step('confirmar');
+  assert.match(held,/A equipe vai conferir pessoalmente o estoque/);
 
   const flow=w.store.one("SELECT service_id,requested_day,requested_time FROM service_flows ORDER BY rowid DESC LIMIT 1");
   assert.deepEqual({...flow},{service_id:'oil',requested_day:day,requested_time:'11:00'});

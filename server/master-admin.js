@@ -15,7 +15,7 @@ import {enabled as lgpdEnabled,RETENTION_FIELDS,retentionView} from './lgpd.js';
 
 const USER_ROLES=['admin','manager','attendant','mechanic','stock'];
 const COMPANY_KEYS=['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays'];
-const MASTER_KEYS=['welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business','stockCheckTimeoutMinutes'];
+const MASTER_KEYS=['welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business','stockCheckTimeoutMinutes','stockHoldMinutes'];
 // AI configuration is edited on the company's main bot (PATCH /workshops/:id/bots/:botId), never through the settings route.
 const AI_KEYS=['aiEnabled','aiProvider','aiKey','hasApiKey','aiModel','personality','autoReply','replyScope','testPhone'];
 
@@ -30,8 +30,10 @@ const settingFields={
   opening:z.number().int().min(0).max(1410),closing:z.number().int().min(30).max(1440),lunchStart:z.number().int().min(0).max(1440),lunchEnd:z.number().int().min(0).max(1440),
   workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7),demoWhatsApp:z.boolean(),demoCustomerId:z.string().max(100),
   reminderHours:z.number().int().min(1).max(72),followupDays:z.number().int().min(1).max(30),automations:z.boolean(),business:businessInputSchema,
-  // Minutes the customer may wait for the human stock check before Lara tells them the deadline passed (per company, master panel only).
+  // Minutes after which the human stock check raises an ALERT TO THE TEAM (urgent notice and audit record; the customer is not told) (per company, master panel only).
   stockCheckTimeoutMinutes:z.number().int().min(5).max(1440),
+  // Minutes a time stays provisionally reserved for a request waiting for the stock check; when it passes Lara frees the time and warns the customer (per company, master panel only).
+  stockHoldMinutes:z.number().int().min(30).max(1440),
   // Per-weekday hours and closed dates: validated by business-hours.js (the same rules as the workshop screen).
   businessHours:z.unknown(),closedDates:z.unknown()
 };

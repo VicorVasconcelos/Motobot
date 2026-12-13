@@ -3,7 +3,7 @@ import {AlertCircle} from 'lucide-react';
 import {Button,Field,Form,Option} from './components';
 import BusinessHoursFields,{OpenNow} from './BusinessHours';
 import {hoursChanged,hoursForm,hoursPayload,problemLines,validateHours} from './companyForm';
-import {STOCK_TIMEOUT_DEFAULT,STOCK_TIMEOUT_HINT,STOCK_TIMEOUT_MAX,STOCK_TIMEOUT_MIN,validateStockTimeout} from './stockCheck';
+import {STOCK_HOLD_DEFAULT,STOCK_HOLD_HINT,STOCK_HOLD_MAX,STOCK_HOLD_MIN,STOCK_TIMEOUT_DEFAULT,STOCK_TIMEOUT_HINT,STOCK_TIMEOUT_MAX,STOCK_TIMEOUT_MIN,validateStockHold,validateStockTimeout} from './stockCheck';
 
 export const MODULE_LABELS={inbox:'Atendimento',agenda:'Agenda',workshop:'Orçamentos e serviços',stock:'Estoque',maintenance:'Trocas de óleo',campaigns:'Campanhas',insights:'Oportunidades',ai:'Inteligência artificial',whatsapp:'WhatsApp',export:'Exportação'};
 export const KIND_LABELS={setup:'Adesão',monthly:'Mensalidade',extra:'Extra'};
@@ -72,7 +72,7 @@ export function PlanForm({data,plan,onSubmit}){
 }
 
 // ---------- Company configuration (master panel) ----------
-const SETTING_KEYS=['name','phone','address','welcome','reminderHours','followupDays','automations','stockCheckTimeoutMinutes'];
+const SETTING_KEYS=['name','phone','address','welcome','reminderHours','followupDays','automations','stockCheckTimeoutMinutes','stockHoldMinutes'];
 const BUSINESS_KEYS=['segment','assistantName','desiredImprovements'];
 const clean=value=>typeof value==='string'?value.trim():value;
 const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -84,6 +84,7 @@ function settingValues(settings){
     hours:hoursForm(settings,{today:today()}),
     reminderHours:settings.reminderHours,followupDays:settings.followupDays,automations:!!settings.automations,
     stockCheckTimeoutMinutes:settings.stockCheckTimeoutMinutes??STOCK_TIMEOUT_DEFAULT,
+    stockHoldMinutes:settings.stockHoldMinutes??STOCK_HOLD_DEFAULT,
     segment:business.segment||settings.profile?.segment||'oficina',assistantName:business.assistantName??'',desiredImprovements:business.desiredImprovements??''
   };
 }
@@ -111,6 +112,8 @@ export function SettingsForm({settings,segments,onSubmit}){
     const patch=settingsPatch(before,v);
     // The stock check deadline is checked only when it changed (and is sent only then): a saved value never blocks other edits.
     if(Object.hasOwn(patch,'stockCheckTimeoutMinutes')){const problem=validateStockTimeout(patch.stockCheckTimeoutMinutes);if(problem)throw Error(problem);}
+    // Same for the reservation time of the hold: checked and sent only when it changed.
+    if(Object.hasOwn(patch,'stockHoldMinutes')){const problem=validateStockHold(patch.stockHoldMinutes);if(problem)throw Error(problem);}
     // The hours are checked only when the week or the closed dates were edited, so a saved schedule never blocks changing only the name.
     if(hoursChanged(patch)){
       const problems=validateHours(v.hours,{today:today()});
@@ -139,6 +142,7 @@ export function SettingsForm({settings,segments,onSubmit}){
         <Field label="Lembrar o agendamento com antecedência (horas)" hint="De 1 a 72 horas."><input type="number" min={1} max={72} step={1} value={v.reminderHours} onChange={number('reminderHours')} required/></Field>
         <Field label="Acompanhamento depois da entrega (dias)" hint="De 1 a 30 dias."><input type="number" min={1} max={30} step={1} value={v.followupDays} onChange={number('followupDays')} required/></Field>
         <Field label="Prazo da conferência de estoque (minutos)" hint={`De ${STOCK_TIMEOUT_MIN} a ${STOCK_TIMEOUT_MAX} minutos (padrão ${STOCK_TIMEOUT_DEFAULT}). ${STOCK_TIMEOUT_HINT}`}><input type="number" min={STOCK_TIMEOUT_MIN} max={STOCK_TIMEOUT_MAX} step={1} value={v.stockCheckTimeoutMinutes} onChange={number('stockCheckTimeoutMinutes')} required/></Field>
+        <Field label="Prazo de reserva do horário (minutos)" hint={`De ${STOCK_HOLD_MIN} a ${STOCK_HOLD_MAX} minutos (padrão ${STOCK_HOLD_DEFAULT}). ${STOCK_HOLD_HINT}`}><input type="number" min={STOCK_HOLD_MIN} max={STOCK_HOLD_MAX} step={1} value={v.stockHoldMinutes} onChange={number('stockHoldMinutes')} required/></Field>
       </div>
     </fieldset>
     <fieldset className="form-section"><legend>Segmento e assistente</legend>

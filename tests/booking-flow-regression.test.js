@@ -119,21 +119,27 @@ test('1) natural-language booking: request → motorcycle chosen by NUMBER → t
 
   const picked=await say(w,c,'2');
   assert.doesNotMatch(picked.text,/Qual moto deseja atender\?|Descreva o problema|Qual manutenção|orçamento/i,'o 2 é a moto, não a opção 2 do menu');
-  assert.match(picked.text,/equipe vai conferir[\s\S]*Troca de óleo/);
-  const flow=w.bot.serviceFlow.current(conversationOf(w,c));
-  assert.equal(flow.service_id,'oil');
-  assert.equal(flow.vehicle_id,cg.id,'a moto 2 da lista da Lara');
+  assert.match(picked.text,/Troca de óleo[\s\S]*Para qual data/,'ordem aprovada: depois da moto a Lara pergunta a data (a conferência só é pedida depois do CONFIRMAR)');
+  assert.equal(stateOf(w,c).serviceId,'oil');
+  assert.equal(stateOf(w,c).vehicleId,cg.id,'a moto 2 da lista da Lara');
+  assert.equal(flowsOf(w).length,0,'nenhum pedido de conferência antes do CONFIRMAR do horário');
   assert.equal(w.store.one('SELECT COUNT(*) n FROM quotes').n,0,'nenhum orçamento não pedido');
   assert.ok(w.contexts.some(question=>question?.options?.length===2),'a IA recebe a pergunta pendente no contexto');
 
-  // The attendant releases the review; Lara resumes the booking (the release flow of src/ServiceFlow.jsx → /api/service-flow/:id/review).
-  w.bot.serviceFlow.review(flow.id,{result:'available',notes:'Peças conferidas e disponíveis.'},'attendant');
   const slots=await say(w,c,MONDAY);
   assert.match(slots.text,new RegExp(`Horários disponíveis em ${MONDAY}[\\s\\S]*16:30`));
   const time=await say(w,c,'as 16:30');
   assert.match(time.text,/Confira: Troca de óleo[\s\S]*Honda CG 160[\s\S]*14\/12\/2026 às 16:30/);
-  const done=await say(w,c,'confirmar.');
-  assert.match(done.text,/Agendamento AG-[A-Z0-9]{8} confirmado![^\n]*\n14\/12\/2026 às 16:30/);
+  const held=await say(w,c,'confirmar.');
+  assert.match(held.text,/equipe vai conferir[\s\S]*Troca de óleo/);
+  const flow=w.bot.serviceFlow.current(conversationOf(w,c));
+  assert.equal(flow.service_id,'oil');
+  assert.equal(flow.vehicle_id,cg.id,'a moto 2 da lista da Lara');
+  assert.equal(w.store.one("SELECT COUNT(*) n FROM appointments WHERE status='confirmed'").n,0,'o horário está só reservado (hold), não agendado');
+
+  // The attendant releases the review (the release flow of src/ServiceFlow.jsx → /api/service-flow/:id/review); Lara confirms by herself.
+  const released=w.bot.serviceFlow.review(flow.id,{result:'available',notes:'Peças conferidas e disponíveis.'},'attendant');
+  assert.match(released.reply,/Agendamento AG-[A-Z0-9]{8} confirmado![^\n]*\n14\/12\/2026 às 16:30/);
   assert.equal(w.store.one("SELECT COUNT(*) n FROM appointments WHERE status='confirmed'").n,1);
 });
 
@@ -200,9 +206,15 @@ test('4) a wash needs no stock check by default: the menu choice goes straight t
 test('4b) the same wash with the stock check turned ON for it still waits for the attendant (the flag is what decides)',async t=>{
   const w=world(t,{services:{wash:true}}),{c}=demoCustomer(w);
   await say(w,c,'5');
-  const blocked=await say(w,c,'1');
+  const asked=await say(w,c,'1');
+  assert.match(asked.text,/Para qual data/);
+  assert.equal(flowsOf(w).length,0,'o pedido de conferência só nasce depois do CONFIRMAR do horário');
+  await say(w,c,MONDAY);
+  await say(w,c,'as 14:00');
+  const blocked=await say(w,c,'CONFIRMAR');
   assert.match(blocked.text,/equipe vai conferir[\s\S]*Lavagem/);
   assert.equal(flowsOf(w,'stock_pending').length,1);
+  assert.equal(w.store.one('SELECT COUNT(*) n FROM appointments').n,0,'nada é agendado antes da liberação');
 });
 
 // ---------------------------------------------------------------- 5) stock check ON: the pending state does not trap the customer
@@ -231,45 +243,75 @@ test('5a-2) natural cancellation leaves any step, not only the stock review (ser
   assert.equal(w.store.one('SELECT COUNT(*) n FROM appointments').n,0);
 });
 
-test('5b) a second booking request during the wait explains the pending one and offers clear options, without looping the wait message',async t=>{
-  const w=world(t,{plan:scriptedPlan}),ctx=demoCustomer(w),{c}=ctx;
+test('5b) a THIRD booking request during the wait (two requests already pending) explains the pending ones with their codes and offers clear options, without looping the wait message',async t=>{
+  const thirdRequest=(world,conversation,text)=>/revis[ãa]o/i.test(text)?{action:'service_request',serviceId:'review',vehicleId:world.store.one('SELECT id FROM vehicles WHERE customer_id=? ORDER BY rowid DESC',conversation.customer_id).id}:scriptedPlan(world,conversation,text);
+  const w=world(t,{plan:thirdRequest}),ctx=demoCustomer(w),{c}=ctx;
   pendingReview(w,ctx);
+  pendingReview(w,ctx,'tires');
   advance(t,MINUTE);
-  const offer=await say(w,c,'quero agendar também uma lavagem para segunda-feira');
+  const offer=await say(w,c,'quero agendar também uma revisão para segunda-feira');
   assert.doesNotMatch(offer.text,WAIT_FULL,'não é só a mensagem de espera');
-  assert.match(offer.text,/já tem[\s\S]*Troca de óleo[\s\S]*aguardando/i);
+  assert.match(offer.text,/já tem[\s\S]*aguardando[\s\S]*Troca de óleo[\s\S]*Troca de pneus/i);
+  assert.match(offer.text,/PD-[A-Z0-9]{8}[\s\S]*PD-[A-Z0-9]{8}/,'cada pedido aparece com o seu código');
   assert.match(offer.text,/AGUARDAR/);
   assert.match(offer.text,/CANCELAR/);
   assert.match(offer.text,/ATENDENTE/);
-  assert.equal(flowsOf(w,'stock_pending').length,1,'o pedido pendente não é fechado em silêncio');
-  assert.equal(flowsOf(w).length,1,'e nenhum segundo pedido foi aberto');
+  assert.equal(flowsOf(w,'stock_pending').length,2,'os pedidos pendentes não são fechados em silêncio');
+  assert.equal(flowsOf(w).length,2,'e nenhum terceiro pedido foi aberto');
 
-  const again=await say(w,c,'quero agendar também uma lavagem para segunda-feira');
+  const again=await say(w,c,'quero agendar também uma revisão para segunda-feira');
   assert.doesNotMatch(again.text,WAIT_FULL);
   assert.match(again.text,/AGUARDAR[\s\S]*CANCELAR[\s\S]*ATENDENTE/);
 
   const wait=await say(w,c,'AGUARDAR');
   assert.match(wait.text,/Combinado|sigo aguardando/i);
+  assert.equal(flowsOf(w,'stock_pending').length,2);
+  const which=await say(w,c,'cancelar');
+  assert.match(which.text,/qual/i,'com dois pedidos pendentes o CANCELAR sozinho pergunta qual');
+  assert.equal(flowsOf(w,'stock_pending').length,2,'nada é encerrado antes de o cliente escolher');
+  const cancel=await say(w,c,'1');
+  assert.match(cancel.text,/encerrad|cancelad/i);
   assert.equal(flowsOf(w,'stock_pending').length,1);
-  const cancel=await say(w,c,'cancelar');
-  assert.match(cancel.text,/encerrad/i);
-  assert.equal(flowsOf(w,'stock_pending').length,0);
-  assert.equal(flowsOf(w).length,1,'a lavagem nunca virou pedido paralelo');
+  assert.equal(flowsOf(w).length,2,'a revisão nunca virou pedido paralelo');
 });
 
-test('5b-2) the second request through the menu (numbers and keywords) gets the same options instead of replacing the pending request',async t=>{
+test('5b-1) a second booking request during the wait (one request pending) is NOT blocked: a different service proceeds and the pending request is never closed or replaced',async t=>{
+  const w=world(t,{plan:scriptedPlan}),ctx=demoCustomer(w),{c}=ctx;
+  pendingReview(w,ctx);
+  advance(t,MINUTE);
+  const proceed=await say(w,c,'quero agendar também uma lavagem para segunda-feira');
+  assert.doesNotMatch(proceed.text,WAIT_FULL,'não é só a mensagem de espera');
+  assert.doesNotMatch(proceed.text,/escolha como prosseguir|AGUARDAR/,'a lavagem não depende da conferência do óleo');
+  assert.equal(flowsOf(w,'stock_pending').length,1,'o pedido pendente não é fechado em silêncio');
+  assert.equal(flowsOf(w).length,1,'e a lavagem não vira pedido de conferência');
+});
+
+test('5b-2) a new booking started through the menu (numbers and keywords) while one request waits proceeds normally and never replaces the pending request; with two pending a third check-service request gets the options',async t=>{
   const w=world(t),ctx=demoCustomer(w),{c}=ctx;
   pendingReview(w,ctx);
-  for(const text of ['5','lavagem','agendar']){
-    const offer=await say(w,c,text);
-    assert.match(offer.text,/AGUARDAR[\s\S]*CANCELAR[\s\S]*ATENDENTE/,text);
-    assert.equal(flowsOf(w,'stock_pending').length,1,text);
+  for(const [text,next] of [['5',/Qual moto deseja atender\?/],['lavagem',/Qual moto deseja atender\?/],['agendar',/Qual serviço deseja agendar\?/]]){
+    setState(w,c,{});
+    const answer=await say(w,c,text);
+    assert.match(answer.text,next,text);
+    assert.doesNotMatch(answer.text,/AGUARDAR/,text);
+    assert.equal(flowsOf(w,'stock_pending').length,1,`${text}: o pedido pendente continua`);
+    assert.equal(flowsOf(w).length,1,`${text}: nenhum pedido foi substituído ou fechado`);
   }
+  setState(w,c,{});
+  pendingReview(w,ctx,'tires');
+  const list=await say(w,c,'agendar');
+  const review=new RegExp('(\\d+) · Revisão').exec(list.text)[1];
+  await say(w,c,review);
+  const blocked=await say(w,c,'2');
+  assert.match(blocked.text,/AGUARDAR[\s\S]*CANCELAR[\s\S]*ATENDENTE/,'o terceiro pedido recebe as opções');
+  assert.equal(flowsOf(w,'stock_pending').length,2);
+  assert.equal(flowsOf(w).length,2);
 });
 
-test('5c) timeout: after the configured period Lara tells the customer, offers a way out, and the team gets a record',async t=>{
+test('5c) timeout: at the alert threshold the TEAM gets a record and the customer is told nothing; the customer is warned once, with a way out, only when the waiting deadline passes',async t=>{
   const w=world(t),ctx=demoCustomer(w),{c}=ctx;
   assert.equal(w.store.settings().stockCheckTimeoutMinutes,30,'padrão de 30 minutos');
+  assert.equal(w.store.settings().stockHoldMinutes,120,'prazo de espera padrão de 120 minutos');
   const flow=pendingReview(w,ctx);
   const timeouts=()=>w.store.all("SELECT body FROM messages WHERE conversation_id=? AND direction='out'",c.id).filter(m=>/prazo/i.test(m.body));
 
@@ -279,25 +321,36 @@ test('5c) timeout: after the configured period Lara tells the customer, offers a
   advance(t,2*MINUTE);
   await w.bot.serviceFlow.tick(wa,w.bot);
   await w.bot.serviceFlow.tick(wa,w.bot);
-  const notices=timeouts();
-  assert.equal(notices.length,1,'avisado uma única vez (sem spam)');
-  assert.match(notices[0].body,/CANCELAR/);
-  assert.match(notices[0].body,/ATENDENTE/);
-  assert.match(notices[0].body,/Troca de óleo/);
+  assert.equal(timeouts().length,0,'aos 30 min o cliente não recebe aviso de prazo: o alerta é da equipe');
   const audit=w.store.all("SELECT * FROM audit WHERE action='service_stock_timeout'");
   assert.equal(audit.length,1,'evento de auditoria para a equipe');
   assert.equal(audit[0].entity,flow.id);
   assert.ok(w.store.one('SELECT timed_out_at FROM service_flows WHERE id=?',flow.id).timed_out_at,'o pedido fica marcado como vencido para a equipe');
+  assert.equal(w.store.one('SELECT timeout_informed_at FROM service_flows WHERE id=?',flow.id).timeout_informed_at,null,'e o cliente não foi avisado');
+
+  advance(t,90*MINUTE);
+  await w.bot.serviceFlow.tick(wa,w.bot);
+  await w.bot.serviceFlow.tick(wa,w.bot);
+  const notices=timeouts();
+  assert.equal(notices.length,1,'avisado uma única vez (sem spam), quando o prazo de espera vence');
+  assert.match(notices[0].body,/CANCELAR/);
+  assert.match(notices[0].body,/ATENDENTE/);
+  assert.match(notices[0].body,/Troca de óleo/);
+  assert.equal(w.store.all("SELECT * FROM audit WHERE action='service_stock_timeout'").length,1,'o alerta à equipe não se repete');
   assert.equal(w.store.one('SELECT status FROM service_flows WHERE id=?',flow.id).status,'stock_pending','segue aberto: o atendente ainda pode liberar');
 });
 
-test('5c-2) timeout without a scheduler tick: the next interaction brings the notice once and a way out',async t=>{
-  const w=world(t,{settings:{stockCheckTimeoutMinutes:5}}),ctx=demoCustomer(w),{c}=ctx;
+test('5c-2) timeout without a scheduler tick: the team record comes with the next interaction; the customer notice (once, with a way out) comes with the interaction after the waiting deadline',async t=>{
+  const w=world(t,{settings:{stockCheckTimeoutMinutes:5,stockHoldMinutes:30}}),ctx=demoCustomer(w),{c}=ctx;
   pendingReview(w,ctx);
   advance(t,4*MINUTE);
   const before=await say(w,c,'já liberou?');
   assert.doesNotMatch(before.text,/prazo/i);
   advance(t,2*MINUTE);
+  const alerted=await say(w,c,'já liberou?');
+  assert.doesNotMatch(alerted.text,/prazo/i,'o alerta de 5 min é só da equipe');
+  assert.equal(w.store.all("SELECT * FROM audit WHERE action='service_stock_timeout'").length,1);
+  advance(t,25*MINUTE);
   const late=await say(w,c,'já liberou?');
   assert.match(late.text,/prazo/i);
   assert.match(late.text,/CANCELAR/);
@@ -423,7 +476,8 @@ test('E1) a number outside the AI list repeats the question with the options and
   const zero=await say(w,c,'0');
   assert.match(zero.text,/1 · Yamaha MT-03/);
   const ok=await say(w,c,'1');
-  assert.match(ok.text,/equipe vai conferir/);
+  assert.match(ok.text,/Para qual data/,'ordem aprovada: escolhida a moto, a Lara pergunta a data');
+  assert.equal(stateOf(w,c).vehicleId,w.store.one("SELECT id FROM vehicles WHERE model='Yamaha MT-03'").id);
 });
 
 test('E2) a number outside the rule-based vehicle list repeats the vehicle question and keeps the booking',async t=>{
@@ -480,8 +534,10 @@ test('E10) when the AI cannot continue after the choice, the rule-based steps us
   const w=world(t,{plan}),{c,cg,mt}=demoCustomer(w);
   await say(w,c,'quero agendar troca de óleo para segunda-feira');
   const oil=await say(w,c,'2');
-  assert.match(oil.text,/equipe vai conferir[\s\S]*Troca de óleo/);
-  assert.equal(w.bot.serviceFlow.current(conversationOf(w,c)).vehicle_id,cg.id);
+  assert.match(oil.text,/Para qual data/,'ordem aprovada: escolhida a moto, a Lara pergunta a data');
+  assert.equal(stateOf(w,c).vehicleId,cg.id);
+  assert.equal(stateOf(w,c).serviceId,'oil');
+  assert.equal(flowsOf(w).length,0,'a conferência só é pedida depois do CONFIRMAR do horário');
   await say(w,c,'desisto');
 
   await say(w,c,'quelo agendar a lavagem');
@@ -559,8 +615,8 @@ test('E8) MENU does not erase the pending question: a menu number then asks to R
   const again=await say(w,c,'RETOMAR');
   assert.match(again.text,/1 · Yamaha MT-03 \(2024\)[\s\S]*2 · Honda CG 160 \(2022\)/);
   const picked=await say(w,c,'2');
-  assert.match(picked.text,/equipe vai conferir/);
-  assert.equal(w.bot.serviceFlow.current(conversationOf(w,c)).vehicle_id,cg.id);
+  assert.match(picked.text,/Para qual data/,'ordem aprovada: escolhida a moto, a Lara pergunta a data');
+  assert.equal(stateOf(w,c).vehicleId,cg.id);
 });
 
 test('E9) a free-text answer leaves the numbered question behind: a later number is the main menu again, and an old question expires',async t=>{

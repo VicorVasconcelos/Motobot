@@ -74,6 +74,11 @@ export function parseVehicleText(text){
 export function phone(value) { const p=digits(value); if (!/^\d{10,15}$/.test(p)) throw new UserFacingError('Informe um telefone válido com DDI e DDD.'); return p; }
 export function localClock(date=new Date()) { const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date).map(x=>[x.type,x.value])); return {day:`${parts.year}-${parts.month}-${parts.day}`,minute:Number(parts.hour)*60+Number(parts.minute)}; }
 export const timeLabel = minute => `${String(Math.floor(minute/60)).padStart(2,'0')}:${String(minute%60).padStart(2,'0')}`;
+// The clock time of an instant in Brazil's time zone ("15:57"); another day than `at` is named ("00:30 de 13/12").
+export function clockLabelOf(instant,at=new Date()) {
+  const date=new Date(instant),clock=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(date),day=localClock(date).day;
+  return day===localClock(at).day?clock:`${clock} de ${day.split('-').reverse().slice(0,2).join('/')}`;
+}
 export function dateDay(value) { if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new UserFacingError('Informe uma data válida.'); const d=new Date(value+'T12:00:00Z'); if (Number.isNaN(d.valueOf()) || d.toISOString().slice(0,10)!==value) throw new UserFacingError('Informe uma data válida.'); return value; }
 export function minuteOf(value) { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new UserFacingError('Horário inválido.'); const [h,m]=value.split(':').map(Number); return h*60+m; }
 export const code = prefix => `${prefix}-${id().slice(0,8).toUpperCase()}`;
@@ -111,15 +116,34 @@ export function createCore(store) {
   }
   // The first day after `from` on which the workshop opens (the day after `from` when it never does).
   function nextOpenDay(from) { for(let ahead=1;ahead<=400;ahead++){const day=addDays(from,ahead);if(hoursForDate(scheduleOf(store.settings()),day).open)return day;} return addDays(from,1); }
-  function slots(serviceId,day,{excludeId='',allowPast=false,demo=false,vehicleId=''}={}) {
+  // Provisional holds: a stock-check request that reserved a time (service_flows.hold_*) takes capacity like a confirmed booking until the team decides,
+  // the customer cancels or its deadline (hold_until) passes. It is read straight from service_flows and is never an appointment, so it cannot reach
+  // the exports, the reminders or Google Calendar. Expiry is by the clock: no job is needed to free the capacity.
+  const ACTIVE_HOLD="f.status='stock_pending' AND f.hold_state='active' AND f.hold_day IS NOT NULL AND f.hold_until>?";
+  const holdRange=row=>({id:row.id,code:row.code,vehicle_id:row.vehicle_id,start:row.hold_start,end:row.hold_end,until:row.hold_until});
+  function resourceHolds({day,resourceId,demo=false,excludeFlowId=''}) { return all(`SELECT f.id,f.code,f.vehicle_id,f.hold_start,f.hold_end,f.hold_until FROM service_flows f JOIN customers c ON c.id=f.customer_id WHERE ${ACTIVE_HOLD} AND f.hold_day=? AND f.hold_resource_id=? AND c.is_demo=? AND f.id<>?`,now(),day,resourceId,Number(demo),excludeFlowId).map(holdRange); }
+  function vehicleHolds({vehicleId,day,excludeFlowId=''}) { return all(`SELECT f.id,f.code,f.vehicle_id,f.hold_start,f.hold_end,f.hold_until FROM service_flows f WHERE ${ACTIVE_HOLD} AND f.hold_day=? AND f.vehicle_id=? AND f.id<>?`,now(),day,vehicleId,excludeFlowId).map(holdRange); }
+  // The hold that makes a time unavailable (null when the time is closed or busy for any other reason, or when no hold overlaps it).
+  function holdBlock(serviceId,day,time,{excludeId='',demo=false,vehicleId='',holdFlowId=''}={}) {
+    const svc=required('services',serviceId),start=minuteOf(time),end=start+svc.duration,overlap=rows=>rows.find(x=>x.start<end&&x.end>start);
+    if(!slots(serviceId,day,{excludeId,demo,vehicleId,holdFlowId,ignoreHolds:true}).some(x=>x.time===time))return null;
+    return overlap(resourceHolds({day,resourceId:svc.resource_id,demo,excludeFlowId:holdFlowId}))||(vehicleId?overlap(vehicleHolds({vehicleId,day,excludeFlowId:holdFlowId})):null);
+  }
+  // What the panel shows on the agenda as PROVISIONAL (same fields as an appointment row, plus code/until/status). Only active holds of today onward.
+  function holds() {
+    return all(`SELECT f.id,f.code,f.hold_day,f.hold_start,f.hold_end,f.hold_until,f.service_id,f.service_name,f.vehicle_id,f.customer_id,c.name customer_name,c.is_demo,v.model vehicle,r.name resource FROM service_flows f JOIN customers c ON c.id=f.customer_id JOIN vehicles v ON v.id=f.vehicle_id JOIN resources r ON r.id=f.hold_resource_id WHERE ${ACTIVE_HOLD} AND f.hold_day>=? ORDER BY f.hold_day,f.hold_start,f.rowid`,now(),localClock().day).map(row=>({id:row.id,code:row.code,day:row.hold_day,start:row.hold_start,end:row.hold_end,time:timeLabel(row.hold_start),service:row.service_name,service_id:row.service_id,resource:row.resource,customer_name:row.customer_name,customer:row.customer_name,customer_id:row.customer_id,vehicle:row.vehicle,vehicle_id:row.vehicle_id,until:row.hold_until,status:'provisional',is_demo:row.is_demo}));
+  }
+  function slots(serviceId,day,{excludeId='',allowPast=false,demo=false,vehicleId='',holdFlowId='',ignoreHolds=false}={}) {
     dateDay(day); const svc=required('services',serviceId); if(!svc.active)throw new UserFacingError('Serviço inativo.'); const resource=required('resources',svc.resource_id);
     // The hours of that very day (each weekday has its own hours and a closed date has none): nothing outside them is ever offered or booked.
     const hours=hoursForDate(scheduleOf(store.settings()),day); if(!hours.open)return [];
     const lunch=Number.isInteger(hours.lunchStart)&&Number.isInteger(hours.lunchEnd)&&hours.lunchEnd>hours.lunchStart;
     const clock=localClock(); if(!allowPast&&day<clock.day)return [];
       const booked=all("SELECT start,end FROM appointments WHERE resource_id=? AND day=? AND status='confirmed' AND id<>? AND is_demo=?",svc.resource_id,day,excludeId,Number(demo));
+    // A provisional hold takes its place in the capacity exactly like a confirmed booking (its own request, `holdFlowId`, is not counted against itself).
+    if(!ignoreHolds)booked.push(...resourceHolds({day,resourceId:svc.resource_id,demo,excludeFlowId:holdFlowId}));
     // A motorcycle cannot be in two services at once, so its own bookings block overlapping times.
-    const mine=vehicleId?all("SELECT start,end FROM appointments WHERE vehicle_id=? AND day=? AND status='confirmed' AND id<>?",vehicleId,day,excludeId):[];
+    const mine=vehicleId?[...all("SELECT start,end FROM appointments WHERE vehicle_id=? AND day=? AND status='confirmed' AND id<>?",vehicleId,day,excludeId),...(ignoreHolds?[]:vehicleHolds({vehicleId,day,excludeFlowId:holdFlowId}))]:[];
     const result=[];
     for(let start=hours.opening;start+svc.duration<=hours.closing;start+=30){
       const end=start+svc.duration;
@@ -133,13 +157,14 @@ export function createCore(store) {
     }
     return result;
   }
-  function book(input,existingId) { return transaction(()=>{
+  function book(input,existingId,{holdFlowId=''}={}) { return transaction(()=>{
     const p=z.object({customer_id:text,vehicle_id:text,service_id:text,day:z.string(),time:z.string(),notes:z.string().max(3000).default('')}).parse(input);
     const customer=required('customers',p.customer_id),vehicle=required('vehicles',p.vehicle_id),svc=required('services',p.service_id);
     if(vehicle.customer_id!==customer.id)throw new UserFacingError('A moto não pertence a este cliente.');
     if(existingId){const old=required('appointments',existingId);if(old.customer_id!==customer.id||old.status!=='confirmed')throw new UserFacingError('Agendamento não pode ser alterado.');}
-    const slot=slots(svc.id,p.day,{excludeId:existingId||'',demo:!!customer.is_demo}).find(s=>s.time===p.time); if(!slot){const why=timeProblem(p.day,p.time,svc.duration);throw new UserFacingError(why?`${why} Escolha outro.`:'Este horário não está mais disponível. Escolha outro.');}
+    const slot=slots(svc.id,p.day,{excludeId:existingId||'',demo:!!customer.is_demo,holdFlowId}).find(s=>s.time===p.time); if(!slot){const why=timeProblem(p.day,p.time,svc.duration);if(why)throw new UserFacingError(`${why} Escolha outro.`);const held=holdBlock(svc.id,p.day,p.time,{excludeId:existingId||'',demo:!!customer.is_demo,holdFlowId});if(held)throw new UserFacingError(`Horário reservado provisoriamente para o pedido ${held.code||'em conferência'} até ${clockLabelOf(held.until)}. Escolha outro horário.`);throw new UserFacingError('Este horário não está mais disponível. Escolha outro.');}
     if(one("SELECT id FROM appointments WHERE vehicle_id=? AND day=? AND status='confirmed' AND id<>? AND start<? AND end>?",p.vehicle_id,p.day,existingId||'',slot.end,slot.start))throw new UserFacingError('Esta moto já tem outro serviço agendado nesse horário. Escolha outro horário.');
+    const ownHold=vehicleHolds({vehicleId:p.vehicle_id,day:p.day,excludeFlowId:holdFlowId}).find(x=>x.start<slot.end&&x.end>slot.start);if(ownHold)throw new UserFacingError(`Esta moto já tem o pedido ${ownHold.code||'em conferência'} com horário reservado provisoriamente até ${clockLabelOf(ownHold.until)}. Escolha outro horário.`);
     const row={id:existingId||id(),code:existingId?required('appointments',existingId).code:code('AG'),...p,resource_id:svc.resource_id,start:slot.start,end:slot.end,status:'confirmed',is_demo:customer.is_demo,created_at:now()};
     if(existingId)run('UPDATE appointments SET service_id=?,resource_id=?,day=?,start=?,end=?,vehicle_id=?,notes=? WHERE id=?',svc.id,svc.resource_id,p.day,slot.start,slot.end,p.vehicle_id,p.notes,row.id);
     else run('INSERT INTO appointments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',row.id,row.code,row.customer_id,row.vehicle_id,row.service_id,row.resource_id,row.day,row.start,row.end,row.status,row.notes,row.is_demo,row.created_at);
@@ -188,5 +213,5 @@ export function createCore(store) {
     }
     return {ready:true,customers:people.length,parts:one('SELECT count(*) n FROM parts WHERE is_demo=1').n};
   });}
-  return {required,createCustomer,createVehicle,availableStock,slots,book,dayClosedMessage,timeProblem,nextOpenDay,saveQuote,approveQuote,reserve,quoteText,seedDemo,prepareDemo};
+  return {required,createCustomer,createVehicle,availableStock,slots,book,holds,holdBlock,dayClosedMessage,timeProblem,nextOpenDay,saveQuote,approveQuote,reserve,quoteText,seedDemo,prepareDemo};
 }

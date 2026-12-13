@@ -123,13 +123,18 @@ test('a date-stage question uses read-only data and keeps the booking step',asyn
   assert.equal(JSON.parse(store.one('SELECT state_json FROM conversations WHERE id=?',conversation.id).state_json).stage,'day');
 });
 
-test('the wash menu choice enters the human-review flow before offering times',async t=>{
+test('the wash menu choice asks for date and time first and enters the human-review flow only after the customer confirms',async t=>{
   const {core,bot,store}=setup(t,{stockCheck:['wash']}),cst=customer(core),vehicle=core.createVehicle({customer_id:cst.id,model:'Honda CG 160',year:'2022'});
   const conversation=bot.conversation(cst.id,'whatsapp');
 
   await bot.respond(conversation.id,'5');
   assert.equal(JSON.parse(store.one('SELECT state_json FROM conversations WHERE id=?',conversation.id).state_json).serviceId,'wash');
-  const next=await bot.respond(conversation.id,'1');
+  const asked=await bot.respond(conversation.id,'1');
+  assert.match(asked.text,/Para qual data/);
+  assert.equal(store.one('SELECT COUNT(*) AS count FROM service_flows').count,0,'a conferência só é pedida depois do CONFIRMAR do horário');
+  await bot.respond(conversation.id,'01/01/2099');
+  await bot.respond(conversation.id,'as 10:00');
+  const next=await bot.respond(conversation.id,'CONFIRMAR');
   assert.match(next.text,/equipe vai conferir/);
   assert.doesNotMatch(next.text,/Horários disponíveis/);
   assert.equal(bot.serviceFlow.current(core.required('conversations',conversation.id)).status,'stock_pending');
@@ -300,7 +305,10 @@ test('a time chosen after a slot query asks which motorcycle when there are seve
   assert.match(asked.text,/Qual moto deseja atender\?/);
   assert.equal(stateOf(store,conversation).time,'10:00');
 
-  const confirm=await bot.respond(conversation.id,'1');
+  const summary=await bot.respond(conversation.id,'1');
+  assert.match(summary.text,/Confira: Lavagem[\s\S]*10:00/);
+  assert.equal(store.one('SELECT COUNT(*) AS count FROM service_flows').count,0,'a conferência só é pedida depois do CONFIRMAR do horário');
+  const confirm=await bot.respond(conversation.id,'CONFIRMAR');
   assert.match(confirm.text,/equipe vai conferir/);
   const flow=store.one('SELECT * FROM service_flows WHERE vehicle_id=?',first.id);
   assert.equal(flow.status,'stock_pending');
@@ -369,7 +377,7 @@ test('the vehicle list stops offering NOVA at the limit of three motorcycles',as
 
   const list=await bot.respond(conversation.id,'lavagem');
   const next=await bot.respond(conversation.id,'1');
-  assert.match(next.text,/equipe vai conferir/);
+  assert.match(next.text,/Para qual data/,'escolhida a moto, a Lara segue para a data (a conferência só vem depois do CONFIRMAR)');
   assert.equal(list.text.includes('NOVA'),false);
   assert.match(list.text,/Qual moto deseja atender\?/);
 });
