@@ -35,7 +35,7 @@ const THEME_HASH=createHash('sha256').update(THEME_SCRIPT).digest('base64');
 
 export const signupHeaders={'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-${THEME_HASH}'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,'X-Content-Type-Options':'nosniff','Cache-Control':'no-store'};
 
-export function renderSignup({error='',values={},trialDays=7,env=process.env}={}){
+export function renderSignup({error='',values={},trialDays=7,env=process.env,terms}={}){
   const c=kodexContact(env);
   return `<!doctype html><html lang="pt-BR" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Criar conta — MotoBot</title><script>${THEME_SCRIPT}</script><style>
 :root{--bg:#1E2226;--panel:#262B30;--line:#343A40;--input:#1B1F23;--input-line:#383E45;--text:#F2F4F7;--text-2:#9BA3AE;--lime:#76D600;--on-lime:#121518;--glow:0 0 14px rgba(118,214,0,.25);color-scheme:dark}
@@ -55,7 +55,8 @@ small{color:var(--text-2);display:block;margin-top:4px}button.cta{width:100%;mar
 <label for="company">Nome da oficina</label><input id="company" name="company" value="${esc(values.company)}" required maxlength="120" autocomplete="organization">
 <label for="name">Seu nome</label><input id="name" name="name" value="${esc(values.name)}" required maxlength="200" autocomplete="name">
 <label for="email">E-mail</label><input id="email" name="email" type="email" value="${esc(values.email)}" required maxlength="254" autocomplete="username">
-<label for="password">Senha</label><input id="password" name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><small>Use pelo menos 12 caracteres.</small>
+<label for="password">Senha</label><input id="password" name="password" type="password" required minlength="12" maxlength="256" autocomplete="new-password"><small>Use pelo menos 12 caracteres.</small>${terms?`
+<label for="acceptTerms" style="display:flex;gap:8px;align-items:flex-start;font-weight:400"><input id="acceptTerms" name="acceptTerms" type="checkbox" value="true" required style="width:auto;margin-top:5px"><span>${esc(terms.label)}</span></label><input type="hidden" name="termsVersion" value="${esc(terms.version)}">`:''}
 <div class="hp" aria-hidden="true"><label for="website">Não preencha</label><input id="website" name="website" tabindex="-1" autocomplete="off"></div>
 <button type="submit" class="cta">Criar minha conta</button></form>
 <p class="contact">Precisa de algo personalizado para o seu negócio? Fale com a KodeX:<br><a href="${esc(c.whatsapp)}" rel="noopener">${esc(c.phone)}</a> · <a href="${esc(c.instagram)}" rel="noopener">@kodexsoftwarehouse</a></p>

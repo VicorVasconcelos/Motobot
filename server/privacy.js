@@ -2,6 +2,7 @@ import {randomBytes} from 'node:crypto';
 import {hashToken} from './auth.js';
 import {id,now} from './db.js';
 import {workshopPhone} from './contact.js';
+import {createConsentLog,consentMeta} from './lgpd.js';
 
 export const TERMS_VERSION='2026-12-01';
 const CONSENT_TTL_MS=24*60*60*1000;
@@ -14,8 +15,15 @@ function document(title,content){
   </style></head><body><main class="card">${content}</main></body></html>`;
 }
 
-export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_URL}={}){
-  const {one,run}=store,base=normalizedBasePath(basePath);
+export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_URL,lgpd}={}){
+  const {one,run}=store,base=normalizedBasePath(basePath),log=lgpd||createConsentLog(store);
+  // LGPD tools (flag LGPD_TOOLS): every decision about the WhatsApp term is also written to the append-only consent log, with the exact text
+  // that is shown (its SHA-256 and a copy), the channel and, for the web link, the truncated network. With the flag off this does nothing.
+  function recordDecision(customerId,granted,scopes,{channel='whatsapp',ip,ua,via}={}){
+    if(!log.enabled())return;
+    const text=consentText(store.settings()),meta=consentMeta({ip,ua,via});
+    for(const scope of scopes)log.record({scope,subjectType:'customer',subjectId:customerId,textVersion:TERMS_VERSION,text,channel,granted,meta});
+  }
   function accepted(customerId){
     const row=one('SELECT status,terms_version FROM customer_consents WHERE customer_id=?',customerId);
     return row?.status==='accepted'&&row.terms_version===TERMS_VERSION;
@@ -42,35 +50,37 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
     if(typeof token!=='string'||! /^[A-Za-z0-9_-]{40,50}$/.test(token))return null;
     return one("SELECT * FROM customer_consents WHERE token_hash=? AND status='pending' AND terms_version=? AND expires_at>?",hashToken(token),TERMS_VERSION,now())||null;
   }
-  function accept(token){
+  function accept(token,context={}){
     const row=pending(token);if(!row)throw Error('Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.');
     store.transaction(()=>{
       const changed=run("UPDATE customer_consents SET status='accepted',token_hash=NULL,token_cipher=NULL,expires_at=NULL,accepted_at=?,memory_enabled=1,updated_at=? WHERE customer_id=? AND status='pending'",now(),now(),row.customer_id);
       if(!changed.changes)throw Error('Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.');
       store.audit('customer:'+row.customer_id,'privacy_consent_accepted',TERMS_VERSION);
+      recordDecision(row.customer_id,true,['atendimento','memoria'],{channel:'web',...context});
     });
     return row.customer_id;
   }
   function acceptPending(customerId){
     const row=one("SELECT token_cipher FROM customer_consents WHERE customer_id=? AND status='pending' AND terms_version=? AND expires_at>?",customerId,TERMS_VERSION,now());
     if(!row?.token_cipher)return null;
-    return accept(store.decrypt(row.token_cipher));
+    return accept(store.decrypt(row.token_cipher),{channel:'whatsapp',via:'resposta 1'});
   }
   function declinePending(customerId){
     const row=one("SELECT token_cipher FROM customer_consents WHERE customer_id=? AND status='pending' AND terms_version=? AND expires_at>?",customerId,TERMS_VERSION,now());
     if(!row?.token_cipher)return null;
-    return decline(store.decrypt(row.token_cipher));
+    return decline(store.decrypt(row.token_cipher),{channel:'whatsapp',via:'resposta 2'});
   }
-  function decline(token){
+  function decline(token,context={}){
     const row=pending(token);if(!row)throw Error('Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.');
     store.transaction(()=>{
       const changed=run("UPDATE customer_consents SET status='declined',token_hash=NULL,token_cipher=NULL,expires_at=NULL,updated_at=? WHERE customer_id=? AND status='pending'",now(),row.customer_id);
       if(!changed.changes)throw Error('Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.');
       store.audit('customer:'+row.customer_id,'privacy_consent_declined',TERMS_VERSION);
+      recordDecision(row.customer_id,false,['atendimento'],{channel:'web',...context});
     });
     return row.customer_id;
   }
-  function revoke(customerId){
+  function revoke(customerId,context={}){
     const row=one('SELECT status FROM customer_consents WHERE customer_id=?',customerId);
     if(!row)return false;
     store.transaction(()=>{
@@ -79,6 +89,7 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
       run('DELETE FROM knowledge_candidates WHERE customer_id=?',customerId);
       run("DELETE FROM learning_reviews WHERE customer_id=? AND status='pending'",customerId);
       store.audit('customer:'+customerId,'privacy_consent_revoked',TERMS_VERSION);
+      recordDecision(customerId,false,['atendimento','memoria'],{channel:'whatsapp',...context});
     });
     return true;
   }
@@ -99,8 +110,11 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
   }
   function renderTerms(token,settings){
     if(!pending(token))return unavailablePage();
+    return document(`Termo completo · ${escapeHtml(settings.name||'Oficina')}`,termsContent(settings,consentPath(token)));
+  }
+  function termsContent(settings,backHref){
     const name=escapeHtml(settings.name||'Oficina'),phone=escapeHtml(workshopPhone(settings)||'canal oficial da oficina');
-    return document(`Termo completo · ${name}`,`<p class="muted">${name}</p><h1>Termo de atendimento e uso de memória</h1>
+    return `<p class="muted">${name}</p><h1>Termo de atendimento e uso de memória</h1>
       <p>Este termo explica como ${name} utiliza as informações relacionadas ao atendimento pelo WhatsApp. O aceite é necessário para iniciar o atendimento automatizado da Lara.</p>
       <h2>1. Informações utilizadas</h2><p>A oficina pode registrar mensagens, dados de contato, informações fornecidas sobre sua moto, preferências de atendimento e histórico necessário para prestar e acompanhar os serviços. A mensagem que iniciou este pedido de aceite não é incluída no histórico do atendimento antes da sua autorização. O número do WhatsApp é mantido para associar o aceite e permitir o retorno pelo canal solicitado.</p>
       <h2>2. Memória individual</h2><p>Após o aceite, a Lara pode registrar fatos úteis e preferências que você informou explicitamente, para considerar em conversas futuras com esta oficina. Isso é memória recuperada do banco da oficina, não treinamento ou ajuste do modelo. Não devem ser guardados dados sensíveis, inferências, senhas, dados de pagamento ou informações que não sejam úteis ao atendimento.</p>
@@ -109,7 +123,12 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
       <h2>5. Controle da memória</h2><p>Envie “VER MEMÓRIA” para consultar os fatos guardados sobre você; “APAGAR MEMÓRIA” para removê-los; ou “REVOGAR AUTORIZAÇÃO” para interromper o atendimento automatizado e remover a memória individual e sugestões gerais ainda pendentes. Mensagens e registros operacionais já necessários ao atendimento podem permanecer no histórico da oficina. Você também pode solicitar ajuda à equipe pelo contato ${phone}.</p>
       <h2>6. Escolha</h2><p>Você pode recusar o aceite. Nesse caso, a Lara não inicia o atendimento automatizado; a página informa como contatar a equipe. O aceite não autoriza o envio de promoções, que continua dependendo de uma escolha separada.</p>
       <p class="muted">Versão ${TERMS_VERSION}. Este texto é uma explicação operacional do MotoBot e deve ser revisado pela oficina com orientação jurídica adequada antes do uso em produção.</p>
-      <p><a href="${escapeHtml(consentPath(token))}">Voltar ao resumo e escolher</a></p>`);
+      <p><a href="${escapeHtml(backHref)}">Voltar ao resumo e escolher</a></p>`;
+  }
+  // The term as plain text (no markup, no one-time link): what the consent log stores as the copy of the text the customer accepted.
+  function consentText(settings){
+    const html=termsContent(settings,'').replace(/<p><a href="[^"]*">Voltar ao resumo e escolher<\/a><\/p>/,'');
+    return html.replace(/<\/(?:p|h1|h2|li|div)>/g,'\n').replace(/<[^>]+>/g,'').replace(/&(?:amp|lt|gt|quot|#39);/g,entity=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&#39;':"'"}[entity])).replace(/[ \t]+/g,' ').replace(/ ?\n ?/g,'\n').replace(/\n{2,}/g,'\n').trim();
   }
   return {accepted,invitation,pending,accept,acceptPending,decline,declinePending,revoke,renderConsent,renderTerms,unavailablePage,resultPage};
 }

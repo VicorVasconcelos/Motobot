@@ -367,7 +367,7 @@ test('setup of a customer workshop refuses KodeX e-mails; the main workshop and 
   setEnv(t,'KODEX_ADMIN_EMAILS','equipe@kodex.test, Dono@Kodex.Test');
   const {platform,base}=await bootPlatform(t);
   const plan=platform.plans.create({name:'Completo',monthly:100,setup_fee:0,trial_days:0,modules:['inbox','agenda']});
-  const company=platform.provision({name:'Moto Sigma',slug:'moto-sigma',joined_on:new Date().toISOString().slice(0,10),plan_id:plan.id,trial_ends_on:null});
+  const company=platform.provision({name:'Moto Sigma',slug:'moto-sigma',joined_on:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date()),plan_id:plan.id,trial_ends_on:null});
   const post=(url,body)=>fetch(base+url,{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify(body)});
   const tenant=platform.getRuntime(company.id).store,token=tenant.setupToken();
   const admin=email=>({token,name:'Dona Ana',email,password:'senha-bem-longa-1'});

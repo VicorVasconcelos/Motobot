@@ -6,6 +6,7 @@ import {effectiveRole,hashPassword,isKodex,kodexEmails} from './auth.js';
 import {backupDatabase} from './sqlite-backup.js';
 import {SEGMENT_IDS,businessSchema} from './segments.js';
 import {hoursPatch,hoursView} from './business-hours.js';
+import {enabled as lgpdEnabled,RETENTION_FIELDS,retentionView} from './lgpd.js';
 
 // Per-company administration inside the master panel: users, Lara learning, database backup, full configuration and audit trail.
 // Everything here runs behind the master session (requireUser + admin) and the origin check of platform.js; the workshop app serves none of it.
@@ -35,8 +36,10 @@ const settingFields={
   businessHours:z.unknown(),closedDates:z.unknown()
 };
 const settingsPatchSchema=z.object(settingFields).partial().strict();
+// LGPD tools (flag LGPD_TOOLS): the retention keys exist only in the master panel and only while the flag is on; with it off they are unknown keys (400), as before.
+const settingsPatchSchemaLgpd=z.object({...settingFields,...RETENTION_FIELDS}).partial().strict();
 
-export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap}){
+export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap,env=process.env}){
   // Sensitive operations (create users, new passwords, access changes) share a per-user ceiling so a stolen session cannot be used to churn accounts.
   const perUser=(limit,error)=>rateLimit({windowMs:10*60000,limit,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'master-user:'+req.user.id,message:{error}});
   const limited=perUser(30,'Muitas alterações seguidas. Aguarde alguns minutos e tente novamente.');
@@ -153,7 +156,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   // Never the AI fields (they stay on the main bot). botScope is read-only context for the presentation mode.
   function settingsView(runtime){
     const full=runtime.store.publicSettings();
-    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),...hoursView(full),
+    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),...hoursView(full),...(lgpdEnabled(env)?retentionView(full):{}),
       botScope:{autoReply:full.autoReply,replyScope:full.replyScope,testPhone:full.testPhone},
       demoCustomers:runtime.store.all('SELECT id,name FROM customers WHERE is_demo=1 ORDER BY name')};
   }
@@ -162,7 +165,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     const runtime=tenant(req),store=runtime.store,body=req.body;
     if(!body||typeof body!=='object'||Array.isArray(body))throw Error('Corpo inválido.');
     if(Object.keys(body).some(k=>AI_KEYS.includes(k)))throw Error('A configuração de IA (provedor, chave, modelo, personalidade, resposta automática, alcance e telefone de teste) é feita no bot principal da empresa.');
-    const patch=settingsPatchSchema.parse(body),current=store.settings(),merged={...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS].map(k=>[k,current[k]])),...patch};
+    const patch=(lgpdEnabled(env)?settingsPatchSchemaLgpd:settingsPatchSchema).parse(body),current=store.settings(),merged={...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS].map(k=>[k,current[k]])),...patch};
     if(!Object.hasOwn(patch,'businessHours')&&(merged.opening>=merged.closing||merged.lunchEnd<merged.lunchStart))throw Error('Confira os horários de funcionamento e intervalo.');
     const hours=hoursPatch(current,patch);
     if(patch.business){

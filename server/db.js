@@ -3,6 +3,7 @@ import { randomBytes, randomUUID, createCipheriv, createDecipheriv } from 'node:
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveProfile } from './segments.js';
+import { LGPD_SCHEMA } from './lgpd-schema.js';
 
 export const id = () => randomUUID();
 export const now = () => new Date().toISOString();
@@ -56,6 +57,8 @@ export function createStore(directory) {
     CREATE TABLE IF NOT EXISTS learning_reviews (id TEXT PRIMARY KEY, kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', customer_id TEXT, fingerprint TEXT NOT NULL, trigger_text TEXT NOT NULL DEFAULT '', reply_text TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '', suggested_lesson TEXT NOT NULL DEFAULT '', lesson TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, reviewed_at TEXT, reviewed_by TEXT);
     CREATE INDEX IF NOT EXISTS learning_reviews_status ON learning_reviews(status,created_at);
   `);
+  // LGPD tools: additive tables only (consents, lgpd_requests...); nothing writes to them unless LGPD_TOOLS is on.
+  db.exec(LGPD_SCHEMA);
   // Individual memories now require human approval; rows saved earlier are held for review.
   if(!db.prepare('PRAGMA table_info(customer_memories)').all().some(c=>c.name==='status')){db.exec("ALTER TABLE customer_memories ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");db.exec('ALTER TABLE customer_memories ADD COLUMN approved_by TEXT');db.exec('ALTER TABLE customer_memories ADD COLUMN approved_at TEXT');}
   if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0'); if(!db.prepare('PRAGMA table_info(services)').all().some(c=>c.name==='requires_stock_check')){db.exec('BEGIN IMMEDIATE');try{db.exec('ALTER TABLE services ADD COLUMN requires_stock_check INTEGER NOT NULL DEFAULT 0');db.exec("UPDATE services SET requires_stock_check=1 WHERE id NOT IN ('wash','estimate')");db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}

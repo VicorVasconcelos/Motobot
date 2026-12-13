@@ -322,5 +322,18 @@ export function createGoogleCalendar({masterStore,getRuntime,env=process.env,fet
   }
 
   const connectedWorkshops=()=>all('SELECT workshop_id FROM gcal_connections').map(r=>r.workshop_id);
-  return {configured,status,publicStatus,authUrl,handleCallback,calendars,configure,disconnect,sync,connectedWorkshops};
+  // LGPD erasure of a customer: deletes the Google events linked to the given appointments. An event that is already gone (404/410) counts as removed;
+  // anything else is reported as failed so the caller can record it as pending. Not connected: nothing to do (skipped).
+  async function removeEvents(workshopId,appointmentIds){
+    const c=connection(workshopId);if(!c)return {removed:[],failed:[],skipped:true};
+    const {store}=getRuntime(workshopId),removed=[],failed=[];
+    for(const appointmentId of appointmentIds){
+      const link=store.one('SELECT event_id FROM calendar_links WHERE appointment_id=?',appointmentId);
+      if(!link){removed.push(appointmentId);continue;}
+      try{await call(workshopId,'DELETE',eventUrl(c,link.event_id));removed.push(appointmentId);}
+      catch(e){if([404,410].includes(e.status))removed.push(appointmentId);else failed.push(appointmentId);}
+    }
+    return {removed,failed};
+  }
+  return {configured,status,publicStatus,authUrl,handleCallback,calendars,configure,disconnect,sync,connectedWorkshops,removeEvents};
 }

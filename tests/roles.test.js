@@ -91,7 +91,7 @@ test('without KODEX_ADMIN_EMAILS (development) every admin keeps counting as Kod
 test('the first user is a manager in customer workshops (setup and open signup) and an admin in the main workshop',async t=>{
   const {platform,base,post}=await bootPlatform(t,{SIGNUP_TRIAL_DAYS:'7'});
   const plan=platform.plans.create({name:'Completo',monthly:100,setup_fee:0,trial_days:0,modules:['inbox','agenda']});
-  const company=platform.provision({name:'Moto Sigma',slug:'moto-sigma',joined_on:new Date().toISOString().slice(0,10),plan_id:plan.id,trial_ends_on:null});
+  const company=platform.provision({name:'Moto Sigma',slug:'moto-sigma',joined_on:new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date()),plan_id:plan.id,trial_ends_on:null});
   const tenant=platform.getRuntime(company.id).store;
 
   const setup=await post('/w/moto-sigma/api/setup',{token:tenant.setupToken(),name:'Dona Ana',email:'dona@oficina.test',password:'senha-bem-longa-1'});
