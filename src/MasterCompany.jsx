@@ -417,7 +417,7 @@ export function CompanyPage({id,tab,ctx}){
   if(!detail)return error?<LoadError message={error} retry={reload}/>:<p role="status">Carregando…</p>;
   return <>
     <Banner error={error} retry={reload}/>
-    <p><Link to={masterPath.workshops()} go={ctx.go}>← Empresas</Link></p>
+    <p className="back-link"><Link to={masterPath.workshops()} go={ctx.go}>← Empresas</Link></p>
     <Tabs id={id} tab={tab} go={ctx.go}/>
     {tab==='summary'&&<SummaryTab detail={detail} ctx={ctx}/>}
     {tab==='bots'&&<BotsTab detail={detail} ctx={ctx}/>}

@@ -34,7 +34,7 @@ export function Field({label,children,hint}){
   const id=useId();let linked=false,controlId=id;
   function bind(nodes){return React.Children.map(nodes,node=>{
     if(!React.isValidElement(node))return node;
-    if(!linked&&(['input','select','textarea'].includes(node.type)||node.type===SecretInput)){linked=true;controlId=node.props.id||id;return React.cloneElement(node,{id:controlId,'aria-describedby':hint?id+'-hint':node.props['aria-describedby']});}
+    if(!linked&&(['input','select','textarea'].includes(node.type)||node.type===SecretInput)){linked=true;controlId=node.props.id||id;return React.cloneElement(node,{id:controlId,'aria-describedby':[node.props['aria-describedby'],hint&&id+'-hint'].filter(Boolean).join(' ')||undefined});}
     if(node.props.children)return React.cloneElement(node,{},bind(node.props.children));return node;
   });}
   const controls=bind(children);
@@ -42,18 +42,31 @@ export function Field({label,children,hint}){
 }
 export function SecretInput({autoComplete='new-password',...props}){
   const [visible,setVisible]=useState(false),[caps,setCaps]=useState(false);
+  // The name comes from the <label htmlFor> that <Field> renders: Field hands its id (and aria-describedby) to this component, which spreads them onto the input.
+  // eslint-disable-next-line motobot/labelled-control
   return <><div className="secret-input"><input {...props} type={visible?'text':'password'} autoComplete={autoComplete} onKeyUp={e=>setCaps(e.getModifierState('CapsLock'))} onBlur={()=>setCaps(false)}/><button type="button" className="icon-button" aria-label={visible?'Ocultar senha':'Mostrar senha'} aria-pressed={visible} onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></div>{caps&&<small className="caps-note" role="status">Caps Lock está ativado.</small>}</>;
 }
 export function Empty({title='Nenhum registro por aqui',children,action}){return <div className="empty"><span className="empty-art" aria-hidden="true"><Inbox size={27} strokeWidth={1.5}/></span><h2>{title}</h2><p>{children||'Os registros aparecerão aqui conforme sua oficina receber novos atendimentos.'}</p>{action}</div>;}
-export function Panel({title,detail,action,children,className=''}){return <section className={'panel '+className}><div className="panel-head"><div><h2>{title}</h2>{detail&&<p>{detail}</p>}</div>{action}</div>{children}</section>;}
-export function Table({columns,rows,empty='Nenhum registro encontrado.',rowAttrs}){if(!rows.length)return <Empty title={empty}/>;return <div className="table-scroll"><table><thead><tr>{columns.map(c=><th scope="col" key={c[0]}>{c[0]}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id||i} {...(rowAttrs?rowAttrs(row):null)}>{columns.map(([name,render])=><td data-label={name} key={name}><div className="cell-content">{render(row)}</div></td>)}</tr>)}</tbody></table></div>;}
+// The title of the enclosing Panel names its tables for screen readers (a visually hidden <caption>), so a table is never announced as an unnamed grid.
+const PanelTitle=React.createContext('');
+export function Panel({title,detail,action,children,className=''}){return <section className={'panel '+className}><div className="panel-head"><div><h2>{title}</h2>{detail&&<p>{detail}</p>}</div>{action}</div><PanelTitle.Provider value={typeof title==='string'?title:''}>{children}</PanelTitle.Provider></section>;}
+export function Table({columns,rows,empty='Nenhum registro encontrado.',rowAttrs,caption}){const panelTitle=React.useContext(PanelTitle),name=caption||panelTitle;if(!rows.length)return <Empty title={empty}/>;return <div className="table-scroll"><table>{name&&<caption className="sr-only">{name}</caption>}<thead><tr>{columns.map(c=><th scope="col" key={c[0]}>{c[0]}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id||i} {...(rowAttrs?rowAttrs(row):null)}>{columns.map(([name,render])=><td data-label={name} key={name}><div className="cell-content">{render(row)}</div></td>)}</tr>)}</tbody></table></div>;}
 export function Modal({title,children,close,locked=false}){
-  const ref=useRef(null),titleId=useId();
-  useEffect(()=>{const previous=document.activeElement,dialog=ref.current;dialog.showModal();dialog.querySelector('[data-autofocus]')?.focus();return()=>{dialog.close();if(previous?.isConnected)previous.focus?.();};},[]);
+  const ref=useRef(null),titleId=useId(),latest=useRef({close,locked});
+  useEffect(()=>{latest.current={close,locked};});
+  // showModal() makes everything outside inert and keeps Tab inside the dialog (the focus is trapped by the browser); on unmount the focus goes back to the control that opened it.
+  // The click on the backdrop is a pointer-only shortcut: the keyboard has Esc (onCancel) and the "Fechar janela" button, so it is attached here and not as a JSX
+  // handler on the non-interactive <dialog> (which is what jsx-a11y rightly refuses).
+  useEffect(()=>{
+    const previous=document.activeElement,dialog=ref.current;dialog.showModal();dialog.querySelector('[data-autofocus]')?.focus();
+    const backdrop=e=>{const {close:dismiss,locked:fixed}=latest.current;if(fixed||e.target!==dialog)return;const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismiss();};
+    dialog.addEventListener('click',backdrop);
+    return()=>{dialog.removeEventListener('click',backdrop);dialog.close();if(previous?.isConnected)previous.focus?.();};
+  },[]);
   // `locked` (one-time secrets): Esc and a click on the backdrop do not dismiss it; only the buttons do.
   // If the browser closes a locked dialog anyway (a second Esc), it is opened again.
   const reopen=()=>{const dialog=ref.current;if(locked&&dialog?.isConnected&&!dialog.open)dialog.showModal();};
-  return <dialog ref={ref} aria-labelledby={titleId} onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen} onClick={e=>{if(!locked&&e.target===e.currentTarget){const r=e.currentTarget.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}}}><header><div><span className="eyebrow">MotoBot · Oficina</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
+  return <dialog ref={ref} aria-labelledby={titleId} aria-modal="true" onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen}><header><div><span className="eyebrow">MotoBot · Oficina</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
 }
 export function Form({fields,initial={},onSubmit,label='Salvar',children}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -62,7 +75,9 @@ export function Form({fields,initial={},onSubmit,label='Salvar',children}){
     {children}{error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}<div className="form-actions"><Button type="submit" busy={busy}>{label}</Button></div>
   </form>;
 }
-export function Toast({value,close}){const error=value?.tone==='error';return <m.div initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} className={'toast '+(error?'toast-error':'')} role={error?'alert':'status'}>{error?<AlertCircle size={20}/>:<CheckCircle2 size={20}/>}<span>{typeof value==='string'?value:value.message}</span><button type="button" className="icon-button" onClick={close} aria-label="Fechar aviso"><X size={18}/></button></m.div>;}
+// Both live regions stay mounted (empty) and the toast is rendered inside the right one: a region that appears together with its text is announced
+// unreliably by some screen readers, one that already exists and receives the text is announced everywhere. Errors go to role=alert, the rest to role=status.
+export function Toast({value,close}){const error=value?.tone==='error',card=value?<m.div initial={{opacity:0,y:10}} animate={{opacity:1,y:0}} className={'toast '+(error?'toast-error':'')}>{error?<AlertCircle size={20}/>:<CheckCircle2 size={20}/>}<span>{typeof value==='string'?value:value.message}</span><button type="button" className="icon-button" onClick={close} aria-label="Fechar aviso"><X size={18}/></button></m.div>:null;return <div className="toast-live"><div role="status">{error?null:card}</div><div role="alert">{error?card:null}</div></div>;}
 // A real <a href download> (works with the middle click, "save link as" and without scripts) whose plain click is
 // fetched instead, so a refusal from the server (403, rate limit 429, 5xx) is shown right below the link in readable
 // words instead of the browser saving the error as a file. `path` is relative to the API base, like api().

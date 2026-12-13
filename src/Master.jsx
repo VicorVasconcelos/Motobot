@@ -121,5 +121,5 @@ export default function Master(){
         {route.name==='keys'&&<KeysPage key={route.botId} id={route.id} botId={route.botId} ctx={ctx}/>}
         {route.name==='notfound'&&<Empty title="Página não encontrada"><Link to={MASTER_HOME} go={go}>Voltar para Empresas</Link></Empty>}
       </div></main>
-    {modal&&<Modal key={modal.id} title={modal.title} locked={modal.locked} close={()=>setModal(null)}>{typeof modal.body==='function'?modal.body(data):modal.body}</Modal>}{toast&&<Toast value={toast} close={()=>setToast('')}/>}</div>;
+    {modal&&<Modal key={modal.id} title={modal.title} locked={modal.locked} close={()=>setModal(null)}>{typeof modal.body==='function'?modal.body(data):modal.body}</Modal>}<Toast value={toast} close={()=>setToast('')}/></div>;
 }

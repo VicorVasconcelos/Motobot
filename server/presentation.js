@@ -21,8 +21,9 @@ h1{font-size:clamp(1.6rem,6vw,2.3rem);margin:12px 0 6px}p{color:#9BA3AE;margin:0
 .cta{display:inline-block;background:#76D600;color:#121518;font-weight:700;text-decoration:none;padding:14px 26px;border-radius:12px;box-shadow:0 0 14px rgba(118,214,0,.25)}
 section{background:#262B30;border:1px solid #343A40;border-radius:12px;padding:18px;margin-top:18px}h2{font-size:1.1rem;margin:0 0 10px}
 ul{list-style:none;margin:0;padding:0}ul li{display:grid;grid-template-columns:1fr auto auto;gap:12px;padding:10px 0;border-top:1px solid #32373D}ul li:first-child{border-top:0}ul li small{color:#9BA3AE}
-ol{margin:0;padding-left:20px;color:#9BA3AE}footer{text-align:center;color:#9BA3AE;font-size:.85rem;margin-top:28px}${legalCss}
-</style></head><body><main>
+ol{margin:0;padding-left:20px;color:#9BA3AE}footer{text-align:center;color:#9BA3AE;font-size:.85rem;margin-top:28px}a:focus-visible{outline:3px solid #76D600;outline-offset:3px}[tabindex="-1"]:focus{outline:none}
+.skip{position:absolute;left:-9999px;top:0}.skip:focus{left:12px;top:12px;z-index:10;background:#262B30;color:#F2F4F7;padding:10px 14px;border:2px solid #76D600;border-radius:8px}${legalCss}
+</style></head><body><a class="skip" href="#conteudo">Ir para o conteúdo</a><main id="conteudo" tabindex="-1">
 <header><img src="/logo-kodex.png" alt="" width="72" height="66"><h1>${esc(name)}</h1><p>Agende seu serviço pelo WhatsApp, a qualquer hora, com a ${esc(assistant)}.</p>${link?`<a class="cta" href="${esc(link)}" rel="noopener">Chamar no WhatsApp</a>`:''}</header>
 ${cards?`<section><h2>Serviços</h2><ul>${cards}</ul></section>`:''}
 <section><h2>Como funciona</h2><ol><li>Você chama no WhatsApp.</li><li>A ${esc(assistant)} entende o que você precisa e mostra os horários livres.</li><li>Você confirma e recebe o lembrete do agendamento.</li></ol></section>

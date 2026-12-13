@@ -10,6 +10,10 @@
   --line-surface:#343A40;
   --bg-input:#1B1F23;
   --line-input:#383E45;
+  /* Border of an input/select/textarea: WCAG 1.4.11 asks 3:1 against the surface around it (the decorative --line-input is 1.3:1). */
+  --line-control:#78818C;
+  /* Keyboard focus ring: 3:1 or more against every surface of the theme (WCAG 2.4.11/1.4.11). */
+  --focus-ring:#76D600;
   --bg-hover:#2E343A;
   --lime:#76D600;
   --lime-hover:#84E800;
@@ -48,9 +52,9 @@ a{color:var(--lime)}
 .skip-link{background:var(--bg-surface);color:var(--text);border-color:var(--lime)}
 
 /* ---------- Forms ---------- */
-input,select,textarea{background:var(--bg-input);border:1px solid var(--line-input);border-radius:10px;color:var(--text)}
-input::placeholder,textarea::placeholder{color:#6E7782}
-input:focus,textarea:focus,select:focus{outline:2px solid rgba(118,214,0,.55);outline-offset:1px;border-color:var(--lime)}
+input,select,textarea{background:var(--bg-input);border:1px solid var(--line-control);border-radius:10px;color:var(--text)}
+input::placeholder,textarea::placeholder{color:#8F99A5}
+input:focus,textarea:focus,select:focus{outline:2px solid var(--focus-ring);outline-offset:1px;border-color:var(--focus-ring)}
 input[type=checkbox]{accent-color:var(--lime)}
 select option{background:var(--bg-input);color:var(--text)}
 .field>label{color:var(--text)}
@@ -106,7 +110,7 @@ select option{background:var(--bg-input);color:var(--text)}
 .breadcrumb>span.system-title{padding:0;border:0;font-size:19px;font-weight:800;letter-spacing:-.02em;background:linear-gradient(180deg,#FFFFFF 0%,#C9D1DA 55%,#9AA4B0 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
 .breadcrumb>span.crumb{padding:0 14px;border-left:1px solid var(--line-chrome);border-right:1px solid var(--line-chrome)}
 .today-label{color:var(--text-2)}
-.scope{background:var(--bg-input);border:1px solid var(--line-input);color:var(--text-2)}
+.scope{background:var(--bg-input);border:1px solid var(--line-control);color:var(--text-2)}
 .scope select{color:var(--text)}
 .notify{position:relative}
 .notify-count{position:absolute;top:3px;right:2px;display:flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:var(--lime);color:var(--on-lime);font-size:11px;font-weight:800;box-shadow:0 0 0 2px var(--bg-chrome)}
@@ -417,6 +421,8 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
   --line-surface:#DDE2E8;
   --bg-input:#FFFFFF;
   --line-input:#C4CCD5;
+  --line-control:#6B7682;
+  --focus-ring:#1F5F9E;
   --bg-hover:#E9EEF3;
   --lime:#346F00;
   --lime-hover:#2A5C00;
@@ -432,7 +438,7 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 }
 :root[data-theme="light"] ::selection{background:rgba(63,138,0,.25);color:#14181C}
 :root[data-theme="light"] *{scrollbar-color:#B7C0C9 transparent}
-:root[data-theme="light"] input::placeholder,:root[data-theme="light"] textarea::placeholder{color:#6B7681}
+:root[data-theme="light"] input::placeholder,:root[data-theme="light"] textarea::placeholder{color:#5F6B77}
 :root[data-theme="light"] .sidebar nav>button.active,:root[data-theme="light"] .sidebar nav>a.active,:root[data-theme="light"] .shortcut.active{background:linear-gradient(90deg,#DCE9F7 0%,#FFFFFF 100%);border-color:#9DBBE0;box-shadow:none;color:#0A2540}
 :root[data-theme="light"] .button.secondary,:root[data-theme="light"] .button.outline{background:var(--bg-surface)}
 .theme-toggle{flex:none}
@@ -469,7 +475,7 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 :root[data-theme="light"] .message.out{border-color:#1F4A78}
 :root[data-theme="light"] .message.out,
 :root[data-theme="light"] .auth-story{
-  --bg-base:#1E2226;--bg-chrome:#23272B;--line-chrome:#32373D;--bg-surface:#262B30;--line-surface:#343A40;--bg-input:#1B1F23;--line-input:#383E45;--bg-hover:#2E343A;
+  --bg-base:#1E2226;--bg-chrome:#23272B;--line-chrome:#32373D;--bg-surface:#262B30;--line-surface:#343A40;--bg-input:#1B1F23;--line-input:#383E45;--line-control:#78818C;--focus-ring:#76D600;--bg-hover:#2E343A;
   --lime:#76D600;--lime-hover:#84E800;--on-lime:#121518;--lime-glow:0 0 14px rgba(118,214,0,.25);
   --text:#F2F4F7;--text-2:#B8C2CE;--warn:#F5B942;--danger:#FF7A7A;--info:#8FB8E8;
   --ink:#F2F4F7;--muted:#B8C2CE;--line:#343A40;--accent:#76D600;--accent-hover:#84E800;--selected:#2E343A;
@@ -479,9 +485,23 @@ a.button{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 :root[data-theme="light"] .message.out a,:root[data-theme="light"] .auth-story a{color:var(--lime)}
 /* The wordmark has light-grey lettering made for a dark plate; on a white sidebar it sits on a navy plate. */
 :root[data-theme="light"] .sidebar .brand-wordmark{box-sizing:border-box;padding:8px 10px;border-radius:12px;background:#0A2540}
-/* Focus ring with enough contrast on white (the dark theme's translucent lime is too faint there). */
-:root[data-theme="light"] input:focus,:root[data-theme="light"] textarea:focus,:root[data-theme="light"] select:focus{outline:2px solid var(--lime)}
-:root[data-theme="light"] a:focus-visible,:root[data-theme="light"] button:focus-visible{outline:2px solid #1F5F9E;outline-offset:2px}
+/* Focus ring: one token per theme (--focus-ring), 3:1 or more on every surface. The inputs keep their own :focus rule above (border + ring). */
+a:focus-visible,button:focus-visible,summary:focus-visible,[role="button"]:focus-visible,[role="switch"]:focus-visible,[role="tab"]:focus-visible{outline:3px solid var(--focus-ring);outline-offset:2px}
+input[type=checkbox]:focus-visible,input[type=radio]:focus-visible{outline:3px solid var(--focus-ring);outline-offset:2px}
+[tabindex="-1"]:focus{outline:none}
+/* The live regions of the toast: kept in the DOM, out of the layout. */
+.toast-live{position:fixed;right:0;bottom:0;width:0;height:0}
+.back-link a{display:inline-flex;align-items:center;min-height:40px}
+/* <summary> ("Detalhes técnicos") is a control: 24px of height at least (2.5.8), 40px on the phone. */
+summary{padding-block:4px;cursor:pointer}
+@media(max-width:900px){summary{padding-block:10px}}
+.toast .icon-button{min-width:40px;min-height:40px}
+/* Touch: 40px at least on the phone (the desktop keeps 44px). */
+@media(max-width:520px){
+  .top-tools>.icon-button{min-width:40px;padding:6px}
+  .scope select{max-width:112px}
+  .text-button{min-height:40px}
+}
 #page-title:focus{outline:none}
 .load-error{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .conv-phone{display:block;color:var(--text-2)}

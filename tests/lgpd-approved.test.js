@@ -885,12 +885,15 @@ test('master backup download: without a secret the behavior is the same as befor
 // ---------------------------------------------------------------------------------------------------------------------
 
 const sha=text=>createHash('sha256').update(text).digest('hex');
-// SHA-256 of what these pages looked like BEFORE this change (measured on the original code): with the flag off nothing about them may differ.
+// SHA-256 of what these pages looked like BEFORE the legal-pages change (measured on the original code): with the flag off nothing about them may differ.
+// Re-measured once for M13 (accessibility): the same four pages, with the legal flag off, after the markup and CSS of the accessibility work (skip link, focus ring,
+// field border with 3:1, aria-invalid on the field that has the error). The legal texts and the routes were not touched. The guard stays what it was: with the flag off,
+// the page is exactly what the code renders without legal links (the assertions below compare it with renderSignup/renderPresentation without them).
 const BASELINE={
-  signup:'1d79061efdab7e3a772f28b2bba83743716ab706dff021194be3d687bf145721',
-  signupError:'0247652b6b9aa759adb4632cb78b953605f9c39049a5f41d832f99f435bb6529',
-  presentation:'6f87253804eaa99d8f8ddaa1172d0a60896dc22d2c3cf311f94b973903fcff2e',
-  presentationMin:'5a95ab55ca25427eac237835776dd95acd26859da4cae273cccbc94d50b72b0b'
+  signup:'7a90cb1b46b7f612fb8d126cbed876bf7c1e46b0ff5319d382059ec527c89bf1',
+  signupError:'d3a0b2b775994e797634d3a7ea88c715e0932d73da1cbd49c9820b96690bf07e',
+  presentation:'1b18e3fd6810d598c426418640b25be9854b832b771a2e6c01b34c8dda5d1be5',
+  presentationMin:'59050968c26375713fbe0a4aea4c8967f5a8b125b670cd3d6e853efe25c4edb0'
 };
 const PRESENTATION_INPUT={settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000},{name:'Avaliação',duration:30,price:0}]};
 const SIGNUP_ERROR_INPUT={trialDays:3,error:'Erro',values:{company:'A',name:'B',email:'c@d.e'},env:{KODEX_CONTACT_PHONE:'(11) 91111-2222'}};
