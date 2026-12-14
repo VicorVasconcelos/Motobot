@@ -259,7 +259,7 @@ test('tenant identity: login, navigation, title and loading use the Drogaria bra
   assert.ok(auth.includes('tenant.brand')&&auth.includes('brandLogo'),'login consumes the configured company logo');
   assert.ok(auth.includes('Acesso da ${tenant.name||\'drogaria\'}')&&auth.includes("retail?'Entrar':'Entrar na oficina'"),'login labels follow tenant segment and company name');
   assert.ok(auth.includes('pedidos')||auth.includes('Pedidos, entrega e clientes'),'login copy is retail-specific');
-  assert.ok(shell.includes("document.title=`${data.settings.name}"),'tenant title updates on every page');
+  assert.ok(shell.includes("applyBrand({name:data.settings.name,profile,brand},{base:APP_BASE,title:`${data.settings.name}"),'tenant title updates on every page (and caches the brand for the first paint)');
   assert.ok(shell.includes('brand?.colors?.primary')&&shell.includes('brand?.colors?.accent'),'tenant palette drives the operation theme');
   assert.ok(shell.includes("profile?.segment==='drogaria'&&group.id==='shop'?'Estoque'"),'drogaria navigation uses its own group label');
   assert.ok(components.includes('Preparando ${name}')&&main.includes('tenant={session.tenant}'),'loading screen receives tenant identity');

@@ -2,8 +2,9 @@ import {SAFE_COLORS} from './presentation-config.js';
 
 // Presentation models (presets) that the master panel APPLIES to a company: the content is copied into that company's settings.presentation,
 // where it is edited from then on. Nothing here reads or writes data; presetContent always returns a fresh deep copy.
-// Wording rule: only what the system does today is stated as fact; what the retail flow still has to deliver (orders, delivery, order status)
-// is written as "objetivo da implantação" until the Fatia 1 ships it.
+// Wording rule: this is the store's page for its final customer — second
+// person, ordering by WhatsApp, no implantation/proposal talk and no
+// owner-facing benefits. Only what the system does today is stated as fact.
 
 export const PRESET_IDS=Object.freeze(['drogaria-nacional','drogaria']);
 
@@ -16,16 +17,16 @@ const copy=(storeName='Drogaria Nacional')=>({
     cta:{label:'Peça pelo WhatsApp',url:KODEX_CONTACT.whatsappUrl}
   },
   steps:[
-    {title:'O cliente pede pelo WhatsApp',text:'Ele escreve o que precisa, a qualquer hora, e a Lara responde na hora.'},
-    {title:'A Lara confirma produto, preço e estoque',text:'A resposta usa o catálogo cadastrado e mostra os valores e as unidades disponíveis.'},
+    {title:'Peça pelo WhatsApp',text:'Escreva o que você precisa, a qualquer hora, e a Lara responde na hora.'},
+    {title:'A Lara confirma produto, preço e estoque',text:'A resposta usa o catálogo da loja e mostra os valores e as unidades disponíveis.'},
     {title:'Escolha entrega ou retirada',text:'Confirme o pedido e receba um código para acompanhar a separação e a entrega ou retirada.'}
   ],
   benefits:[
-    {title:'Atendimento imediato',text:'A Lara responde na hora, inclusive no horário de pico e fora do horário comercial.'},
-    {title:'Pedidos organizados',text:'Cada pedido confirmado recebe um código e aparece na fila da loja.'},
-    {title:'Status para o cliente',text:'A equipe atualiza a situação e o cliente recebe o aviso pelo WhatsApp.'},
-    {title:'Estoque mínimo avisando antes de faltar',text:'O painel avisa quando um item chega ao estoque mínimo definido pela drogaria.'},
-    {title:'Histórico do cliente e dos pedidos',text:'As conversas e os pedidos ficam registrados no painel.'}
+    {title:'Atendimento imediato',text:'A Lara responde na hora, sem você esperar na fila do telefone.'},
+    {title:'Preço e disponibilidade confirmados',text:'Você sabe o valor e se o produto está disponível antes de confirmar.'},
+    {title:'Pedido com código de acompanhamento',text:'Cada pedido confirmado recebe um código e você recebe os avisos de situação pelo WhatsApp.'},
+    {title:'Entrega ou retirada',text:'Receba em casa, nas áreas atendidas, ou retire na loja.'},
+    {title:'Equipe da loja quando precisar',text:'Se precisar, uma pessoa da loja continua a conversa com você.'}
   ],
   safety:{
     title:'Atendimento da equipe',
@@ -58,7 +59,7 @@ const BUILDERS={
     v:1,robots:'noindex',
     brand:{name:String(name||'').trim()||'Drogaria',tagline:'Atendimento pelo WhatsApp',colors:{...SAFE_COLORS}},
     ...copy(String(name||'Drogaria').trim()||'Drogaria'),
-    footer:{text:'Apresentação preparada pela KodeX Software House.'}
+    footer:{text:`Atendimento digital da ${String(name||'Drogaria').trim()||'Drogaria'}.`}
   })
 };
 

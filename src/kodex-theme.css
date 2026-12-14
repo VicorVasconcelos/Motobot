@@ -625,3 +625,26 @@ summary{padding-block:4px;cursor:pointer}
 .loading-retail h2{color:var(--tenant-primary)}
 .retail-flow-block{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 14px;padding:12px 16px;border:1px solid var(--line,#dfe6f0);border-left:6px solid var(--tenant-accent,#FCC705);border-radius:12px;background:var(--paper,#fff)}
 .retail-flow-block span{color:var(--muted,#53657f)}
+
+/* Brand slot never collapses while the logo loads or when navigating: fixed
+   reserved height + contain, and the topbar logo only appears on mobile
+   (on desktop the sidebar logo already names the company). */
+.retail-app .sidebar-brand .tenant-logo{height:96px;width:100%;max-width:180px;object-fit:contain}
+.auth-story .tenant-logo{height:150px;width:150px;object-fit:contain}
+.retail-app .tenant-header-logo{display:none}
+.loading .loading-logo{width:160px;height:160px;object-fit:contain;margin:0 auto 12px;display:block}
+.workspace-status{font-size:12px}
+@media(max-width:900px){
+  .retail-app .tenant-header-logo{display:block;width:40px;height:40px;object-fit:contain;flex:none}
+  .retail-app .sidebar-brand .tenant-logo{height:84px}
+}
+/* Operação (drogaria): summary panels under the recent orders fill the page
+   with store structure instead of dead space. */
+.retail-overview-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px;align-items:start}
+.retail-overview-grid .panel{margin-bottom:0}
+.retail-summary{margin:0;display:flex;flex-direction:column}
+.retail-summary>div{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:9px 0;border-bottom:1px solid var(--line,#343A40);font-size:13px}
+.retail-summary>div:last-child{border-bottom:0}
+.retail-summary dt{color:var(--muted,#9BA3AE)}
+.retail-summary dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:1100px){.retail-overview-grid{grid-template-columns:1fr}}

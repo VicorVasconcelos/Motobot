@@ -1,7 +1,8 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {X,ArrowUpRight,Inbox,Eye,EyeOff,AlertCircle,CheckCircle2} from 'lucide-react';
 import {m} from 'motion/react';
-import {labels,API_BASE,downloadFile} from './api';
+import {labels,API_BASE,APP_BASE,downloadFile} from './api';
+import {applyBrand,normalizeBrand,readBrandCache,slugDisplayName} from './brandCache';
 // `reason` explains a disabled button: it is the `title` and a visually hidden sibling that the button
 // points to with aria-describedby (so it is not part of the button's accessible name).
 // An async onClick keeps the button busy until it settles; a second click meanwhile is ignored.
@@ -92,6 +93,14 @@ export function DownloadLink({path,filename,className='button secondary',childre
   }
   return <><a className={className} href={API_BASE+path} download={filename} aria-busy={busy||undefined} onClick={click}>{children}</a>{error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}</>;
 }
-export function LoadingScreen({error,retry,tenant}){const retail=tenant?.profile?.segment==='drogaria',name=tenant?.name||'',logo=tenant?.brand?.logo?.src,colors=tenant?.brand?.colors;useEffect(()=>{if(name)document.title=retail?`${name} · Painel`:'MotoBot · Oficina conectada';const icon=document.querySelector('link[rel="icon"]');if(icon&&logo)icon.href=logo;},[name,retail,logo]);return <div className={"loading"+(retail?' loading-retail':'')} style={retail?{'--tenant-primary':colors?.primary||'#094606','--tenant-accent':colors?.accent||'#FCC705','--tenant-focus':colors?.focus||'#092B7A'}:undefined}><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}>{logo?<img className="loading-logo" src={logo} alt={`Logo da ${name}`} width="160" height="160"/>:<span className="eyebrow">{name||'MotoBot'}</span>}<h2>{error?'N\u00e3o foi poss\u00edvel carregar':retail?`Preparando ${name}`:name?'Preparando sua oficina':'Carregando'}</h2><p>{error||'Estamos organizando os dados da sua opera\u00e7\u00e3o.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;}
+export function LoadingScreen({error,retry,tenant}){
+  // Before /session answers, the cached identity of the last session (or the
+  // tenant slug) already names the company: no generic brand flash.
+  const cached=React.useMemo(()=>typeof localStorage==='undefined'?null:readBrandCache(localStorage,APP_BASE),[]);
+  const known=normalizeBrand(tenant),brand=known||cached;
+  const retail=brand?.segment==='drogaria',name=brand?.name||slugDisplayName(typeof location==='undefined'?'':location.pathname),logo=brand?.logo?.src,colors=brand?.colors;
+  const knownName=known?.name,knownLogo=known?.logo?.src,knownColors=known?.colors;useEffect(()=>{if(knownName)applyBrand({name:knownName,segment:brand?.segment,logo:knownLogo?{src:knownLogo}:null,colors:knownColors},{base:APP_BASE,title:`${knownName} · Painel`});else if(name&&document.title==='Painel')document.title=`${name} · Painel`;},[knownName,knownLogo,knownColors,brand?.segment,name]);
+  return <div className={"loading"+(retail?' loading-retail':'')} style={colors?{'--tenant-primary':colors.primary||'#094606','--tenant-accent':colors.accent||'#FCC705','--tenant-focus':colors.focus||'#092B7A'}:undefined}><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}>{logo?<img className="loading-logo" src={logo} alt={`Logo da ${name}`} width="160" height="160"/>:name?<span className="eyebrow">{name}</span>:null}<h2>{error?'Não foi possível carregar':name?`Preparando ${name}`:'Carregando'}</h2><p>{error||'Estamos organizando os dados da sua operação.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;
+}
 export const Option=(value,label)=>({value,label});
 export const Jump=({children,onClick})=><button type="button" className="text-button" onClick={onClick}>{children}<ArrowUpRight size={16}/></button>;

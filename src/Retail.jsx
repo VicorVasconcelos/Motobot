@@ -4,7 +4,8 @@ import {
   MapPin, Minus, PackageCheck, Phone, Pill, Plus, Receipt, Search, ShoppingBag, Store,
   TriangleAlert, Palette, Truck, Upload, Users
 } from 'lucide-react';
-import {api, brl, stamp} from './api';
+import {api, brl, dayOf, stamp} from './api';
+import {formatPhone, hoursLines, scopedRetail} from './retailView';
 import {Button, Demo, Empty, Field, Form, Panel} from './components';
 
 // Telas da drogaria (segmento retail). Todas recebem o contexto inteiro do main.jsx
@@ -26,15 +27,6 @@ const norm = value => String(value || '').normalize('NFD').replace(/[\u0300-\u03
 const digits = value => String(value || '').replace(/\D/g, '');
 const orderTotal = order => Number(order?.subtotal || 0) + Number(order?.delivery_fee || 0);
 const fulfillmentLabel = order => (order?.fulfillment === 'delivery' ? 'Entrega' : 'Retirada');
-
-// 5561999999999 -> +55 61 99999-9999 · 61999999999 -> (61) 99999-9999 · resto sai como veio.
-function formatPhone(value) {
-  const d = digits(value);
-  const split = rest => (rest.length > 8 ? `${rest.slice(0, rest.length - 4)}-${rest.slice(-4)}` : rest);
-  if ((d.length === 13 || d.length === 12) && d.startsWith('55')) return `+55 ${d.slice(2, 4)} ${split(d.slice(4))}`;
-  if (d.length === 11 || d.length === 10) return `(${d.slice(0, 2)}) ${split(d.slice(2))}`;
-  return String(value || '—');
-}
 
 function Heading({eyebrow, title, children, action}) {
   return (
@@ -81,8 +73,8 @@ const stockState = product => {
 };
 
 // ---------------------------------------------------------------- 7 · Operação
-export function RetailOverview({d, go}) {
-  const orders = d.retailOrders || [], conversations = d.conversations || [], products = d.products || [];
+export function RetailOverview({d, go, mode = 'real'}) {
+  const {orders, conversations} = scopedRetail(d, mode), products = d.products || [];
   const count = status => orders.filter(o => o.status === status).length;
   const low = products.filter(p => Number(p.stock || 0) <= Number(p.minimum || 0));
   const stats = [
@@ -94,6 +86,28 @@ export function RetailOverview({d, go}) {
     [Headset, 'Atendimento da equipe', conversations.filter(c => c.human).length]
   ];
   const recent = orders.slice(0, 6);
+  const valid = orders.filter(o => o.status !== 'cancelled');
+  const todayOrders = valid.filter(o => dayOf(o.created_at) === d.today);
+  const revenue = list => list.reduce((sum, o) => sum + orderTotal(o), 0);
+  const outOfStock = products.filter(p => Number(p.stock || 0) <= 0);
+  const summary = [
+    ['Pedidos hoje', [
+      ['Recebidos hoje', todayOrders.length],
+      ['Valor de hoje', brl(revenue(todayOrders))],
+      ['Ticket médio', valid.length ? brl(Math.round(revenue(valid) / valid.length)) : '—'],
+      ['Aguardando separação', count('received')]
+    ]],
+    ['Atendimento', [
+      ['Conversas com a Lara', conversations.filter(c => !c.human).length],
+      ['Conversas com a equipe', conversations.filter(c => c.human).length],
+      ['WhatsApp da loja', d.whatsapp?.status === 'ready' ? 'Conectado' : 'Desconectado']
+    ]],
+    ['Estoque', [
+      ['Produtos no catálogo', products.length],
+      ['No estoque mínimo ou abaixo', low.length],
+      ['Sem estoque', outOfStock.length]
+    ]]
+  ];
   return (
     <>
       <Heading eyebrow="Resumo da loja" title="Operação" action={go && <Button className="retail-cta" onClick={() => go('agenda')}>Abrir fila de pedidos</Button>}>
@@ -129,7 +143,7 @@ export function RetailOverview({d, go}) {
               {recent.map(o => (
                 <tr key={o.id}>
                   <td data-label="Pedido"><b className="retail-code">{o.code}</b></td>
-                  <td data-label="Cliente">{o.customer}<small>{formatPhone(o.phone)}</small></td>
+                  <td data-label="Cliente">{o.customer} <Demo value={o.is_demo} /><small>{formatPhone(o.phone)}</small></td>
                   <td data-label="Situação"><StatusChip status={o.status} label={o.status_label} /></td>
                   <td data-label="Entrega">{fulfillmentLabel(o)}</td>
                   <td data-label="Total" className="retail-num"><b>{brl(orderTotal(o))}</b></td>
@@ -147,6 +161,15 @@ export function RetailOverview({d, go}) {
           </table>
         </div>
       </Panel>
+      <div className="retail-overview-grid">
+        {summary.map(([title, rows]) => (
+          <Panel key={title} title={title}>
+            <dl className="retail-summary">
+              {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+            </dl>
+          </Panel>
+        ))}
+      </div>
     </>
   );
 }
@@ -178,7 +201,7 @@ function OrderCard({order, mutate, onError}) {
         <b className="retail-code">{order.code}</b>
         <small>{stamp(order.created_at)}</small>
       </header>
-      <p className="retail-order-customer"><b>{order.customer}</b><small>{formatPhone(order.phone)}</small></p>
+      <p className="retail-order-customer"><b>{order.customer}</b> <Demo value={order.is_demo} /><small>{formatPhone(order.phone)}</small></p>
       <ul className="retail-order-items">
         {items.map((item, i) => (
           <li key={i}><span>{item.quantity} × {item.name}</span><span>{brl(Number(item.quantity || 0) * Number(item.unit_price || 0))}</span></li>
@@ -204,9 +227,9 @@ function OrderCard({order, mutate, onError}) {
   );
 }
 
-export function RetailQueue({d, mutate, go, setModal}) {
+export function RetailQueue({d, mutate, go, setModal, mode = 'real'}) {
   const [search, setSearch] = useState(''), [fulfillment, setFulfillment] = useState(''), [error, setError] = useState('');
-  const orders = d.retailOrders || [];
+  const {orders} = scopedRetail(d, mode);
   const term = norm(search), termDigits = digits(search);
   const visible = orders.filter(o =>
     (!fulfillment || o.fulfillment === fulfillment) &&
@@ -500,12 +523,12 @@ function CustomerHistory({customer, orders}) {
   );
 }
 
-export function RetailCustomers({d, setModal}) {
+export function RetailCustomers({d, setModal, mode = 'real'}) {
   const [search, setSearch] = useState('');
-  const customers = d.customers || [], orders = d.retailOrders || [];
-  const rows = useMemo(() => (d.customers || []).map(customer => {
+  const {customers, orders} = scopedRetail(d, mode);
+  const rows = useMemo(() => customers.map(customer => {
     const phone = digits(customer.phone), name = norm(customer.name);
-    const mine = (d.retailOrders || []).filter(o => (phone && digits(o.phone) === phone) || (name && norm(o.customer) === name));
+    const mine = orders.filter(o => o.customer_id === customer.id || (phone && digits(o.phone) === phone) || (name && norm(o.customer) === name));
     const paid = mine.filter(o => o.status !== 'cancelled');
     return {
       customer,
@@ -515,7 +538,7 @@ export function RetailCustomers({d, setModal}) {
       last: mine.reduce((latest, o) => (!latest || String(o.created_at) > String(latest) ? o.created_at : latest), null)
     };
   }).sort((a, b) => String(b.last || '').localeCompare(String(a.last || '')) || a.customer.name.localeCompare(b.customer.name, 'pt-BR')),
-  [d.customers, d.retailOrders]);
+  [customers, orders]);
   const term = norm(search), termDigits = digits(search);
   const visible = rows.filter(({customer}) =>
     !term || norm(customer.name).includes(term) || (termDigits && digits(customer.phone).includes(termDigits)));
@@ -564,10 +587,11 @@ export function RetailCustomers({d, setModal}) {
 }
 
 // ---------------------------------------------------------------- Atendimento (simulador)
-export function RetailInbox({d, act}) {
+export function RetailInbox({d, act, mode = 'real'}) {
+  const {conversations} = scopedRetail(d, mode);
   const [selected, setSelected] = useState(''), [messages, setMessages] = useState([]), [text, setText] = useState(''),
     [error, setError] = useState(''), [busy, setBusy] = useState(false),
-    conversation = (d.conversations || []).find(c => c.id === selected);
+    conversation = conversations.find(c => c.id === selected);
   useEffect(() => {
     if (!selected) { setMessages([]); return; }
     let live = true;
@@ -605,14 +629,14 @@ export function RetailInbox({d, act}) {
         Converse com clientes e experimente o atendimento da loja.
       </Heading>
       <div className="retail-inbox">
-        {(d.conversations || []).map(c => (
+        {conversations.map(c => (
           <button key={c.id} type="button" className={selected === c.id ? 'active' : ''} onClick={() => setSelected(c.id)}>
             <b>{c.customer}</b>
             <span>{c.preview || 'Conversa iniciada'}</span>
             <small>{c.human ? 'Com a equipe' : 'Atendimento automático'}</small>
           </button>
         ))}
-        {!d.conversations?.length && <Empty>Abra o simulador para experimentar o atendimento.</Empty>}
+        {!conversations.length && <Empty>Abra o simulador para experimentar o atendimento.</Empty>}
         <section className="retail-chat" aria-label="Conversa selecionada">
           {conversation ? (
             <>
@@ -655,28 +679,6 @@ export function RetailGrowth({page}) {
 }
 
 // ---------------------------------------------------------------- 14 · Empresa
-const WEEKDAYS = {sun: 'Domingo', mon: 'Segunda-feira', tue: 'Terça-feira', wed: 'Quarta-feira', thu: 'Quinta-feira', fri: 'Sexta-feira', sat: 'Sábado',
-  domingo: 'Domingo', segunda: 'Segunda-feira', terca: 'Terça-feira', quarta: 'Quarta-feira', quinta: 'Quinta-feira', sexta: 'Sexta-feira', sabado: 'Sábado'};
-
-function hoursLines(settings) {
-  const days = Array.isArray(settings?.businessHours) ? settings.businessHours : [];
-  if (days.length) {
-    return days.map(entry => {
-      const name = WEEKDAYS[norm(entry?.day)] || entry?.day || 'Dia';
-      if (!entry?.open) return [name, 'Fechado'];
-      const lunch = entry.lunch && entry.lunchStart && entry.lunchEnd ? ` · almoço ${entry.lunchStart}–${entry.lunchEnd}` : '';
-      return [name, `${entry.opening || '—'} às ${entry.closing || '—'}${lunch}`];
-    });
-  }
-  if (settings?.opening || settings?.closing) {
-    const working = Array.isArray(settings.workingDays) && settings.workingDays.length
-      ? settings.workingDays.map(day => WEEKDAYS[norm(day)] || day).join(', ')
-      : 'Dias de funcionamento';
-    return [[working, `${settings.opening || '—'} às ${settings.closing || '—'}`]];
-  }
-  return [];
-}
-
 export function RetailCompany({d, mutate}) {
   const settings = d.settings || {}, operations = d.retailOperations || {}, brand = settings.brand || {};
   const [phone, setPhone] = useState(settings.phone || ''), [address, setAddress] = useState(settings.address || ''),
@@ -719,7 +721,7 @@ export function RetailCompany({d, mutate}) {
         <Panel title="Dados da empresa" detail="Nome, telefone e endereço mostrados aos clientes.">
           <div className="retail-company-identity">
             {brand.logo?.src
-              ? <img className="retail-company-logo" src={brand.logo.src} alt={brand.logo.alt || `Logo da ${settings.name || 'loja'}`} />
+              ? <img className="retail-company-logo" src={brand.logo.src} alt={brand.logo.alt || `Logo da ${settings.name || 'loja'}`} width="76" height="76" decoding="async" />
               : <span className="retail-thumb retail-thumb-empty retail-company-logo-fallback" aria-hidden="true"><Store size={26} /></span>}
             <div>
               <b>{settings.name || 'Drogaria'}</b>
@@ -772,13 +774,13 @@ export function RetailCompany({d, mutate}) {
         <Panel title="Marca da loja" detail="Logo e cores exibidas no painel e na página pública.">
           <div className="retail-brand-preview">
             {brand.logo?.src
-              ? <img className="retail-brand-logo" src={brand.logo.src} alt={brand.logo.alt || `Logo da ${settings.name || 'loja'}`} />
+              ? <img className="retail-brand-logo" src={brand.logo.src} alt={brand.logo.alt || `Logo da ${settings.name || 'loja'}`} width="170" height="84" decoding="async" />
               : <span className="retail-thumb retail-thumb-empty" aria-hidden="true" style={{width: 56, height: 56}}><Store size={28} /></span>}
             <div className="retail-brand-colors">
-              {[['Cor principal', brand.colors?.primary], ['Cor de destaque', brand.colors?.accent]].filter(([, color]) => color).map(([label, color]) => (
+              {[['Cor principal', brand.colors?.primary], ['Cor de destaque', brand.colors?.accent], ['Cor de apoio', brand.colors?.focus], ['Cor dos links', brand.colors?.link]].filter(([, color]) => color).map(([label, color]) => (
                 <span key={label} className="retail-swatch"><i style={{background: color}} aria-hidden="true" />{label}<small>{color}</small></span>
               ))}
-              {!brand.colors?.primary && !brand.colors?.accent && <span className="retail-muted">Cores padrão do sistema.</span>}
+              {!brand.colors?.primary && !brand.colors?.accent && !brand.colors?.focus && <span className="retail-muted">Cores padrão do sistema.</span>}
             </div>
           </div>
           <p className="retail-muted"><Palette size={14} aria-hidden="true" /> Para trocar a logo ou as cores da loja, fale com a equipe KodeX.</p>

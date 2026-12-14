@@ -12,7 +12,9 @@ import {PRESENTATION_LIMITS as L,SAFE_COLORS,cleanText,contrastFailures,isHandle
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const text=(v,max)=>(typeof v==='string'?cleanText(v):'').slice(0,max).trim();
 const whole=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
-const money=cents=>(Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+// "R$ 9,90" with a plain space, always (Intl currency uses a narrow nbsp
+// that collapses visually to "R$9,90" in some renderings).
+const money=cents=>'R$ '+(Number(cents||0)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const BASE=/^\/w\/[a-z][a-z0-9-]{2,39}$/;
 
 function pairs(list,max){
@@ -34,18 +36,50 @@ function logoOf(value,name){
   const sources=[...seen].map(([src,width])=>({src,width})).sort((a,b)=>a.width-b.width);
   return {src:value.src,alt:text(value.alt,L.alt)||`Logo da ${name}`,ratio:value.height/value.width,sources};
 }
+// Configurations saved from the old commercial-proposal preset still sit in
+// production tenants. The public page is the store's page for its final
+// customer, so proposal/owner wording is replaced with store copy at render
+// time instead of being shown; genuine custom copy passes through untouched.
+const PROPOSAL=/implanta[çc][ãa]o|demonstra[çc][ãa]o preparada|preparada pela kodex|quantos pedidos[^?]*perde|atendente virtual da sua|objetivo da implanta/i;
+const OWNER=/\bpainel\b|estoque m[íi]nimo|hist[óo]rico do cliente|fila da loja/i;
+const storeCopy=name=>({
+  headline:'Encontre seus produtos e faça seu pedido pelo WhatsApp',
+  subtitle:`Consulte o catálogo da ${name} e converse com a Lara para confirmar preço, disponibilidade e a forma de receber seu pedido.`,
+  steps:[
+    {title:'Peça pelo WhatsApp',text:'Escreva o que você precisa, a qualquer hora, e a Lara responde na hora.'},
+    {title:'A Lara confirma produto, preço e estoque',text:'A resposta usa o catálogo da loja e mostra os valores e as unidades disponíveis.'},
+    {title:'Escolha entrega ou retirada',text:'Confirme o pedido e receba um código para acompanhar a separação e a entrega ou retirada.'}
+  ],
+  benefits:[
+    {title:'Atendimento imediato',text:'A Lara responde na hora, sem você esperar na fila do telefone.'},
+    {title:'Preço e disponibilidade confirmados',text:'Você sabe o valor e se o produto está disponível antes de confirmar.'},
+    {title:'Pedido com código de acompanhamento',text:'Cada pedido confirmado recebe um código e você recebe os avisos de situação pelo WhatsApp.'},
+    {title:'Entrega ou retirada',text:'Receba em casa, nas áreas atendidas, ou retire na loja.'}
+  ],
+  footer:`Atendimento digital da ${name}.`
+});
 function read(raw){
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
-  const name=text(raw.brand?.name,L.name),headline=text(raw.hero?.headline,L.headline),subtitle=text(raw.hero?.subtitle,L.subtitle),steps=pairs(raw.steps,L.steps),safety=block(raw.safety),offer=block(raw.offer);
-  if(!name||!headline||!subtitle||!steps.length||!safety||!offer)return null;
+  const name=text(raw.brand?.name,L.name),safety=block(raw.safety),offer=block(raw.offer);
+  if(!name||!safety||!offer)return null;
+  const fallback=storeCopy(name);
+  let headline=text(raw.hero?.headline,L.headline),subtitle=text(raw.hero?.subtitle,L.subtitle),steps=pairs(raw.steps,L.steps);
+  if(!headline||!subtitle||!steps.length)return null;
+  if(PROPOSAL.test(headline))headline=fallback.headline;
+  if(PROPOSAL.test(subtitle))subtitle=fallback.subtitle;
+  if(steps.some(step=>PROPOSAL.test(step.title+' '+step.text)||/^o cliente\b/i.test(step.title)))steps=fallback.steps;
+  let benefits=pairs(raw.benefits,L.benefits).filter(item=>!PROPOSAL.test(item.title+' '+item.text)&&!OWNER.test(item.title+' '+item.text));
+  if(benefits.length<2)benefits=fallback.benefits;
+  let footer=text(raw.footer?.text,L.footer);
+  if(!footer||PROPOSAL.test(footer)||/kodex/i.test(footer))footer=fallback.footer;
   const cta=text(raw.hero?.cta?.label,L.label),client=raw.client||{};
   return {
     name,tagline:text(raw.brand?.tagline,L.tagline),logo:logoOf(raw.brand?.logo,name),colors:palette(raw.brand?.colors),
     robots:raw.robots==='index'?'index':'noindex',headline,subtitle,
     cta:cta&&isHttpsUrl(raw.hero?.cta?.url)?{label:cta,url:raw.hero.cta.url}:null,
-    steps,benefits:pairs(raw.benefits,L.benefits),safety,
+    steps,benefits,safety,
     clientInstagram:isHandle(client.instagram)?{handle:client.instagram,url:isInstagramUrl(client.instagramUrl)?client.instagramUrl:null}:null,
-    footer:text(raw.footer?.text,L.footer)
+    footer
   };
 }
 
@@ -171,7 +205,7 @@ ${css(page.colors)}
 ${infoSection}
 ${catalogSection}
 <section aria-labelledby="como"><div class="wrap"><h2 id="como">Como pedir</h2><ol class="steps">${items(page.steps)}</ol></div></section>
-${page.benefits.length?`<section aria-labelledby="beneficios"><div class="wrap"><h2 id="beneficios">Benefícios</h2><ul class="benefits">${items(page.benefits)}</ul></div></section>`:''}
+${page.benefits.length?`<section aria-labelledby="beneficios"><div class="wrap"><h2 id="beneficios">Por que pedir pelo WhatsApp</h2><ul class="benefits">${items(page.benefits)}</ul></div></section>`:''}
 <section class="on-primary" aria-labelledby="seguranca"><div class="wrap"><h2 id="seguranca">${esc(page.safety.title)}</h2><p>${esc(page.safety.text)}</p></div></section>
 </main>
 <footer><div class="wrap"><p><strong>${esc(page.name)}</strong></p>${page.footer?`<p>${esc(page.footer)}</p>`:''}${footerLinks?`<ul class="links">${footerLinks}</ul>`:''}<p class="tech">Tecnologia KodeX</p>${legalNav}</div></footer>${ctaUrl?external(ctaUrl,'Peça pelo WhatsApp','class="btn cta-fixed"'):''}</body></html>`;

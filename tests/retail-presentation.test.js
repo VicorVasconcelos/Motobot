@@ -250,11 +250,12 @@ test('modelos: lista com os dois ids e conteúdo exato pedido pelo dono para dro
   assert.equal(c.contact.whatsappLabel,'WhatsApp (61) 9-8277-5972');assert.equal(c.contact.whatsappUrl,'https://wa.me/5561982775972');
   assert.equal(c.contact.instagram,'@kodexsoftwarehouse');assert.equal(c.contact.instagramUrl,'https://www.instagram.com/kodexsoftwarehouse/');
   assert.equal(c.client.instagram,'@drogarianacionaldf');assert.equal(c.client.instagramUrl,'https://www.instagram.com/drogarianacionaldf/');
-  assert.deepEqual(c.steps.map(s=>s.title),['O cliente pede pelo WhatsApp','A Lara confirma produto, preço e estoque','Escolha entrega ou retirada']);
+  assert.deepEqual(c.steps.map(s=>s.title),['Peça pelo WhatsApp','A Lara confirma produto, preço e estoque','Escolha entrega ou retirada']);
   assert.match(c.steps[2].text,/código para acompanhar/);
   assert.equal(c.benefits.length,5);
   const benefits=c.benefits.map(b=>b.title+' '+b.text).join(' ').toLowerCase();
-  for(const topic of ['imediato','horário de pico','fora do horário comercial','organizad','status','estoque mínimo','histórico'])assert.ok(benefits.includes(topic),'benefício: '+topic);
+  for(const topic of ['imediato','preço e disponibilidade','código de acompanhamento','entrega ou retirada','equipe da loja'])assert.ok(benefits.includes(topic),'benefício: '+topic);
+  assert.doesNotMatch(benefits,/painel|estoque mínimo|histórico|fila da loja|implanta/,'benefícios são para o cliente final, não para o dono');
   assert.equal(c.safety.title,'Atendimento da equipe');
   assert.match(c.safety.text,/uma pessoa da Drogaria Nacional pode continuar a conversa/);
   assert.equal(c.offer.title,'Faça seu pedido');assert.match(c.offer.text,/peça pelo WhatsApp da Drogaria Nacional/);
@@ -273,7 +274,7 @@ test('modelos: nada além do que existe — sem integração, pagamento, número
   assert.deepEqual([...new Set(digits)].sort(),['61','8277','9','5972'].sort(),'não promete métricas, desconto ou pagamento que não existem');
   const nacional=good();
   assert.match(nacional.steps[1].text+' '+nacional.hero.subtitle,/catálogo|estoque/i);
-  assert.match(nacional.benefits.find(b=>/pedidos organizados/i.test(b.title)).text,/código|fila/i);
+  assert.match(nacional.benefits.find(b=>/código de acompanhamento/i.test(b.title)).text,/código|avisos/i);
 });
 
 test('modelos: o genérico não leva marca nem Instagram do cliente e usa o nome da empresa; os conteúdos são cópias independentes',()=>{
@@ -384,7 +385,7 @@ test('página: mudar a configuração muda a página (nome, headline, cores, CTA
   assert.ok(after.includes('Responda mais rápido no WhatsApp?')&&!after.includes('Quantos pedidos'));
   assert.ok(after.includes('href="https://wa.me/5511988887777?text=Ol%C3%A1!%20Quero%20fazer%20um%20pedido."')&&after.includes('Peça pelo WhatsApp'));
   assert.match(vars(style(after))['--primary'],/#0B3D91/i);assert.match(vars(style(before))['--primary'],/#094606/i);
-  assert.ok(after.includes('Primeiro passo novo')&&!after.includes('O cliente pede pelo WhatsApp'));
+  assert.ok(after.includes('Primeiro passo novo')&&!after.includes('<h3>Peça pelo WhatsApp</h3>'));
   assert.doesNotMatch(after,/name="robots"/,'robots:"index" não envia noindex');assert.match(before,/name="robots" content="noindex,nofollow"/);
   assert.ok(!/<img\b/.test(after));
   assert.equal(render(),before,'mesma configuração, mesma página (determinística)');

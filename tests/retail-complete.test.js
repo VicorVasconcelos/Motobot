@@ -35,3 +35,141 @@ test('CSV em português com ponto e vírgula, acentos e preço brasileiro; erro 
   assert.throws(()=>parseProductCsv('nome;código;estoque;mínimo\nX;X-1;1;0'),/Coluna obrigatória ausente: preço/);
   assert.throws(()=>parseProductCsv('name;sku;stock;minimum\nX;X-1;1;0'),/Coluna obrigatória ausente: preço/,'erro em português mesmo com cabeçalho em inglês');
 });
+
+// ---- Fatia fluxo da Lara drogaria (itens 11-19): ponta a ponta pelo mecanismo existente (createRetailConversation) ----
+function retailSettings(f,{delivery=false,fee=500,pixKey}={}){f.store.saveSettings({retail:{v:1,delivery:{enabled:delivery,areas:delivery?[{name:'Centro',fee}]:[],fee:{amount:fee,currency:'BRL',example:false,label:'Taxa'},minimumOrder:{amount:0}},pickup:{enabled:true},payment:{methods:['pix_on_delivery','cash','card_on_delivery'],online:false,...(pixKey?{pixKey}:{})},prescription:{policy:'pharmacist_only'}}});}
+const stockOf=(f,sku)=>f.store.one('SELECT stock FROM products WHERE sku=?',sku).stock;
+const setStock=(f,sku,stock)=>f.store.run('UPDATE products SET stock=? WHERE sku=?',stock,sku);
+
+test('11: vários produtos e quantidades na mesma mensagem somam certo (2 álcoois + 1 vitamina = R$ 42,70)',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const offer=bot.respond(c,'quero 2 álcoois 70% e 1 vitamina C');
+ assert.match(offer.text,/2 × Álcool 70% 1 L — R\$ 23,80/);assert.match(offer.text,/1 × Vitamina C 1 g — R\$ 18,90/);assert.match(offer.text,/Total dos produtos: R\$ 42,70/);
+ assert.doesNotMatch(offer.text,/R\$\u00a0/,'preço sempre com espaço comum');
+ bot.respond(c,'retirada');assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado! Código DR-/);
+ const order=f.store.one('SELECT * FROM retail_orders');assert.equal(order.subtotal,4270);
+ assert.deepEqual(f.store.all('SELECT name,quantity FROM retail_order_items ORDER BY name').map(i=>[i.name,i.quantity]),[['Vitamina C 1 g',1],['Álcool 70% 1 L',2]]);
+ assert.equal(stockOf(f,'ALC-70-1L'),12);assert.equal(stockOf(f,'VIT-C-1G'),17);});
+
+test('11: quantidade acima do estoque avisa o limite real, oferece o disponível ou atendente e nunca confirma o impossível',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);setStock(f,'DIP-500',18);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const offer=bot.respond(c,'quero 500 dipironas');
+ assert.match(offer.text,/Temos só 18 unidades de Dipirona 500 mg/);assert.match(offer.text,/você pediu 500/);assert.match(offer.text,/ATENDENTE/);
+ assert.match(bot.respond(c,'confirmar').text,/Temos só 18/,'CONFIRMAR não fura o estoque');
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);
+ const adjusted=bot.respond(c,'sim');assert.match(adjusted.text,/18 × Dipirona 500 mg — R\$ 178,20/);
+ bot.respond(c,'retirada');assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ assert.equal(f.store.one('SELECT quantity FROM retail_order_items').quantity,18);assert.equal(stockOf(f,'DIP-500'),0);});
+
+test('11: acima do estoque aceita outra quantidade informada pelo cliente',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);setStock(f,'DIP-500',18);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero 500 dipironas');const adjusted=bot.respond(c,'10');
+ assert.match(adjusted.text,/10 × Dipirona 500 mg — R\$ 99,00/);assert.doesNotMatch(adjusted.text,/Temos só/);});
+
+test('12: adicionar, remover e corrigir item no meio do pedido atualiza o resumo',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero uma dipirona');bot.respond(c,'retirada');
+ const added=bot.respond(c,'faltou o álcool, são 2 também');
+ assert.match(added.text,/2 × Álcool 70% 1 L/);assert.match(added.text,/Total dos produtos: R\$ 33,70/);assert.doesNotMatch(added.text,/entrega/i);
+ const removed=bot.respond(c,'tira o álcool');
+ assert.match(removed.text,/Removi Álcool 70% 1 L/);assert.match(removed.text,/Total dos produtos: R\$ 9,90/);
+ const corrected=bot.respond(c,'na verdade são 3 dipironas');
+ assert.match(corrected.text,/3 × Dipirona 500 mg — R\$ 29,70/);
+ assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ assert.deepEqual(f.store.all('SELECT name,quantity FROM retail_order_items').map(i=>[i.name,i.quantity]),[['Dipirona 500 mg',3]]);});
+
+test('13: cancelar/desistir em qualquer etapa pré-confirmação encerra limpo, sem código, e dá para recomeçar',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero uma dipirona');bot.respond(c,'retirada');
+ const cancelled=bot.respond(c,'cancela, desisti');
+ assert.match(cancelled.text,/Pedido cancelado/);assert.match(cancelled.text,/Nenhum código foi gerado/);
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);
+ assert.equal(f.store.one('SELECT state_json FROM conversations WHERE id=?',c.id).state_json,'{}');
+ assert.match(bot.respond(c,'quero uma vitamina C').text,/Vitamina C/,'recomeça depois do cancelamento');});
+
+test('13: cancelar pedido já confirmado orienta com o código, chama a equipe e não finge que cancelou',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero uma dipirona pra retirar');const done=bot.respond(c,'confirmar');
+ const code=/DR-[A-Z0-9]+/.exec(done.text)[0];
+ const answer=bot.respond(c,'cancela meu pedido');
+ assert.match(answer.text,new RegExp(code));assert.match(answer.text,/ainda NÃO foi cancelado/);assert.match(answer.text,/equipe/);
+ assert.equal(f.store.one('SELECT status FROM retail_orders').status,'received','status não muda sem a equipe');
+ assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1);});
+
+test('14: status responde código e situação do último pedido e aceita o código informado',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ assert.match(bot.respond(c,'qual o status do meu pedido?').text,/Ainda não encontrei nenhum pedido/);
+ bot.respond(c,'quero uma dipirona pra retirar');const code=/DR-[A-Z0-9]+/.exec(bot.respond(c,'confirmar').text)[0];
+ const status=bot.respond(c,'qual o status do meu pedido?');
+ assert.match(status.text,new RegExp(code));assert.match(status.text,/Recebido/);assert.doesNotMatch(status.text,/Não encontrei esse produto/);
+ f.store.run("UPDATE retail_orders SET status='separating'");
+ assert.match(bot.respond(c,`status ${code}`).text,/Em separação/);
+ assert.match(bot.respond(c,'status DR-XXXXXX').text,/Não encontrei o pedido DR-XXXXXX no seu cadastro/);});
+
+test('15: entrega desligada é dita já na primeira resposta, sem jargão, e a retirada segue o fluxo',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f,{delivery:false});const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const first=bot.respond(c,'quero uma fralda M entregue em casa');
+ assert.match(first.text,/Fralda descartável tamanho M — R\$ 42,90/);
+ assert.match(first.text,/no momento trabalhamos só com retirada na loja/i);
+ assert.doesNotMatch(first.text,/configurada/i);
+ const insisted=bot.respond(c,'mas eu quero entrega');
+ assert.match(insisted.text,/só com retirada na loja/);assert.doesNotMatch(insisted.text,/configurada/i);
+ assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ assert.equal(f.store.one('SELECT fulfillment FROM retail_orders').fulfillment,'pickup');});
+
+test('15: entrega ligada pedida na primeira mensagem vai direto ao endereço e confirma com a taxa',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f,{delivery:true,fee:500});const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const first=bot.respond(c,'quero uma dipirona entregue em casa');
+ assert.match(first.text,/endereço para entrega/);assert.doesNotMatch(first.text,/só com retirada/);
+ const summary=bot.respond(c,'Rua Um, 123, Centro');
+ assert.match(summary.text,/taxa configurada de R\$ 5,00/);assert.match(summary.text,/R\$ 14,90/);
+ assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ const order=f.store.one('SELECT * FROM retail_orders');assert.equal(order.fulfillment,'delivery');assert.equal(order.delivery_fee,500);});
+
+test('16: desconto, fora de contexto e produto inexistente têm respostas diferentes e o pedido é mantido',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero uma dipirona');
+ const discount=bot.respond(c,'tem desconto?');
+ assert.match(discount.text,/não temos desconto ou promoção vigente/);assert.match(discount.text,/Dipirona 500 mg/,'pedido mantido');
+ assert.doesNotMatch(discount.text,/Não encontrei esse produto/);
+ const snack=bot.respond(c,'quero um lanche');
+ assert.match(snack.text,/Aqui é uma drogaria/);assert.match(snack.text,/Dipirona 500 mg/,'pedido mantido');
+ const unknown=bot.respond(c,'quero paracetamol');
+ assert.match(unknown.text,/Não encontrei esse produto no catálogo cadastrado/);assert.match(unknown.text,/Dipirona 500 mg/,'pedido mantido');
+ bot.respond(c,'retirada');assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,1);});
+
+test('16: produto inexistente com alternativa próxima oferece a alternativa sem inventar',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const answer=bot.respond(c,'quero vitamina D');
+ assert.match(answer.text,/Não encontrei esse produto no catálogo cadastrado/);
+ assert.match(answer.text,/Vitamina C 1 g — R\$ 18,90/);
+ assert.match(bot.respond(c,'sim').text,/1 × Vitamina C 1 g/);});
+
+test('17: pergunta de preço responde o preço e pergunta se quer pedir, sem presumir pedido',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const answer=bot.respond(c,'quanto custa a dipirona?');
+ assert.match(answer.text,/Dipirona 500 mg — R\$ 9,90/);
+ assert.doesNotMatch(answer.text,/Total|CONFIRMAR|Confirma esses itens/);
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);
+ assert.match(bot.respond(c,'sim').text,/1 × Dipirona 500 mg/,'só vira pedido com o sim');});
+
+test('18: Pix informado é retomado no resumo e a chave configurada é apresentada',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f,{pixKey:'drogaria@exemplo.com'});const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ const offer=bot.respond(c,'quero uma dipirona, vou pagar no pix');
+ assert.match(offer.text,/Pagamento: Pix \(chave: drogaria@exemplo\.com\)/);
+ const summary=bot.respond(c,'retirada');
+ assert.match(summary.text,/Pagamento: Pix \(chave: drogaria@exemplo\.com\)/);
+ const done=bot.respond(c,'confirmar');
+ assert.match(done.text,/Pagamento: Pix \(chave: drogaria@exemplo\.com\)/);
+ assert.equal(f.store.one('SELECT payment_method FROM retail_orders').payment_method,'pix_on_delivery');});
+
+test('18: Pix sem chave configurada vira Pix na retirada, sem inventar chave',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ assert.match(bot.respond(c,'vou pagar no pix').text,/Anotado: pagamento via Pix/);
+ const offer=bot.respond(c,'quero uma dipirona pra retirar');
+ assert.match(offer.text,/Pagamento: Pix na retirada/);assert.doesNotMatch(offer.text,/chave/);
+ const done=bot.respond(c,'confirmar');
+ assert.match(done.text,/Pagamento: Pix na retirada/);assert.doesNotMatch(done.text,/chave/);});
+
+test('19: pedido confirmado baixa o estoque na confirmação (18 -> 17) e confirmar de novo não duplica',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);setStock(f,'DIP-500',18);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quero uma dipirona pra retirar');
+ assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado! Código DR-/);
+ assert.equal(stockOf(f,'DIP-500'),17,'products.stock (o que o painel lê) já reflete a reserva');
+ assert.equal(f.store.one('SELECT status FROM retail_orders').status,'received');
+ assert.match(bot.respond(c,'confirmar').text,/Não há pedido aguardando confirmação/);
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,1);assert.equal(stockOf(f,'DIP-500'),17);});
+
+test('mantido: typo entendido, atendente transfere e saudação não duplica',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ assert.equal(bot.respond(c,'oi').text,'Quais produtos você procura?');
+ const offer=bot.respond(c,'quelo uma dipirona pra retira');
+ assert.match(offer.text,/1 × Dipirona 500 mg — R\$ 9,90/);assert.match(offer.text,/Retirada na loja/);
+ assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
+ assert.match(bot.respond(c,'quero um atendente').text,/chamar uma pessoa da equipe/);
+ assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1);});

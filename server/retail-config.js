@@ -30,7 +30,9 @@ const schema=z.object({
   pickup:z.object({enabled:flag}).strict(),
   payment:z.object({
     methods:z.array(z.enum(PAYMENT_METHODS,`¤forma de pagamento não aceita (use ${PAYMENT_METHODS.join(', ')})`),'¤use uma lista de formas de pagamento').min(1,'¤escolha pelo menos uma forma de pagamento').max(PAYMENT_METHODS.length,`¤escolha no máximo ${PAYMENT_METHODS.length} formas de pagamento`),
-    online:z.literal(false,'¤o pagamento online ainda não existe: use false')
+    online:z.literal(false,'¤o pagamento online ainda não existe: use false'),
+    // Optional Pix key the Lara may show the customer; absent means "Pix on pickup/delivery", never an invented key.
+    pixKey:label(140).optional()
   }).strict(),
   prescription:z.object({policy:z.enum(PRESCRIPTION_POLICIES,'¤política de receita inválida: use pharmacist_only (medicamento com receita só com o farmacêutico)')}).strict()
 }).strict();
@@ -39,7 +41,7 @@ const LABELS={
   '':'Regras',v:'Versão',delivery:'Entrega','delivery.enabled':'Entrega ligada','delivery.areas':'Áreas de entrega','delivery.areas.name':'Nome da área','delivery.areas.fee':'Taxa da área',
   'delivery.fee':'Taxa de entrega','delivery.fee.amount':'Valor da taxa','delivery.fee.currency':'Moeda da taxa','delivery.fee.example':'Taxa de exemplo','delivery.fee.label':'Rótulo da taxa',
   'delivery.minimumOrder':'Pedido mínimo','delivery.minimumOrder.amount':'Valor do pedido mínimo',pickup:'Retirada','pickup.enabled':'Retirada ligada',
-  payment:'Pagamento','payment.methods':'Formas de pagamento','payment.online':'Pagamento online',prescription:'Receita','prescription.policy':'Política de receita'
+  payment:'Pagamento','payment.methods':'Formas de pagamento','payment.online':'Pagamento online','payment.pixKey':'Chave Pix',prescription:'Receita','prescription.policy':'Política de receita'
 };
 function describe(issue){
   const parts=(issue.path||[]).map(String),key=parts.filter(p=>!/^\d+$/.test(p)).join('.');
@@ -62,6 +64,7 @@ export function parseRetail(input){
   if(!parsed.success)throw Error(describe(parsed.error.issues[0]));
   const data=parsed.data,{delivery,payment}=data;
   if(new Set(payment.methods).size!==payment.methods.length)throw Error(PREFIX+'Formas de pagamento: forma de pagamento repetida.');
+  if(payment.pixKey&&!payment.methods.includes('pix_on_delivery'))throw Error(PREFIX+'Chave Pix: a chave só pode ser informada quando o Pix está entre as formas de pagamento.');
   const names=delivery.areas.map(a=>a.name.toLocaleLowerCase('pt-BR'));
   if(new Set(names).size!==names.length)throw Error(PREFIX+'Áreas de entrega: nome de área repetido.');
   if(delivery.fee.example&&!/^Exemplo/i.test(delivery.fee.label))throw Error(PREFIX+'Rótulo da taxa: uma taxa marcada como exemplo precisa de um rótulo que comece com "Exemplo" (por exemplo "Exemplo: R$ 6,00").');
