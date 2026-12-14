@@ -97,7 +97,8 @@ function PeopleCard({id,go}){
 }
 
 function SummaryTab({detail,ctx}){
-  const {data,act,setModal,openCharge}=ctx,w=detail.workshop,life=LIFECYCLE[w.lifecycle]||LIFECYCLE.active;
+  const {data,act,setModal,openCharge}=ctx,w=detail.workshop,life=LIFECYCLE[w.lifecycle]||LIFECYCLE.active,[supportReason,setSupportReason]=useState(''),[supportMinutes,setSupportMinutes]=useState(30),[support,setSupport]=useState(null),[supportError,setSupportError]=useState('');
+  async function createSupport(e){e.preventDefault();setSupportError('');try{const result=await api(`/workshops/${seg(w.id)}/support-access`,{reason:supportReason,minutes:Number(supportMinutes)});setSupport(result);}catch(error){setSupportError(error.message);}}
   function edit(){setModal({title:'Editar '+w.name,body:data=><WorkshopForm data={data} workshop={w} onSubmit={v=>act(()=>api('/workshops/'+seg(w.id),v,'PATCH'),'Empresa atualizada')}/>});}
   function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para o primeiro acesso: ele cria o responsável (Gerente) da oficina.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
   return <>
@@ -113,6 +114,7 @@ function SummaryTab({detail,ctx}){
       </dl>
       {!w.plan&&<p className="muted">Esta empresa é anterior ao catálogo e mantém o acesso. Para cobrar, atribua um plano em “Editar empresa”.</p>}
     </Panel>
+    <Panel title="Acesso assistido KodeX" detail="Gera um link individual, registrado para esta empresa e motivo, com expiração automática."><form onSubmit={createSupport}><Field label="Motivo do acesso"><textarea value={supportReason} onChange={e=>setSupportReason(e.target.value)} minLength={8} maxLength={500} required/></Field><Field label="Expiração"><select value={supportMinutes} onChange={e=>setSupportMinutes(Number(e.target.value))}><option value={15}>15 minutos</option><option value={30}>30 minutos</option><option value={60}>60 minutos</option></select></Field><Button>Gerar acesso temporário</Button></form>{supportError&&<p role="alert" className="error">{supportError}</p>}{support&&<div role="status"><p>Link individual para {support.company}. Expira em {stamp(support.expires_at)}.</p><p><a href={safeUrl(support.url)} target="_blank" rel="noreferrer">Abrir acesso assistido</a></p><p>O acesso e o motivo foram registrados na auditoria.</p></div>}</Panel>
     <PeopleCard id={w.id} go={ctx.go}/>
     <Panel title="Cobranças da empresa" detail={data.billing.configured?`Provedor de cobrança: ${data.billing.provider}`:'Cobrança manual: nenhum provedor configurado. Os recebimentos são registrados à mão.'} action={<Button small onClick={()=>openCharge(w.id)}><Plus size={15}/> Lançar cobrança</Button>}>
       {detail.charges.length?<Table rows={detail.charges} columns={[["Descrição",c=><>{c.description}<small>{KIND_LABELS[c.kind]}{c.period?' · '+c.period:''}</small></>],["Valor",c=>brl(c.amount)],["Vencimento",c=>date(c.due_on)],["Situação",c=><Badge value={c.received_at?'completed':'pending'}>{c.received_at?'Recebida':'Em aberto'}</Badge>]]}/>:<Empty title="Nenhuma cobrança lançada">Lance a adesão ou a mensalidade para acompanhar os recebimentos.</Empty>}
@@ -257,7 +259,7 @@ const ROLE_HINT='Gerente é o dono ou um responsável da oficina. O perfil Admin
 // People of the company. Every change goes through the master API and is refused there when it breaks a rule
 // (seat limit, KodeX-only profile, last Gerente); the refusal is shown inside the dialog that asked for it.
 // Passwords are read from the form field at submit time and go straight into the request: they are never kept in state.
-function UsersTab({id,ctx}){
+function UsersTab({id,ctx,segment='oficina'}){
   const {act,setModal}=ctx,base=`/workshops/${seg(id)}/users`,{data,error,reload}=useResource(base);
   if(!data)return <Loading error={error} retry={reload}/>;
   const {users,seats}=data,full=seats.limit!=null&&seats.used>=seats.limit;
@@ -267,9 +269,9 @@ function UsersTab({id,ctx}){
     {key:'name',label:'Nome',autoComplete:'off',maxLength:200},
     {key:'email',label:'E-mail',type:'email',autoComplete:'off',maxLength:254},
     {key:'password',label:'Senha provisória',type:'password',autoComplete:'new-password',hint:'Mínimo de 12 caracteres. Informe-a à pessoa por um canal seguro.'},
-    {key:'role',label:'Perfil',options:roleOptions(),hint:ROLE_HINT}
+    {key:'role',label:'Perfil',options:roleOptions(segment),hint:segment==='drogaria'?'Gerente \u00e9 o respons\u00e1vel pela drogaria. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}
   ]} initial={{role:'attendant'}} label="Criar usuário" onSubmit={v=>apply(()=>api(base,{name:v.name.trim(),email:v.email.trim(),password:v.password,role:v.role}),'Usuário criado')}/>});
-  const changeRole=u=>setModal({title:'Alterar perfil · '+u.name,body:<Form fields={[{key:'role',label:'Perfil',options:roleOptions(),hint:ROLE_HINT}]} initial={{role:u.role}} label="Salvar perfil" onSubmit={v=>{
+  const changeRole=u=>setModal({title:'Alterar perfil · '+u.name,body:<Form fields={[{key:'role',label:'Perfil',options:roleOptions(segment),hint:segment==='drogaria'?'Gerente \u00e9 o respons\u00e1vel pela drogaria. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}]} initial={{role:u.role}} label="Salvar perfil" onSubmit={v=>{
     if(v.role===u.role)throw Error('Escolha um perfil diferente do atual.');
     return apply(()=>api(`${base}/${seg(u.id)}`,{role:v.role},'PATCH'),'Perfil atualizado');
   }}/>});
@@ -425,7 +427,7 @@ export function CompanyPage({id,tab,ctx}){
     {tab==='summary'&&<SummaryTab detail={detail} ctx={ctx}/>}
     {tab==='bots'&&<BotsTab detail={detail} ctx={ctx}/>}
     {tab==='integrations'&&<IntegrationsTab id={id} ctx={ctx}/>}
-    {tab==='users'&&<UsersTab id={id} ctx={ctx}/>}
+    {tab==='users'&&<UsersTab id={id} ctx={ctx} segment={detail.workshop?.segment||'oficina'}/>}
     {tab==='settings'&&<SettingsTab id={id} ctx={ctx}/>}
     {tab==='learning'&&<LearningTab id={id} ctx={ctx}/>}
     {tab==='activity'&&<ActivityTab id={id}/>}

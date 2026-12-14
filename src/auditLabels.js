@@ -32,6 +32,13 @@ const LABELS={
   workshop_knowledge_deleted:'Conhecimento da oficina removido',
   database_backup:'Cópia de segurança gerada',
   demo_loaded:'Dados de demonstração carregados',
+  retail_simulator_ready:'Simulador de pedidos preparado',
+  product_saved:'Produto salvo',
+  products_imported:'Produtos importados',
+  retail_status_notice_failed:'Aviso de pedido não enviado',
+  retail_workshop_demo_cleanup:'Dados de demonstração removidos da Drogaria',
+  retail_settings_saved:'Regras de entrega e retirada salvas',
+  retail_order_created:'Pedido da drogaria criado',
   google_calendar_connected:'Google Calendar conectado',
   google_calendar_configured:'Google Calendar configurado',
   google_calendar_disconnected:'Google Calendar desconectado',
@@ -65,6 +72,9 @@ const LABELS={
   scheduler_failed:'Falha em uma rotina automática',
   workshop_scheduler_failed:'Falha em uma rotina automática da empresa',
   settings_saved:'Configurações salvas',
+  support_access_created:'Acesso assistido temporário criado',
+  support_access_revoked:'Acesso assistido revogado',
+  support_session_started:'Sessão de acesso assistido iniciada',
   presentation_saved:'Apresentação pública salva',
   presentation_unpublished:'Apresentação pública removida',
   presentation_preset_applied:'Modelo de apresentação aplicado',
@@ -131,6 +141,7 @@ const HOLD_LABELS={
 export function auditLabel(action){
   if(LABELS[action])return LABELS[action];
   if(action?.startsWith('order_'))return 'Ordem de serviço: '+(labels[action.slice(6)]||action.slice(6));
+  if(action?.startsWith('retail_order_'))return 'Pedido da drogaria: '+({received:'recebido',separating:'em separação',out_for_delivery:'saiu para entrega',ready_for_pickup:'pronto para retirada',delivered:'entregue',cancelled:'cancelado'}[action.slice(13)]||action.slice(13));
   if(action?.startsWith('assistant_'))return 'A assistente executou uma ação para o cliente';
   if(action?.startsWith('service_flow_'))return 'Etapa do serviço registrada pela equipe';
   if(action?.startsWith('service_hold_'))return HOLD_LABELS[action.slice(13)]||'Reserva provisória do horário atualizada';

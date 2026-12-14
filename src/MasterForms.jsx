@@ -14,7 +14,7 @@ export const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/
 // Profiles of a company's people. "Administrador" is KodeX staff only; the owner and the people in charge are Gerentes.
 export const ROLE_LABELS={manager:'Gerente (dono/responsável)',attendant:'Atendente',mechanic:'Mecânico',stock:'Estoque',admin:'Administrador (equipe KodeX)'};
 const ROLE_ORDER=['manager','attendant','mechanic','stock','admin'];
-export const roleOptions=()=>ROLE_ORDER.map(role=>Option(role,role==='admin'?'Administrador (exclusivo da equipe KodeX)':ROLE_LABELS[role]));
+export const roleOptions=(segment='oficina')=>ROLE_ORDER.filter(role=>!(segment==='drogaria'&&role==='mechanic')).map(role=>Option(role,role==='admin'?'Administrador (exclusivo da equipe KodeX)':ROLE_LABELS[role]));
 // The server reports effective_role: the profile the person really has inside the company (a stored "admin" outside the
 // KodeX list acts as Gerente). role stays as stored; counts_seat is only the plan-seat indicator.
 export const roleKey=user=>user.effective_role||user.role;

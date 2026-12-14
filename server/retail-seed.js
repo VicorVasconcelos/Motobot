@@ -3,6 +3,7 @@ import {parsePresentation} from './presentation-config.js';
 import {presetContent} from './presentation-presets.js';
 import {parseRetail} from './retail-config.js';
 import {renderRetailPresentation} from './retail-presentation.js';
+import {ensureRetailCatalog} from './retail.js';
 
 // Seed of the first client of the drogaria mechanism: "Drogaria Nacional", ready to review (Fatia 0).
 // Nothing here is a new mechanism: the company is created by the very function of the master form "Nova empresa" (platform.provision: same validation,
@@ -16,10 +17,11 @@ export const DEMO_SLUG='drogaria-nacional';
 export const DEMO_NAME='Drogaria Nacional';
 export const DEMO_PRESET='drogaria-nacional';
 export const DEMO_URL=`/w/${DEMO_SLUG}/apresentacao`;
+export const DEMO_WELCOME='Olá! Sou a Lara, atendente virtual da Drogaria Nacional. Como posso ajudar com seu pedido?';
 // A catalog plan of its own: no WhatsApp module, no monthly fee, no setup fee and no trial end, so the public page never expires on its own
 // (the shared plans, like the open-signup trial, are not touched). It is created through the normal catalog path (plans.create).
 export const DEMO_PLAN_NAME='Demonstração sem WhatsApp';
-export const DEMO_PLAN_MODULES=Object.freeze(['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','export']);
+export const DEMO_PLAN_MODULES=Object.freeze(['inbox','agenda','stock','ai','export']);
 
 // The operational rules of the demonstration. Delivery by area is OFF; the R$ 6,00 fee is only a marked example (example:true, label "Exemplo: ...").
 export const drogariaNacionalRetail=()=>({
@@ -84,18 +86,21 @@ export function seedDrogariaNacional({platform,actor='system',reapply=false}={})
     applied.push('company');
   }
   const store=platform.getRuntime(company.id).store,current=store.settings(),patch={};
+  ensureRetailCatalog(store);
   if(reapply||!current.presentation){patch.presentation=presentation;applied.push('presentation');}
   if(reapply||!current.retail){patch.retail=retail;applied.push('retail');}
+  if(created||reapply){patch.welcome=DEMO_WELCOME;applied.push('welcome');}
   if(Object.keys(patch).length){
     store.saveSettings(patch);
     const record=(action,entity)=>{store.audit(actor,action,entity);masterStore.audit(actor,action,company.id+':'+entity);};
     if(patch.presentation)record('presentation_preset_applied',reapply&&!created?'reapply:'+DEMO_PRESET:DEMO_PRESET);
     if(patch.retail)record('settings_saved','retail');
+    if(patch.welcome)record('settings_saved','welcome');
   }
   const state=stateOf(platform,company),changed=applied.filter(x=>x!=='company');
   let message;
   if(created)message=`${DEMO_NAME} criada e preenchida (segmento Drogaria, plano "${state.company.plan}"). Revise a página em ${DEMO_URL}. O acesso ao painel da empresa é pelo código de ativação do Painel mestre.`;
-  else if(reapply)message='Modelo e regras reaplicados: a configuração anterior foi substituída e a ação foi auditada.';
+  else if(reapply)message='Modelo, regras e mensagem de boas-vindas reaplicados: a configuração anterior foi substituída e a ação foi auditada.';
   else if(changed.length)message=`A ${DEMO_NAME} já existia: foram preenchidos só os campos ausentes (${changed.join(', ')}). Nada do que já estava configurado foi sobrescrito.`;
   else message=`A ${DEMO_NAME} já existe: nada foi sobrescrito. Para reaplicar o modelo e as regras (isso substitui a configuração atual), envie reapply:true.`;
   return {created,applied,message,...state};

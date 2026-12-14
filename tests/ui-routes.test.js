@@ -248,8 +248,21 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   const catalog=read('ServiceCatalog.jsx');
   for(const route of ["'/services'","'/resources'","'/resources/'+type.id"])assert.ok(catalog.includes(route),'ServiceCatalog.jsx perdeu '+route);
   assert.ok(!/DELETE/.test(catalog),'serviços e tipos de agendamento nunca são excluídos');
-  assert.ok(read('Auth.jsx').includes('fale com o gerente da oficina'));
+  assert.ok(read('Auth.jsx').includes('o gerente da oficina'),'o texto atual da oficina permanece disponível no ramo do segmento oficina');
+  assert.ok(read('Auth.jsx').includes('a equipe da ${tenant.name||"drogaria"}'),'o acesso da drogaria usa o contexto da empresa');
   assert.ok(!read('Auth.jsx').includes('Crie seu administrador'));
+});
+
+test('tenant identity: login, navigation, title and loading use the Drogaria brand/configuration',()=>{
+  const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
+  const auth=read('Auth.jsx'),shell=read('AppShell.jsx'),components=read('components.jsx'),main=read('main.jsx');
+  assert.ok(auth.includes('tenant.brand')&&auth.includes('brandLogo'),'login consumes the configured company logo');
+  assert.ok(auth.includes('Acesso da ${tenant.name||\'drogaria\'}')&&auth.includes("retail?'Entrar':'Entrar na oficina'"),'login labels follow tenant segment and company name');
+  assert.ok(auth.includes('pedidos')||auth.includes('Pedidos, entrega e clientes'),'login copy is retail-specific');
+  assert.ok(shell.includes("document.title=`${data.settings.name}"),'tenant title updates on every page');
+  assert.ok(shell.includes('brand?.colors?.primary')&&shell.includes('brand?.colors?.accent'),'tenant palette drives the operation theme');
+  assert.ok(shell.includes("profile?.segment==='drogaria'&&group.id==='shop'?'Estoque'"),'drogaria navigation uses its own group label');
+  assert.ok(components.includes('Preparando ${name}')&&main.includes('tenant={session.tenant}'),'loading screen receives tenant identity');
 });
 
 test('hours: 24:00 is a real closing time (1440 minutes) in the text fields, and nothing is clamped to 23:59',()=>{

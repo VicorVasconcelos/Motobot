@@ -9,6 +9,7 @@ import {PRESENTATION_LIMITS as L,SAFE_COLORS,cleanText,contrastFailures,isHandle
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const text=(v,max)=>(typeof v==='string'?cleanText(v):'').slice(0,max).trim();
 const whole=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+const money=cents=>(Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const BASE=/^\/w\/[a-z][a-z0-9-]{2,39}$/;
 
 function pairs(list,max){
@@ -94,7 +95,7 @@ footer nav a{display:inline-flex;align-items:center;min-height:44px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
 }
 
-export function renderRetailPresentation({settings,legalLinks=[],base=''}={}){
+export function renderRetailPresentation({settings,products=[],legalLinks=[],base=''}={}){
   const page=read(settings?.presentation);
   if(!page)return null;
   const prefix=BASE.test(base)?base:'',url=src=>esc(prefix+src);
@@ -109,6 +110,11 @@ export function renderRetailPresentation({settings,legalLinks=[],base=''}={}){
   const items=list=>list.map(item=>`<li><h3>${esc(item.title)}</h3><p>${esc(item.text)}</p></li>`).join('');
   const legal=(Array.isArray(legalLinks)?legalLinks:[]).filter(link=>typeof link?.href==='string'&&/^\/[\w\/-]{1,60}$/.test(link.href)&&text(link.label,80));
   const legalNav=legal.length?`<nav aria-label="Documentos legais"><ul>${legal.map(link=>`<li><a href="${esc(link.href)}">${esc(text(link.label,80))}</a></li>`).join('')}</ul></nav>`:'';
+  const digits=String(settings?.phone||'').replace(/\D/g,'');
+  const phone=digits.length>=10?(digits.length<=11?'55'+digits:digits):'';
+  const ctaUrl=phone?`https://wa.me/${phone}?text=${encodeURIComponent('Olá! Quero fazer um pedido.')}`:'';
+  const catalog=(Array.isArray(products)?products:[]).filter(p=>p.active!==0).slice(0,12);
+  const catalogSection=catalog.length?`<section aria-labelledby="catalogo"><div class="wrap"><h2 id="catalogo">Produtos</h2><ul class="benefits">${catalog.map(p=>`<li><h3>${esc(p.name)}</h3><p>${money(p.price)} · ${Number(p.stock)} disponíveis</p></li>`).join('')}</ul></div></section>`:'';
   const contact=[page.whatsapp?`<li>${linkOrText(page.whatsapp.url,page.whatsapp.label)}</li>`:'',page.kodexInstagram?`<li>${linkOrText(page.kodexInstagram.url,page.kodexInstagram.handle)}</li>`:''].join('');
   const footerLinks=[page.clientInstagram?`<li>${linkOrText(page.clientInstagram.url,page.clientInstagram.handle)}</li>`:'',page.kodexInstagram?`<li>${linkOrText(page.kodexInstagram.url,page.kodexInstagram.handle)}</li>`:''].join('');
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">${page.robots==='noindex'?'<meta name="robots" content="noindex,nofollow">':''}<title>${esc(page.name)} — ${esc(page.tagline||'Atendimento pelo WhatsApp')}</title><meta name="description" content="${esc(page.subtitle.slice(0,160))}"><style>
@@ -116,7 +122,8 @@ ${css(page.colors)}
 </style></head><body><a class="skip" href="#conteudo">Ir para o conteúdo</a>
 <header class="top"><div class="wrap">${headerLogo}<span class="brand">${esc(page.name)}</span></div></header>
 <main id="conteudo" tabindex="-1">
-<section class="hero" aria-labelledby="titulo"><div class="wrap">${heroLogo}${page.tagline?`<p class="eyebrow">${esc(page.tagline)}</p>`:''}<h1 id="titulo">${esc(page.headline)}</h1><p class="lead">${esc(page.subtitle)}</p>${page.cta?external(page.cta.url,page.cta.label,'class="btn"'):''}</div></section>
+<section class="hero" aria-labelledby="titulo"><div class="wrap">${heroLogo}${page.tagline?`<p class="eyebrow">${esc(page.tagline)}</p>`:''}<h1 id="titulo">${esc(page.headline)}</h1><p class="lead">${esc(page.subtitle)}</p>${ctaUrl?external(ctaUrl,'Peça pelo WhatsApp','class="btn"'):''}</div></section>
+${catalogSection}
 <section aria-labelledby="como"><div class="wrap"><h2 id="como">Como funciona</h2><ol class="steps">${items(page.steps)}</ol></div></section>
 ${page.benefits.length?`<section aria-labelledby="beneficios"><div class="wrap"><h2 id="beneficios">Benefícios</h2><ul class="benefits">${items(page.benefits)}</ul></div></section>`:''}
 <section class="on-primary" aria-labelledby="seguranca"><div class="wrap"><h2 id="seguranca">${esc(page.safety.title)}</h2><p>${esc(page.safety.text)}</p></div></section>

@@ -51,7 +51,7 @@ export function Empty({title='Nenhum registro por aqui',children,action}){return
 const PanelTitle=React.createContext('');
 export function Panel({title,detail,action,children,className=''}){return <section className={'panel '+className}><div className="panel-head"><div><h2>{title}</h2>{detail&&<p>{detail}</p>}</div>{action}</div><PanelTitle.Provider value={typeof title==='string'?title:''}>{children}</PanelTitle.Provider></section>;}
 export function Table({columns,rows,empty='Nenhum registro encontrado.',rowAttrs,caption}){const panelTitle=React.useContext(PanelTitle),name=caption||panelTitle;if(!rows.length)return <Empty title={empty}/>;return <div className="table-scroll"><table>{name&&<caption className="sr-only">{name}</caption>}<thead><tr>{columns.map(c=><th scope="col" key={c[0]}>{c[0]}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={row.id||i} {...(rowAttrs?rowAttrs(row):null)}>{columns.map(([name,render])=><td data-label={name} key={name}><div className="cell-content">{render(row)}</div></td>)}</tr>)}</tbody></table></div>;}
-export function Modal({title,children,close,locked=false}){
+export function Modal({title,children,close,locked=false,segment='oficina'}){
   const ref=useRef(null),titleId=useId(),latest=useRef({close,locked});
   useEffect(()=>{latest.current={close,locked};});
   // showModal() makes everything outside inert and keeps Tab inside the dialog (the focus is trapped by the browser); on unmount the focus goes back to the control that opened it.
@@ -66,7 +66,7 @@ export function Modal({title,children,close,locked=false}){
   // `locked` (one-time secrets): Esc and a click on the backdrop do not dismiss it; only the buttons do.
   // If the browser closes a locked dialog anyway (a second Esc), it is opened again.
   const reopen=()=>{const dialog=ref.current;if(locked&&dialog?.isConnected&&!dialog.open)dialog.showModal();};
-  return <dialog ref={ref} aria-labelledby={titleId} aria-modal="true" onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen}><header><div><span className="eyebrow">MotoBot · Oficina</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
+  return <dialog ref={ref} aria-labelledby={titleId} aria-modal="true" onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen}><header><div><span className="eyebrow">{segment==='drogaria'?'Drogaria Nacional':'MotoBot · Oficina'}</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
 }
 export function Form({fields,initial={},onSubmit,label='Salvar',children}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -92,6 +92,6 @@ export function DownloadLink({path,filename,className='button secondary',childre
   }
   return <><a className={className} href={API_BASE+path} download={filename} aria-busy={busy||undefined} onClick={click}>{children}</a>{error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}</>;
 }
-export function LoadingScreen({error,retry}){return <div className="loading"><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}><span className="eyebrow">MotoBot</span><h2>{error?'Não foi possível carregar':'Preparando sua oficina'}</h2><p>{error||'Estamos organizando os dados da sua operação.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;}
+export function LoadingScreen({error,retry,tenant}){const retail=tenant?.profile?.segment==='drogaria',name=tenant?.name||'MotoBot';return <div className="loading"><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}><span className="eyebrow">{name}</span><h2>{error?'N\u00e3o foi poss\u00edvel carregar':retail?`Preparando ${name}`:'Preparando sua oficina'}</h2><p>{error||'Estamos organizando os dados da sua opera\u00e7\u00e3o.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;}
 export const Option=(value,label)=>({value,label});
 export const Jump=({children,onClick})=><button type="button" className="text-button" onClick={onClick}>{children}<ArrowUpRight size={16}/></button>;

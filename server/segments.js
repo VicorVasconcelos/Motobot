@@ -1,8 +1,6 @@
 import {z} from 'zod';
 
-// A business segment is configuration, not code: vocabulary, navigation switches,
-// customer fields and the assistant persona live here. Only "oficina" is delivered
-// today; a new segment is one more entry in SEGMENT_PROFILES, with no flow changes.
+// Segment defaults are resolved per tenant. Tenant overrides remain in settings.business.
 export const SEGMENT_PROFILES={
   oficina:{
     label:'Oficina de veículos',
@@ -26,8 +24,12 @@ export const SEGMENT_PROFILES={
     ]
   }
 };
-// Drogaria (Fatia 0): only the label differs. Assistant, vocabulary, navigation and customer fields are the workshop ones until the retail flow ships (Fatia 1).
-SEGMENT_PROFILES.drogaria={...SEGMENT_PROFILES.oficina,label:'Drogaria'};
+SEGMENT_PROFILES.drogaria={
+  label:'Drogaria',assistant:{name:'Lara'},
+  vocab:{customer:'Cliente',customers:'Clientes',asset:'',assets:'',customersAndAssets:'Clientes',agenda:'Pedidos',maintenance:'',service:'Produto',orders:'Produtos',quotes:'',stock:'Estoque de produtos',resource:'Entrega ou retirada',allResources:'Todos os pedidos',resourceExample:'Separação'},
+  navigation:{assets:false,maintenance:false,quotes:false,orders:true,stock:true,campaigns:true,insights:true},
+  customerFields:[{key:'name',label:'Nome completo',required:true},{key:'phone',label:'WhatsApp (DDI + DDD)',required:true}]
+};
 export const SEGMENT_IDS=Object.keys(SEGMENT_PROFILES);
 export const DEFAULT_SEGMENT='oficina';
 export const segmentOptions=()=>SEGMENT_IDS.map(id=>({id,label:SEGMENT_PROFILES[id].label}));

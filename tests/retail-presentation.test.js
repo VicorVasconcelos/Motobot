@@ -26,7 +26,7 @@ const OFICINA_PAGE={
   minimal:'59050968c26375713fbe0a4aea4c8967f5a8b125b670cd3d6e853efe25c4edb0'
 };
 const OFICINA_INPUT={settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000},{name:'Avaliação',duration:30,price:0}]};
-const DROGARIA_SETTINGS=(presentation,extra={})=>({name:'Drogaria Nacional',profile:{segment:'drogaria',assistantName:'Lara'},business:{segment:'drogaria'},presentation,...extra});
+const DROGARIA_SETTINGS=(presentation,extra={})=>({name:'Drogaria Nacional',phone:'5511999990000',profile:{segment:'drogaria',assistantName:'Lara'},business:{segment:'drogaria'},presentation,...extra});
 const style=html=>/<style>([\s\S]*?)<\/style>/.exec(html)[1];
 const ALLOWED_TAGS=new Set(['html','head','meta','title','style','body','a','header','main','section','footer','h1','h2','h3','p','ul','ol','li','img','span','nav','div','strong']);
 const tags=html=>[...new Set([...html.matchAll(/<([a-z][a-z0-9]*)/gi)].map(m=>m[1].toLowerCase()))];
@@ -93,11 +93,14 @@ test('segmento: "drogaria" entra no catálogo e a oficina continua idêntica byt
   assert.equal(businessSchema.parse({segment:'drogaria'}).segment,'drogaria');
 });
 
-test('segmento: na Fatia 0 a drogaria só muda o rótulo; o bot e os rótulos operacionais do painel continuam os atuais',()=>{
+test('segmento: a drogaria tem vocabulário, módulos e campos próprios; a oficina mantém seus padrões',()=>{
   const drogaria=resolveProfile({segment:'drogaria'}),oficina=resolveProfile({segment:'oficina'});
   assert.equal(drogaria.segment,'drogaria');assert.equal(drogaria.label,'Drogaria');assert.equal(oficina.label,'Oficina de veículos');
   assert.equal(drogaria.assistantName,'Lara');
-  assert.deepEqual(drogaria.vocab,oficina.vocab);assert.deepEqual(drogaria.navigation,oficina.navigation);assert.deepEqual(drogaria.customerFields,oficina.customerFields);
+  assert.equal(drogaria.vocab.customers,'Clientes');assert.equal(drogaria.vocab.orders,'Produtos');assert.equal(drogaria.vocab.stock,'Estoque de produtos');
+  assert.equal(drogaria.navigation.assets,false);assert.equal(drogaria.navigation.maintenance,false);assert.equal(drogaria.navigation.quotes,false);
+  assert.deepEqual(drogaria.customerFields.map(field=>field.key),['name','phone']);
+  assert.deepEqual(oficina.vocab,SEGMENT_PROFILES.oficina.vocab);assert.deepEqual(oficina.navigation,SEGMENT_PROFILES.oficina.navigation);assert.deepEqual(oficina.customerFields,SEGMENT_PROFILES.oficina.customerFields);
 });
 
 test('"Nova empresa" aceita o segmento drogaria e grava nos dois lugares; segmento desconhecido continua recusado',async t=>{
@@ -238,25 +241,24 @@ test('modelos: lista com os dois ids e conteúdo exato pedido pelo dono para dro
   for(const p of presetList()){assert.ok(p.label&&p.description,p.id);assert.deepEqual(Object.keys(p).sort(),['description','id','label'],'a lista não vaza o conteúdo');}
   const c=good();
   assert.equal(c.brand.name,'Drogaria Nacional');
-  assert.equal(c.hero.headline,'Quantos pedidos sua drogaria perde por demorar a responder no WhatsApp?');
-  assert.match(c.hero.subtitle,/^A Lara é a atendente virtual da sua drogaria: responde na hora/);
-  assert.match(c.hero.subtitle,/produto, preço e estoque/);assert.match(c.hero.subtitle,/entrega ou retirada/);
-  assert.equal(c.hero.cta.label,'Falar com a KodeX no WhatsApp');assert.equal(c.hero.cta.url,'https://wa.me/5561982775972');
+  assert.equal(c.hero.headline,'Encontre seus produtos e faça seu pedido pelo WhatsApp');
+  assert.match(c.hero.subtitle,/Consulte o catálogo da Drogaria Nacional/);
+  assert.match(c.hero.subtitle,/preço, disponibilidade/);assert.match(c.hero.subtitle,/forma de receber/);
+  assert.equal(c.hero.cta.label,'Peça pelo WhatsApp');assert.equal(c.hero.cta.url,'https://wa.me/5561982775972');
   assert.equal(c.contact.whatsappLabel,'WhatsApp (61) 9-8277-5972');assert.equal(c.contact.whatsappUrl,'https://wa.me/5561982775972');
   assert.equal(c.contact.instagram,'@kodexsoftwarehouse');assert.equal(c.contact.instagramUrl,'https://www.instagram.com/kodexsoftwarehouse/');
   assert.equal(c.client.instagram,'@drogarianacionaldf');assert.equal(c.client.instagramUrl,'https://www.instagram.com/drogarianacionaldf/');
-  assert.deepEqual(c.steps.map(s=>s.title),['O cliente pede pelo WhatsApp','A Lara confirma produto, preço e estoque','O pedido é separado para entrega ou retirada']);
-  assert.match(c.steps[2].text,/equipe só entra quando precisa/);
+  assert.deepEqual(c.steps.map(s=>s.title),['O cliente pede pelo WhatsApp','A Lara confirma produto, preço e estoque','Escolha entrega ou retirada']);
+  assert.match(c.steps[2].text,/código para acompanhar/);
   assert.equal(c.benefits.length,5);
   const benefits=c.benefits.map(b=>b.title+' '+b.text).join(' ').toLowerCase();
   for(const topic of ['imediato','horário de pico','fora do horário comercial','organizad','status','estoque mínimo','histórico'])assert.ok(benefits.includes(topic),'benefício: '+topic);
-  assert.match(c.safety.title,/Seguran[çc]a e responsabilidade/);
-  for(const phrase of [/receita/,/orientação farmacêutica/,/equipe/,/farmacêutico/,/chama/,/nunca vende medicamento controlado/,/nunca orienta uso, dose ou substituição/])assert.match(c.safety.text,phrase,String(phrase));
-  assert.match(c.offer.title+' '+c.offer.text,/2 meses grátis/);
-  for(const phrase of [/implantação feita pela KodeX/i,/produtos principais/,/horários/,/área de entrega/,/regras de receita/,/sem cartão/,/sem compromisso/])assert.match(c.offer.text,phrase,String(phrase));
+  assert.equal(c.safety.title,'Atendimento da equipe');
+  assert.match(c.safety.text,/uma pessoa da Drogaria Nacional pode continuar a conversa/);
+  assert.equal(c.offer.title,'Faça seu pedido');assert.match(c.offer.text,/peça pelo WhatsApp da Drogaria Nacional/);
   assert.equal(c.robots,'noindex','noindex até o dono da drogaria autorizar o uso público da marca');
   assert.deepEqual(c.brand.colors,{primary:'#094606',onPrimary:'#FFFFFF',accent:'#FCC705',accentOn:'#1A1A1A',ink:'#1A1A1A',bg:'#F7FAF5',link:'#094606',focus:'#092B7A'});
-  assert.match(c.footer.text,/Demonstração preparada pela KodeX Software House/);
+  assert.match(c.footer.text,/Atendimento digital da Drogaria Nacional/);
 });
 
 test('modelos: nada além do que existe — sem integração, pagamento, números ou promessas inventadas; o que depende da Fatia 1 é "objetivo da implantação"',()=>{
@@ -266,10 +268,10 @@ test('modelos: nada além do que existe — sem integração, pagamento, número
     assert.doesNotMatch(texts,/<|>|javascript:/i);
   }
   const digits=[...humanTexts(good()).matchAll(/\d+/g)].map(m=>m[0]);
-  assert.deepEqual([...new Set(digits)].sort(),['2','61','8277','9','5972'].sort(),'só aparecem os números que o dono forneceu: 2 meses e o telefone');
+  assert.deepEqual([...new Set(digits)].sort(),['61','8277','9','5972'].sort(),'não promete métricas, desconto ou pagamento que não existem');
   const nacional=good();
-  assert.match(nacional.steps[1].text+' '+nacional.hero.subtitle,/implantação/i,'confirmar produto, preço e estoque está redigido como parte da implantação');
-  assert.match(nacional.benefits.find(b=>/pedidos organizados/i.test(b.title)).text,/implantação/i);
+  assert.match(nacional.steps[1].text+' '+nacional.hero.subtitle,/catálogo|estoque/i);
+  assert.match(nacional.benefits.find(b=>/pedidos organizados/i.test(b.title)).text,/código|fila/i);
 });
 
 test('modelos: o genérico não leva marca nem Instagram do cliente e usa o nome da empresa; os conteúdos são cópias independentes',()=>{
@@ -280,7 +282,7 @@ test('modelos: o genérico não leva marca nem Instagram do cliente e usa o nome
   assert.equal(presetContent('drogaria').brand.name.length>=2,true,'sem nome, usa um nome neutro válido');
   assert.throws(()=>presetContent('padaria'),/modelo|preset/i);assert.throws(()=>presetContent('../x'));assert.throws(()=>presetContent(undefined));
   const a=presetContent('drogaria-nacional');a.hero.headline='mudou';a.steps.pop();
-  assert.equal(presetContent('drogaria-nacional').hero.headline,'Quantos pedidos sua drogaria perde por demorar a responder no WhatsApp?');assert.equal(presetContent('drogaria-nacional').steps.length,3);
+  assert.equal(presetContent('drogaria-nacional').hero.headline,'Encontre seus produtos e faça seu pedido pelo WhatsApp');assert.equal(presetContent('drogaria-nacional').steps.length,3);
   assert.throws(()=>parsePresentation(presetContent('drogaria',{name:'<script>x</script>'})),/HTML|<|>/,'um nome de empresa com marcação não vira página');
 });
 
@@ -315,7 +317,7 @@ test('página: mostra nome em texto, logo, headline, CTA, passos, benefícios, s
   assert.match(html,/<meta name="color-scheme" content="light">/);
   assert.match(html,/<meta name="robots" content="noindex,nofollow">/);
   assert.equal((html.match(/<h1[\s>]/g)||[]).length,1);assert.equal((html.match(/<main[\s>]/g)||[]).length,1);
-  assert.match(html,/<h1[^>]*>Quantos pedidos sua drogaria perde por demorar a responder no WhatsApp\?<\/h1>/);
+  assert.match(html,/<h1[^>]*>Encontre seus produtos e faça seu pedido pelo WhatsApp<\/h1>/);
   assert.match(html,/<header[\s>]/);assert.match(html,/<footer[\s>]/);assert.match(html,/<a class="skip" href="#conteudo">/);assert.match(html,/<main id="conteudo" tabindex="-1">/);
   assert.match(html,/<header[\s\S]*?Drogaria Nacional[\s\S]*?<\/header>/,'o nome em texto fica no cabeçalho, ao lado da logo');
   assert.match(html,/<ol[^>]*>(?:\s*<li>[\s\S]*?<\/li>){3}\s*<\/ol>/,'3 passos em lista ordenada');
@@ -324,11 +326,11 @@ test('página: mostra nome em texto, logo, headline, CTA, passos, benefícios, s
   assert.equal((html.match(/<ul class="benefits">(?:\s*<li>[\s\S]*?<\/li>)+\s*<\/ul>/g)||[]).length,1,'benefícios em lista');
   assert.ok(html.includes(esc(c.safety.title))&&html.includes(esc(c.safety.text)));assert.ok(html.includes(esc(c.offer.title))&&html.includes(esc(c.offer.text)));
   assert.match(html,/<h2[^>]*>Como funciona<\/h2>/);
-  assert.ok(html.includes(`<a class="btn" href="${c.hero.cta.url}" rel="noopener noreferrer">${c.hero.cta.label}</a>`));
+  assert.ok(html.includes('<a class="btn" href="https://wa.me/5511999990000?text=Ol%C3%A1!%20Quero%20fazer%20um%20pedido." rel="noopener noreferrer">Peça pelo WhatsApp</a>'),'CTA usa o telefone comercial configurado, nunca o contato KodeX');
   assert.ok(html.includes('href="https://www.instagram.com/kodexsoftwarehouse/"')&&html.includes('@kodexsoftwarehouse'));
   assert.ok(html.includes('href="https://www.instagram.com/drogarianacionaldf/"')&&html.includes('@drogarianacionaldf'));
   assert.ok(html.includes('WhatsApp (61) 9-8277-5972'));
-  assert.ok(html.includes('Demonstração preparada pela KodeX Software House'));
+  assert.ok(html.includes('Atendimento digital da Drogaria Nacional'));
   const external=[...html.matchAll(/<a [^>]*href="https:[^>]*>/g)].map(m=>m[0]);
   assert.ok(external.length>=4);
   for(const anchor of external)assert.match(anchor,/rel="noopener noreferrer"/,anchor);
@@ -372,17 +374,23 @@ test('página: sem formulário, sem script, sem coleta de dado pessoal, sem depo
 test('página: mudar a configuração muda a página (nome, headline, cores, CTA, passos, robots, logo)',()=>{
   const before=render();
   const changed=good();
-  changed.brand.name='Drogaria Central';changed.hero.headline='Responda mais rápido no WhatsApp?';changed.hero.cta={label:'Chamar a KodeX',url:'https://exemplo.com.br/contato'};changed.brand.colors.primary='#0B3D91';changed.brand.colors.accentOn='#000000';changed.steps[0]={title:'Primeiro passo novo',text:'Texto novo.'};changed.robots='index';delete changed.brand.logo;
-  const after=render(DROGARIA_SETTINGS(changed));
+  changed.brand.name='Drogaria Central';changed.hero.headline='Responda mais rápido no WhatsApp?';changed.hero.subtitle=changed.hero.subtitle.replaceAll('Drogaria Nacional','Drogaria Central');changed.safety.text=changed.safety.text.replaceAll('Drogaria Nacional','Drogaria Central');changed.offer.text=changed.offer.text.replaceAll('Drogaria Nacional','Drogaria Central');changed.footer.text=changed.footer.text.replaceAll('Drogaria Nacional','Drogaria Central');changed.hero.cta={label:'Chamar a KodeX',url:'https://exemplo.com.br/contato'};changed.brand.colors.primary='#0B3D91';changed.brand.colors.accentOn='#000000';changed.steps[0]={title:'Primeiro passo novo',text:'Texto novo.'};changed.robots='index';delete changed.brand.logo;
+  const after=render(DROGARIA_SETTINGS(changed,{phone:'5511988887777'}));
   assert.notEqual(before,after);
   assert.ok(after.includes('Drogaria Central')&&!after.includes('Drogaria Nacional'));
   assert.ok(after.includes('Responda mais rápido no WhatsApp?')&&!after.includes('Quantos pedidos'));
-  assert.ok(after.includes('href="https://exemplo.com.br/contato"')&&after.includes('Chamar a KodeX')&&!after.includes('Falar com a KodeX no WhatsApp</a>'));
+  assert.ok(after.includes('href="https://wa.me/5511988887777?text=Ol%C3%A1!%20Quero%20fazer%20um%20pedido."')&&after.includes('Peça pelo WhatsApp'));
   assert.match(vars(style(after))['--primary'],/#0B3D91/i);assert.match(vars(style(before))['--primary'],/#094606/i);
   assert.ok(after.includes('Primeiro passo novo')&&!after.includes('O cliente pede pelo WhatsApp'));
   assert.doesNotMatch(after,/name="robots"/,'robots:"index" não envia noindex');assert.match(before,/name="robots" content="noindex,nofollow"/);
   assert.ok(!/<img\b/.test(after));
   assert.equal(render(),before,'mesma configuração, mesma página (determinística)');
+});
+
+test('página: sem telefone comercial não inventa um destino de WhatsApp',()=>{
+  const html=render(DROGARIA_SETTINGS(good(),{phone:''}));
+  assert.doesNotMatch(html,/<a class="btn" href="https:\/\/wa\.me\//);
+  assert.doesNotMatch(html,/<a class="btn"[^>]*>Peça pelo WhatsApp/);
 });
 
 test('página: links legais seguem o mesmo mecanismo da oficina (flag desligada = nada; ligada = rodapé com a lista)',()=>{
@@ -618,6 +626,7 @@ test('permissões: gerente e atendente da empresa NÃO editam a apresentação (
 // ---------------------------------------------------------------------------------------------------------------------
 test('HTTP: /w/<slug>/apresentacao serve a página da drogaria com CSP, nosniff, sem cache e sem cookie; a logo sai como image/png',async t=>{
   const world=await boot(t),company=world.company('Drogaria Nacional','drogaria-nacional','drogaria');
+  world.platform.getRuntime(company.id).store.saveSettings({phone:'5511999990000'});
   const fallback=await (await page(world,company)).text();
   assert.match(fallback,/Agende seu serviço pelo WhatsApp/,'sem configuração: a página atual (regressão zero)');
   await body(await world.api(`/workshops/${company.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
@@ -625,8 +634,8 @@ test('HTTP: /w/<slug>/apresentacao serve a página da drogaria com CSP, nosniff,
   assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^text\/html/);assert.equal(response.headers.get('cache-control'),'no-store');
   assert.equal(response.headers.get('x-content-type-options'),'nosniff');assert.equal(response.headers.get('set-cookie'),null);
   const csp=response.headers.get('content-security-policy');assert.match(csp,/img-src 'self' data:/);assert.match(csp,/script-src 'self'/);assert.match(csp,/frame-ancestors 'none'/);assert.match(csp,/default-src 'self'/);
-  assert.ok(html.includes('Drogaria Nacional')&&html.includes('Quantos pedidos sua drogaria perde'));assert.doesNotMatch(html,/Agende seu serviço|Chamar no WhatsApp|moto|oficina/i);
-  assert.equal(html,renderRetailPresentation({settings:DROGARIA_SETTINGS(good()),base:'/w/drogaria-nacional'}),'a rota usa o caminho do tenant (/w/<slug>) nas imagens');
+  assert.ok(html.includes('Drogaria Nacional')&&html.includes('Encontre seus produtos')&&html.includes('Peça pelo WhatsApp'));assert.doesNotMatch(html,/Agende seu serviço|Chamar no WhatsApp|moto|oficina/i);
+  assert.equal(html,renderRetailPresentation({settings:DROGARIA_SETTINGS(good(),{phone:'5511999990000'}),base:'/w/drogaria-nacional'}),'a rota usa o caminho do tenant (/w/<slug>) nas imagens');
   for(const size of [128,256,420]){
     const url=`${world.base}/w/drogaria-nacional/brand/drogaria-nacional/logo-drogaria-nacional-${size}.png`,logo=await fetch(url);
     assert.equal(logo.status,200,url);assert.equal(logo.headers.get('content-type'),'image/png');assert.equal(logo.headers.get('x-content-type-options'),'nosniff');

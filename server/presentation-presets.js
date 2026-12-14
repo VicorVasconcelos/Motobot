@@ -9,31 +9,31 @@ export const PRESET_IDS=Object.freeze(['drogaria-nacional','drogaria']);
 
 const KODEX_CONTACT={whatsappLabel:'WhatsApp (61) 9-8277-5972',whatsappUrl:'https://wa.me/5561982775972',instagram:'@kodexsoftwarehouse',instagramUrl:'https://www.instagram.com/kodexsoftwarehouse/'};
 
-const copy=()=>({
+const copy=(storeName='Drogaria Nacional')=>({
   hero:{
-    headline:'Quantos pedidos sua drogaria perde por demorar a responder no WhatsApp?',
-    subtitle:'A Lara é a atendente virtual da sua drogaria: responde na hora pelo WhatsApp e, na implantação, é configurada para confirmar produto, preço e estoque conforme o seu catálogo e organizar o pedido para entrega ou retirada.',
-    cta:{label:'Falar com a KodeX no WhatsApp',url:KODEX_CONTACT.whatsappUrl}
+    headline:'Encontre seus produtos e faça seu pedido pelo WhatsApp',
+    subtitle:`Consulte o catálogo da ${storeName} e converse com a Lara para confirmar preço, disponibilidade e a forma de receber seu pedido.`,
+    cta:{label:'Peça pelo WhatsApp',url:KODEX_CONTACT.whatsappUrl}
   },
   steps:[
     {title:'O cliente pede pelo WhatsApp',text:'Ele escreve o que precisa, a qualquer hora, e a Lara responde na hora.'},
-    {title:'A Lara confirma produto, preço e estoque',text:'Na implantação, o catálogo da drogaria é cadastrado e a Lara passa a confirmar se o produto está disponível e qual é o preço.'},
-    {title:'O pedido é separado para entrega ou retirada',text:'Objetivo da implantação: o pedido chega organizado para a equipe separar e entregar ou deixar para retirada. A equipe só entra quando precisa.'}
+    {title:'A Lara confirma produto, preço e estoque',text:'A resposta usa o catálogo cadastrado e mostra os valores e as unidades disponíveis.'},
+    {title:'Escolha entrega ou retirada',text:'Confirme o pedido e receba um código para acompanhar a separação e a entrega ou retirada.'}
   ],
   benefits:[
     {title:'Atendimento imediato',text:'A Lara responde na hora, inclusive no horário de pico e fora do horário comercial.'},
-    {title:'Pedidos organizados',text:'Objetivo da implantação: os pedidos chegam organizados, sem depender de anotação.'},
-    {title:'Status para o cliente',text:'Objetivo da implantação: o cliente consulta o andamento do pedido pelo próprio WhatsApp.'},
+    {title:'Pedidos organizados',text:'Cada pedido confirmado recebe um código e aparece na fila da loja.'},
+    {title:'Status para o cliente',text:'A equipe atualiza a situação e o cliente recebe o aviso pelo WhatsApp.'},
     {title:'Estoque mínimo avisando antes de faltar',text:'O painel avisa quando um item chega ao estoque mínimo definido pela drogaria.'},
-    {title:'Histórico do cliente e dos pedidos',text:'As conversas e os dados do cliente ficam registrados no painel; o histórico dos pedidos faz parte da implantação.'}
+    {title:'Histórico do cliente e dos pedidos',text:'As conversas e os pedidos ficam registrados no painel.'}
   ],
   safety:{
-    title:'Segurança e responsabilidade',
-    text:'Medicamento com receita e orientação farmacêutica ficam sempre com a equipe e o farmacêutico: a Lara recebe o pedido e chama uma pessoa. A Lara nunca vende medicamento controlado e nunca orienta uso, dose ou substituição de medicamento.'
+    title:'Atendimento da equipe',
+    text:`Se precisar, uma pessoa da ${storeName} pode continuar a conversa pelo WhatsApp.`
   },
   offer:{
-    title:'2 meses grátis',
-    text:'Implantação feita pela KodeX: cadastramos os produtos principais, os horários, a área de entrega e as regras de receita da sua drogaria, sem cartão e sem compromisso. Pedido, entrega e estoque são configurados nessa implantação, conforme o catálogo cadastrado.'
+    title:'Faça seu pedido',
+    text:`Confira os produtos do catálogo e peça pelo WhatsApp da ${storeName}.`
   },
   contact:{...KODEX_CONTACT}
 });
@@ -52,12 +52,12 @@ const BUILDERS={
     },
     ...copy(),
     client:{instagram:'@drogarianacionaldf',instagramUrl:'https://www.instagram.com/drogarianacionaldf/'},
-    footer:{text:'Demonstração preparada pela KodeX Software House.'}
+    footer:{text:'Atendimento digital da Drogaria Nacional.'}
   }),
   drogaria:({name}={})=>({
     v:1,robots:'noindex',
     brand:{name:String(name||'').trim()||'Drogaria',tagline:'Atendimento pelo WhatsApp',colors:{...SAFE_COLORS}},
-    ...copy(),
+    ...copy(String(name||'Drogaria').trim()||'Drogaria'),
     footer:{text:'Apresentação preparada pela KodeX Software House.'}
   })
 };

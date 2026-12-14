@@ -406,6 +406,10 @@ const ROUTES=[
   ['POST /api/resources',FRONT,200,()=>({url:'/api/resources',body:{name:'Tipo '+randomUUID().slice(0,8),capacity:2}})],
   ['PATCH /api/resources/:id',FRONT,200,f=>({url:'/api/resources/'+f.resource(),body:{name:'Tipo '+randomUUID().slice(0,8),capacity:3}})],
   ['POST /api/parts',INVENTORY,200,()=>({url:'/api/parts',body:{name:'Peça '+randomUUID().slice(0,8),sku:'sku-'+randomUUID().slice(0,8),compatibility:'CG 160',stock:5,price:1500,minimum:1}})],
+  ['POST /api/products',INVENTORY,400,()=>({url:'/api/products',body:{name:'Produto teste',sku:'TEST-'+randomUUID().slice(0,8),category:'',stock:2,price:100,minimum:1}})],
+  ['POST /api/products/import',MANAGEMENT,400,()=>({url:'/api/products/import',body:{csv:'name,sku,price,stock,minimum\nProduto,SKU-TEST,1.00,2,1'}})],
+  ['PATCH /api/retail-settings',MANAGEMENT,400,()=>({url:'/api/retail-settings',body:{deliveryEnabled:true,deliveryFeeAmount:500,pickupEnabled:true}})],
+  ['PATCH /api/retail-orders/:id',MANAGEMENT,400,()=>({url:'/api/retail-orders/inexistente',body:{status:'separating'}})],
   ['POST /api/reservations',FRONT,200,f=>({url:'/api/reservations',body:{part_id:f.part().id,customer_id:f.customer().id,quantity:1}})],
   ['PATCH /api/reservations/:id',FRONT,200,f=>({url:'/api/reservations/'+f.reservation().id,body:{}})],
   ['POST /api/appointments',FRONT,200,f=>{const s=f.nextSlot();return {url:'/api/appointments',body:{customer_id:s.customer.id,vehicle_id:s.vehicle.id,service_id:'oil',day:s.day,time:s.time}};}],
@@ -443,8 +447,8 @@ const ROUTES=[
   ['POST /api/demo',FRONT,200,()=>({url:'/api/demo',body:{}})]
 ];
 // Rotas /api que não pedem perfil: públicas, de sessão ou de leitura do estado (o conteúdo do /api/state por perfil é testado à parte).
-const OPEN_ROUTES=['GET /api/health','GET /api/session','POST /api/setup','POST /api/login','POST /api/logout','POST /api/password/forgot','POST /api/password/reset','GET /api/state'];
-const GESTAO=ROUTES.filter(([route])=>/\/(settings|insights|campaigns|contact-preferences|payment|export)\b/.test(route)).map(([route])=>route);
+const OPEN_ROUTES=['GET /api/health','GET /api/session','POST /api/setup','POST /api/login','POST /api/logout','POST /api/password/forgot','POST /api/password/reset','POST /api/support/accept','GET /api/state'];
+const GESTAO=ROUTES.filter(([route])=>/\/(settings|insights|campaigns|contact-preferences|payment|export|products\/import|retail-orders|retail-settings)\b/.test(route)).map(([route])=>route);
 
 async function runMatrix(t,routes){
   const world=await boot(t),f=fixtures(world),callers={};

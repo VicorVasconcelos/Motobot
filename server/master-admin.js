@@ -98,6 +98,9 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     if(!user)throw Error('Usuário não encontrado nesta empresa.');
     return user;
   }
+  function assertRoleForSegment(runtime,role){
+    if(role==='mechanic'&&runtime.store.publicSettings().profile.segment==='drogaria')throw Error('O perfil Mecânico não está disponível para empresas do segmento Drogaria.');
+  }
 
   master.get('/api/workshops/:id/users',wrap(req=>{
     const {store}=tenant(req);
@@ -106,7 +109,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   master.post('/api/workshops/:id/users',limited,wrap(req=>{
     const runtime=tenant(req),store=runtime.store,p=createSchema.parse(req.body),email=p.email.toLowerCase();
     const created=store.transaction(()=>{
-      assertRoleAllowed(p.role,email);
+      assertRoleForSegment(runtime,p.role);assertRoleAllowed(p.role,email);
       if(store.one('SELECT id FROM users WHERE email=?',email))throw Error('Já existe um usuário com este e-mail nesta empresa.');
       assertUserCap(req.params.id,store,{role:p.role,email});
       // allowKodex only for the KodeX administrator; any other profile with a KodeX address is refused by createUser itself.
@@ -121,7 +124,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     const outcome=store.transaction(()=>{
       const target=targetUser(store,req.params.userId),role=p.role??target.role,active=p.active??!!target.active;
       const roleChanged=role!==target.role,activeChanged=active!==!!target.active;
-      if(roleChanged)assertRoleAllowed(role,target.email);
+      if(roleChanged){assertRoleForSegment(runtime,role);assertRoleAllowed(role,target.email);}
       if(active&&!target.active)assertUserCap(req.params.id,store,{role,email:target.email});
       assertKeepsResponsible(store,target,{deactivating:!active,newRole:roleChanged?role:undefined});
       store.run('UPDATE users SET role=?,active=? WHERE id=?',role,Number(active),target.id);

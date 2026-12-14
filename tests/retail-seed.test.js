@@ -28,7 +28,7 @@ const OFICINA_PAGE={full:'1b18e3fd6810d598c426418640b25be9854b832b771a2e6c01b34c
 const OFICINA_INPUT={settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000},{name:'Avaliação',duration:30,price:0}]};
 // Escrito à mão, de forma independente do servidor: é o que o dono pediu (valores em centavos; a taxa é só um EXEMPLO marcado e nunca ativa).
 const RETAIL_EXPECTED=()=>({v:1,delivery:{enabled:false,areas:[],fee:{amount:600,currency:'BRL',example:true,label:'Exemplo: R$ 6,00'},minimumOrder:{amount:0}},pickup:{enabled:true},payment:{methods:['pix_on_delivery','cash','card_on_delivery'],online:false},prescription:{policy:'pharmacist_only'}});
-const WITHOUT_WHATSAPP=['inbox','agenda','workshop','stock','maintenance','campaigns','insights','ai','export'];
+const WITHOUT_WHATSAPP=['inbox','agenda','stock','ai','export'];
 
 async function boot(t){
   const dir=tmp('motobot-retail-seed-'),platform=createPlatform(dir,{noAutoStart:true,env:{},dist:path.join(ROOT,'public')}),server=createServer(platform.app);
@@ -160,7 +160,7 @@ test('seed: cria a empresa pelo MESMO caminho da "Nova empresa" (mesma função,
   assert.equal(stored.status,'active');assert.equal(stored.trial_ends_on,null,'sem fim de teste: a demonstração não expira sozinha');assert.equal(stored.plan_exempt,0);assert.equal(stored.monthly,0);assert.equal(stored.setup_fee,0);
   const plan=world.platform.plans.get(stored.plan_id);
   assert.ok(plan&&plan.active);assert.equal(plan.public_signup,false,'não é o plano do cadastro aberto');assert.equal(plan.trial_days,0);
-  assert.deepEqual(plan.modules,WITHOUT_WHATSAPP);assert.ok(!plan.modules.includes('whatsapp'),'plano sem o módulo WhatsApp');assert.ok(!JSON.parse(stored.modules_json).includes('whatsapp'));
+  assert.deepEqual(plan.modules,WITHOUT_WHATSAPP);assert.ok(!plan.modules.includes('whatsapp'),'plano sem o módulo WhatsApp');assert.ok(!plan.modules.some(module=>['workshop','maintenance','campaigns','insights'].includes(module)),'a drogaria não recebe módulos e ferramentas de oficina/comercial');assert.ok(!JSON.parse(stored.modules_json).includes('whatsapp'));
   assert.equal(world.platform.masterStore.all('SELECT id FROM platform_charges WHERE workshop_id=?',stored.id).length,0,'nenhuma cobrança lançada');
   assert.equal(world.platform.masterStore.all('SELECT id FROM workshops WHERE slug=?',SLUG).length,1);
 });
@@ -182,6 +182,7 @@ test('seed: aplica o modelo "drogaria-nacional" em settings.presentation e as re
   const result=seed(world),settings=storeOf(world).settings();
   assert.deepEqual(settings.presentation,parsePresentation(presetContent('drogaria-nacional',{name:'Drogaria Nacional'})));
   assert.deepEqual(settings.retail,RETAIL_EXPECTED());
+  assert.equal(settings.welcome,'Olá! Sou a Lara, atendente virtual da Drogaria Nacional. Como posso ajudar com seu pedido?');
   assert.deepEqual(result.retail,RETAIL_EXPECTED());
   assert.equal(settings.presentation.retail,undefined);assert.equal(settings.business.retail,undefined);assert.equal(settings.business.presentation,undefined);assert.deepEqual(Object.keys(settings.business),['segment']);
   const p=settings.presentation;
@@ -189,7 +190,7 @@ test('seed: aplica o modelo "drogaria-nacional" em settings.presentation e as re
   assert.deepEqual({primary:p.brand.colors.primary,accent:p.brand.colors.accent,focus:p.brand.colors.focus,onPrimary:p.brand.colors.onPrimary},{primary:'#094606',accent:'#FCC705',focus:'#092B7A',onPrimary:'#FFFFFF'});
   assert.equal(p.hero.cta.url,'https://wa.me/5561982775972');assert.equal(p.contact.whatsappLabel,'WhatsApp (61) 9-8277-5972');
   assert.match(p.brand.logo.src,/^\/brand\/drogaria-nacional\/logo-drogaria-nacional-\d+\.png$/);
-  assert.equal(p.offer.title,'2 meses grátis');
+  assert.equal(p.offer.title,'Faça seu pedido');
 });
 
 test('seed: nenhum campo obrigatório fica vazio (presentation e retail), cada campo do esquema está preenchido',async t=>{
@@ -208,15 +209,16 @@ test('seed: nenhum campo obrigatório fica vazio (presentation e retail), cada c
   assert.ok(settings.name&&settings.name.trim());
 });
 
-test('seed: a empresa nasce com a configuração do seed e SEM cliente, produto, pedido, conversa nem usuário (nada de senha previsível)',async t=>{
+test('seed: catálogo inicial editável sem criar cliente, pedido, conversa nem usuário',async t=>{
   const world=await boot(t);
   const mastersBefore=world.platform.masterStore.one('SELECT COUNT(*) n FROM users').n;
   seed(world);
   const store=storeOf(world);
   for(const table of ['users','sessions','customers','parts','reservations','quotes','orders','appointments','conversations','messages','jobs'])assert.equal(tableCount(store,table),0,`${table} deve existir e estar vazia`);
+  assert.equal(tableCount(store,'products'),6,'seis produtos iniciais editáveis');
   for(const table of ['vehicles','consents','lgpd_requests'])assert.ok([null,0].includes(tableCount(store,table)),`${table} deve estar vazia`);
   assert.equal(world.platform.masterStore.one('SELECT COUNT(*) n FROM users').n,mastersBefore,'nenhum usuário do mestre criado');
-  assert.deepEqual(store.all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'retail%'"),[],'nenhuma tabela retail_* nesta etapa');
+  assert.equal(tableCount(store,'retail_orders'),0,'nenhum pedido inicial');
   const settings=store.settings();
   assert.ok(!Object.keys(settings).some(k=>/^retention/.test(k)),'LGPD_TOOLS continua desligada: nenhuma chave de retenção');
   assert.equal(settings.demoWhatsApp,false);
@@ -274,7 +276,7 @@ test('seed: não sobrescreve o que o mestre editou; só reapply:true reaplica o 
   assert.equal(store.settings().presentation.hero.headline,'Título editado pelo mestre para a reunião','o seed não sobrescreve');assert.equal(store.settings().retail.delivery.minimumOrder.amount,2500);
   assert.equal(kept.retail.delivery.minimumOrder.amount,2500,'o estado devolvido é o editado');
   const again=seed(world,{reapply:true});
-  assert.equal(again.created,false);assert.deepEqual([...again.applied].sort(),['presentation','retail']);assert.match(again.message,/reaplic/i);
+  assert.equal(again.created,false);assert.deepEqual([...again.applied].sort(),['presentation','retail','welcome']);assert.match(again.message,/reaplic/i);
   assert.deepEqual(store.settings().presentation,parsePresentation(presetContent('drogaria-nacional',{name:'Drogaria Nacional'})));assert.deepEqual(store.settings().retail,RETAIL_EXPECTED());
   // Auditoria nas duas trilhas, só com códigos que o painel já sabe nomear.
   const reapplied=store.all("SELECT actor,action,entity FROM audit WHERE entity LIKE 'reapply:%'");
@@ -331,14 +333,15 @@ test('seed: o argumento reapply só aceita true/false',async t=>{
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. A página pública, vinda do seed
 // ---------------------------------------------------------------------------------------------------------------------
-test('página: abre sem login em /w/drogaria-nacional/apresentacao, pronta e completa, com nome, logo existente, cores, botão e CTA do WhatsApp',async t=>{
+test('página: abre sem login com catálogo inicial e CTA para o WhatsApp próprio da loja',async t=>{
   const world=await boot(t);
   seed(world);
+  storeOf(world).saveSettings({phone:'61982775972'});
   const response=await page(world);
   assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.match(response.headers.get('cache-control')||'',/no-store/);
   const html=await response.text(),css=style(html),text=readable(html);
   // Nome.
-  assert.match(html,/<title>Drogaria Nacional — Atendimento pelo WhatsApp<\/title>/);assert.match(html,/<span class="brand">Drogaria Nacional<\/span>/);assert.match(html,/<h1 id="titulo">Quantos pedidos sua drogaria perde por demorar a responder no WhatsApp\?<\/h1>/);
+  assert.match(html,/<title>Drogaria Nacional — Atendimento pelo WhatsApp<\/title>/);assert.match(html,/<span class="brand">Drogaria Nacional<\/span>/);assert.match(html,/<h1 id="titulo">Encontre seus produtos e faça seu pedido pelo WhatsApp<\/h1>/);
   assert.ok(visible(html).includes('Drogaria Nacional'));
   // Logo: caminho /brand/drogaria-nacional/ (sob o prefixo da empresa), arquivo existente, PNG quadrado com as dimensões declaradas.
   const srcs=[...html.matchAll(/<img [^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
@@ -367,26 +370,25 @@ test('página: abre sem login em /w/drogaria-nacional/apresentacao, pronta e com
   assert.equal(resolve(declared(css,'.on-accent','color'),v),'#1A1A1A');assert.ok(ratio('#1A1A1A','#FCC705')>=4.5);assert.ok(ratio('#FCC705','#094606')>=4.5,'amarelo sobre verde: '+ratio('#FCC705','#094606').toFixed(2));
   assert.ok(ratio('#092B7A',v['--bg'])>=3,'anel de foco azul sobre o fundo');
   // CTA só WhatsApp.
-  assert.match(html,/<a class="btn" href="https:\/\/wa\.me\/5561982775972" rel="noopener noreferrer">Falar com a KodeX no WhatsApp<\/a>/);assert.ok(text.includes('(61) 9-8277-5972'));
+  assert.match(html,/<a class="btn" href="https:\/\/wa\.me\/5561982775972\?text=/);assert.match(html,/>Peça pelo WhatsApp<\/a>/);assert.ok(text.includes('Produtos'));assert.ok(text.includes('Fralda descartável tamanho M'));assert.ok(text.includes('(61) 9-8277-5972'));
   const links=[...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m=>m[1]);
-  for(const href of links)assert.ok(/^https:\/\/wa\.me\/5561982775972$|^https:\/\/www\.instagram\.com\/(kodexsoftwarehouse|drogarianacionaldf)\/$|^#conteudo$|^\/[\w\/-]+$/.test(href),'link inesperado: '+href);
+  for(const href of links)assert.ok(/^https:\/\/wa\.me\/5561982775972(?:\?text=.*)?$|^https:\/\/www\.instagram\.com\/(kodexsoftwarehouse|drogarianacionaldf)\/$|^#conteudo$|^\/[\w\/-]+$/.test(href),'link inesperado: '+href);
   assert.ok(!links.some(h=>/^(mailto|tel):/.test(h)),'sem e-mail nem telefone clicável: o único canal é o WhatsApp');
   // Celular e desktop: viewport, imagens fluidas, contêiner centrado e ajuste a partir de 640 px.
   assert.match(html,/<meta name="viewport" content="width=device-width,initial-scale=1">/);assert.match(css,/img\{max-width:100%;height:auto/);assert.match(css,/\.wrap\{max-width:960px;margin:0 auto/);assert.match(css,/@media \(min-width:640px\)/);assert.match(html,/sizes="\(max-width:639px\) 160px, 200px"/);
   assert.match(declared(css,'.btn','min-height'),/^48px$/,'alvo de toque confortável no celular');
 });
 
-test('página: sem formulário, sem campo, sem script; sem moto/oficina/agendamento, sem número, depoimento, avaliação ou taxa inventados',async t=>{
+test('página: sem formulário nem conteúdo de oficina; produtos e preços vêm do catálogo',async t=>{
   const world=await boot(t);
   seed(world);
   const html=await (await page(world)).text(),text=readable(html);
   for(const forbidden of ['form','input','textarea','select','button','script','iframe','object','embed','video','audio','link'])assert.ok(!tags(html).includes(forbidden),'<'+forbidden+'> não pode existir');
   assert.doesNotMatch(html,/\son[a-z]+=|javascript:|<script|style="/i,'sem manipuladores de evento nem estilo em linha');
   assert.doesNotMatch(html,/moto|oficina|agend/i,'vocabulário de oficina na página');
-  // Números: só "2 meses" e o telefone; nenhum outro dígito em texto visível, texto alternativo ou descrição.
-  const stripped=text.replace(/2 meses/g,'').replace(/\(61\) 9-8277-5972/g,'');
-  assert.doesNotMatch(stripped,/\d/,'dígito fora de "2 meses" e do telefone: '+(/.{0,30}\d.{0,30}/.exec(stripped)?.[0]||''));
-  assert.doesNotMatch(text,/depoiment|avalia[cç]|estrela|★|⭐|nota \d|clientes? satisfeit|milhares|mais de|%|\bR\$|reais|taxa|frete|entrega gr[aá]tis|entrega paga|cashback|desconto|Exemplo/i,'nada inventado: sem depoimento, avaliação, percentual, preço ou taxa');
+  assert.match(text,/Produtos Dipirona 500 mg R\$ 9,90 · 20 disponíveis/,'preço e estoque conferidos pelo catálogo');
+  const inventedClaim=/depoiment|avalia[cç]|estrela|★|⭐|nota \d|clientes? satisfeit|milhares|mais de|taxa|frete|entrega gr[aá]tis|entrega paga|cashback|desconto|Exemplo/i;
+  assert.doesNotMatch(text,inventedClaim,'sem prova social, desconto ou taxa inventados: '+(inventedClaim.exec(text)?.[0]||''));
   assert.match(html,/<meta name="robots" content="noindex,nofollow">/,'oculta para buscadores');
   assert.doesNotMatch(html,/rel="canonical"|property="og:|application\/ld\+json|sitemap/i,'nada que convide a indexação');
   assert.doesNotMatch(html,/master@kodex|motobot_|token|senha/i);
@@ -475,7 +477,7 @@ test('rota POST /master/api/demo/drogaria-nacional: contrato da resposta, idempo
   const again=await body(await world.api('/demo/drogaria-nacional','POST'));
   assert.equal(again.created,false);assert.match(again.message,/já existe/i);assert.equal(again.company.id,created.company.id);assert.equal(again.published,true);
   const reapplied=await body(await world.api('/demo/drogaria-nacional','POST',{reapply:true}));
-  assert.equal(reapplied.created,false);assert.match(reapplied.message,/reaplic/i);assert.deepEqual([...reapplied.applied].sort(),['presentation','retail']);
+  assert.equal(reapplied.created,false);assert.match(reapplied.message,/reaplic/i);assert.deepEqual([...reapplied.applied].sort(),['presentation','retail','welcome']);
   assert.equal((await world.api('/demo/drogaria-nacional','POST',{reapply:false})).status,200);
   for(const bad of [{reapply:'true'},{reapply:1},{reapply:null},{outra:true},{reapply:true,x:1},[]]){
     const message=await errorOf(await world.api('/demo/drogaria-nacional','POST',bad));
@@ -506,16 +508,64 @@ test('primeiro acesso: o seed não cria usuário; quem entra no painel da empres
   const {company}=await body(await world.api('/demo/drogaria-nacional','POST',{}));
   const session=await body(await fetch(`${world.base}/w/${SLUG}/api/session`));
   assert.equal(session.user,null);assert.equal(session.setupNeeded,true,'a empresa aguarda o primeiro acesso');
+  assert.equal(session.tenant.name,'Drogaria Nacional');assert.equal(session.tenant.profile.segment,'drogaria');assert.equal(session.tenant.brand.logo.src,'/brand/drogaria-nacional/logo-drogaria-nacional-256.png');
+  assert.deepEqual(session.tenant.brand.colors,{primary:'#094606',onPrimary:'#FFFFFF',accent:'#FCC705',accentOn:'#1A1A1A',ink:'#1A1A1A',bg:'#F7FAF5',link:'#094606',focus:'#092B7A'});
   const activation=await body(await world.api(`/workshops/${company.id}/activation`));
   assert.match(activation.token,/^[A-Za-z0-9_-]{16,}$/);assert.equal(activation.url,`/w/${SLUG}/`);
   assert.equal((await fetch(`${world.base}/w/${SLUG}/api/setup`,{method:'POST',headers:world.headers,body:JSON.stringify({token:'codigo-errado-123456',name:'Dono',email:'dono@drogaria.test',password:PASSWORD})})).status,400,'código errado é recusado');
   const setup=await fetch(`${world.base}/w/${SLUG}/api/setup`,{method:'POST',headers:world.headers,body:JSON.stringify({token:activation.token,name:'Dono da Drogaria',email:'dono@drogaria.test',password:PASSWORD})});
   assert.equal(setup.status,200,await setup.clone().text());
   const manager=storeOf(world).one('SELECT role,email FROM users');assert.equal(manager.role,'manager');
+  const mechanic=await world.api(`/workshops/${company.id}/users`,'POST',{name:'Pessoa Mecânica',email:'mecanica@drogaria.test',password:PASSWORD,role:'mechanic'});
+  assert.equal(mechanic.status,400);assert.match((await mechanic.json()).error,/Mecânico.*Drogaria/);
+  const login=await fetch(`${world.base}/w/${SLUG}/api/login`,{method:'POST',headers:{'Content-Type':'application/json',Origin:world.base},body:JSON.stringify({email:'dono@drogaria.test',password:PASSWORD})});
+  assert.equal(login.status,200);const managerCookie=login.headers.get('set-cookie').split(';')[0];
+  const state=await body(await fetch(`${world.base}/w/${SLUG}/api/state`,{headers:{Cookie:managerCookie}}));
+  assert.equal(state.settings.brand.logo.src,session.tenant.brand.logo.src);assert.equal(state.settings.brand.colors.primary,'#094606');
+  assert.ok(!state.modules.some(module=>['workshop','maintenance'].includes(module)),'o estado operacional não habilita módulos de oficina');
+  assert.equal((await tenantApi(world,SLUG,managerCookie,'/api/quotes')).status,403,'a rota de orçamentos também é bloqueada no servidor');
+  const demoResponse=await tenantApi(world,SLUG,managerCookie,'/api/demo','POST',{});
+  assert.equal(demoResponse.status,200,'o simulador da drogaria prepara somente um cliente próprio');
+  assert.equal(storeOf(world).all('SELECT id FROM customers WHERE is_demo=1').length,1,'só o cliente do simulador da drogaria');
+  assert.equal(storeOf(world).all('SELECT id FROM vehicles').length,0,'nenhum veículo do modelo da oficina');
   assert.equal(await errorOf(await world.api(`/workshops/${company.id}/activation`)),'A oficina já tem administrador.');
   assert.equal((await fetch(`${world.base}/w/${SLUG}/api/setup`,{method:'POST',headers:world.headers,body:JSON.stringify({token:activation.token,name:'Outra',email:'outra@drogaria.test',password:PASSWORD})})).status,400,'o primeiro acesso só acontece uma vez');
   // A demonstração (página pública) funciona antes e depois, sem depender de nenhum usuário.
   assert.equal((await page(world)).status,200);
+});
+
+test('acesso assistido: identidade, empresa, motivo e expiração são auditados; link expirado deixa de autenticar',async t=>{
+  const world=await boot(t),{company}=seed(world);
+  const issued=await body(await world.api(`/workshops/${company.id}/support-access`,'POST',{reason:'Implantar catálogo e revisar atendimento',minutes:15}));
+  assert.equal(issued.company,company.name);assert.equal(issued.reason,'Implantar catálogo e revisar atendimento');assert.match(issued.url,/\?support=[a-f0-9]{64}$/);
+  const access=await fetch(world.base+issued.url.split('?')[0]+'api/support/accept',{method:'POST',headers:world.headers,body:JSON.stringify({token:new URL(issued.url,world.base).searchParams.get('support')})});
+  assert.equal(access.status,200);const cookie=access.headers.get('set-cookie').split(';')[0];
+  const session=await body(await fetch(`${world.base}/w/${SLUG}/api/session`,{headers:{Cookie:cookie}}));assert.equal(session.user.support,true);assert.equal(session.user.supportReason,issued.reason);assert.equal(session.user.name.includes('KodeX'),true);
+  assert.equal(world.platform.masterStore.one("SELECT COUNT(*) n FROM audit WHERE action='support_access_created'").n,1);
+  const store=storeOf(world);assert.equal(store.one("SELECT COUNT(*) n FROM audit WHERE action='support_session_started'").n,1);
+  store.run('UPDATE support_sessions SET expires_at=? WHERE id=?',new Date(Date.now()-1000).toISOString(),issued.id);
+  const expired=await body(await fetch(`${world.base}/w/${SLUG}/api/session`,{headers:{Cookie:cookie}}));assert.equal(expired.user,null);
+});
+
+test('simulador ponta a ponta: dois produtos com erro de digitação, retirada, entrega, código e aviso de status',async t=>{
+  const world=await boot(t),{company}=seed(world),manager=await tenantSession(world,company,'gerente@drogaria.test','manager');
+  await body(await tenantApi(world,SLUG,manager,'/api/retail-settings','PATCH',{deliveryEnabled:true,deliveryFeeAmount:500,deliveryAreas:['Toda a cidade'],pickupEnabled:true}));
+  const {customer_id}=await body(await tenantApi(world,SLUG,manager,'/api/demo','POST',{}));
+  const send=async text=>{const result=await body(await tenantApi(world,SLUG,manager,'/api/simulator','POST',{customer_id,text}));return result.conversation_id;};
+  let conversationId=await send('quero dipirina e protetor solar');
+  await send('retirada');await send('confirmar');
+  let messages=(await body(await tenantApi(world,SLUG,manager,`/api/conversations/${conversationId}/messages`))).messages;
+  assert.ok(messages.some(m=>/Dipirona/.test(m.body)));assert.ok(messages.some(m=>/Protetor solar/.test(m.body)));
+  assert.ok(messages.some(m=>/Pedido confirmado! Código DR-/.test(m.body)));
+  const pickup=storeOf(world).one("SELECT * FROM retail_orders WHERE fulfillment='pickup'");assert.ok(pickup);assert.equal(storeOf(world).all('SELECT id FROM retail_order_items WHERE order_id=?',pickup.id).length,2);
+  await body(await tenantApi(world,SLUG,manager,`/api/retail-orders/${pickup.id}`,'PATCH',{status:'separating'}));
+  messages=(await body(await tenantApi(world,SLUG,manager,`/api/conversations/${conversationId}/messages`))).messages;
+  assert.ok(messages.some(m=>m.body.includes(`Atualização do pedido ${pickup.code}: Em separação.`)));
+  await send('quero vitamina');await send('entrega');await send('Rua Um, 123, Centro');await send('confirmo');
+  messages=(await body(await tenantApi(world,SLUG,manager,`/api/conversations/${conversationId}/messages`))).messages;
+  assert.ok(messages.some(m=>/taxa configurada de R\$\s?5,00/.test(m.body)));
+  assert.ok(messages.some(m=>/Pedido confirmado! Código DR-/.test(m.body)));
+  const delivery=storeOf(world).one("SELECT * FROM retail_orders WHERE fulfillment='delivery'");assert.ok(delivery);assert.equal(delivery.address,'Rua Um, 123, Centro');assert.equal(delivery.delivery_fee,500);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -551,6 +601,10 @@ test('settings.retail: gerente e atendente não editam (o Painel da empresa resp
   const {company}=await body(await world.api('/demo/drogaria-nacional','POST',{}));
   const target={id:company.id,slug:SLUG};
   const manager=await tenantSession(world,target,'gerente@drogaria.test','manager'),attendant=await tenantSession(world,target,'atendente@drogaria.test','attendant');
+  assert.equal((await tenantApi(world,SLUG,manager,'/api/settings','PATCH',{phone:'5561991234567'})).status,200,'o gerente cadastra o WhatsApp comercial da loja');
+  assert.equal(storeOf(world).settings().phone,'5561991234567');
+  assert.match(await (await page(world)).text(),/href="https:\/\/wa\.me\/5561991234567\?text=/,'o botão público passa a direcionar ao número da Drogaria');
+  assert.equal((await tenantApi(world,SLUG,attendant,'/api/settings','PATCH',{phone:'5561990000000'})).status,403,'atendente não altera o número comercial');
   const before=JSON.stringify(storeOf(world).settings().retail);
   const attempt=RETAIL_EXPECTED();attempt.delivery.minimumOrder.amount=9999;
   assert.equal(await errorOf(await tenantApi(world,SLUG,manager,'/api/settings','PATCH',{retail:attempt})),'Esta configuração é feita no Painel mestre.');
