@@ -12,24 +12,41 @@ export function ensureRetailCatalog(store){
   if(one('SELECT id FROM products LIMIT 1'))return;
   store.transaction(()=>{for(const [name,sku,category,stock,price,minimum] of INITIAL_PRODUCTS)run('INSERT INTO products(id,name,sku,category,stock,price,minimum,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,?,?)',id(),name,sku,category,stock,price,minimum,now(),now());});
 }
+// Cenários nomeados do simulador da drogaria (equivalentes aos demo da oficina): telefones fictícios reservados, is_demo=1.
+// O antigo 'Cliente simulador' (550000000099), se já existir, é mantido como está — nunca apagado aqui.
+export const RETAIL_SIMULATOR_CUSTOMERS=Object.freeze([
+  Object.freeze({name:'Mariana Costa · demo',phone:'550000000091'}),
+  Object.freeze({name:'Rafael Souza · demo',phone:'550000000092'}),
+  Object.freeze({name:'Juliana Almeida · demo',phone:'550000000093'})
+]);
 export function seedRetailSimulator(store){
- const phone='550000000099',existing=store.one('SELECT * FROM customers WHERE phone=?',phone);
- if(existing)return existing;
- const customer={id:id(),name:'Cliente simulador',phone,notes:'Conta fictícia exclusiva do simulador de pedidos da drogaria.',is_demo:1,created_at:now()};
- store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',customer.id,customer.name,customer.phone,customer.notes,customer.created_at);return customer;
+ const customers=RETAIL_SIMULATOR_CUSTOMERS.map(({name,phone})=>{
+  const existing=store.one('SELECT * FROM customers WHERE phone=?',phone);
+  if(existing){if(existing.name!==name||existing.is_demo!==1)store.run('UPDATE customers SET name=?,is_demo=1 WHERE id=?',name,existing.id);return store.one('SELECT * FROM customers WHERE id=?',existing.id);}
+  const customer={id:id(),name,phone,notes:'Conta fictícia exclusiva do simulador de pedidos da drogaria.',is_demo:1,created_at:now()};
+  store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',customer.id,customer.name,customer.phone,customer.notes,customer.created_at);return customer;
+ });
+ return customers[0];
 }
+// Cabeçalhos aceitos: português (com ou sem acento) e inglês. O separador é detectado pelo cabeçalho:
+// planilha brasileira usa ';' (a vírgula fica para o decimal, ex. 12,50); vírgula continua aceita.
+const CSV_COLUMNS={nome:'name',name:'name',codigo:'sku',sku:'sku',preco:'price',price:'price',estoque:'stock',stock:'stock',minimo:'minimum',estoque_minimo:'minimum',minimum:'minimum',categoria:'category',category:'category'};
+const CSV_REQUIRED=[['name','nome'],['sku','código'],['price','preço'],['stock','estoque'],['minimum','mínimo']];
 export function parseProductCsv(input){
   const source=String(input||'').replace(/^\uFEFF/,'');
   if(source.length>1_000_000)throw Error('O arquivo CSV deve ter no máximo 1 MB.');
+  const firstLine=source.split(/\r?\n/,1)[0]||'';
+  const delimiter=(firstLine.match(/;/g)||[]).length>(firstLine.match(/,/g)||[]).length?';':',';
   const rows=[];let row=[],cell='',quoted=false;
-  for(let i=0;i<source.length;i++){const c=source[i];if(c==='"'){if(quoted&&source[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){row.push(cell);cell='';}else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&source[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}
+  for(let i=0;i<source.length;i++){const c=source[i];if(c==='"'){if(quoted&&source[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}else if(c===delimiter&&!quoted){row.push(cell);cell='';}else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&source[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell='';}else cell+=c;}
   if(quoted)throw Error('CSV inválido: aspas sem fechamento.');row.push(cell);if(row.some(x=>x.trim()))rows.push(row);
   if(!rows.length)throw Error('O CSV está vazio.');
-  const headers=rows.shift().map(x=>slug(x.trim()).replace(/ /g,'_'));
-  const required=['name','sku','price','stock','minimum'];for(const h of required)if(!headers.includes(h))throw Error(`Coluna obrigatória ausente: ${h}.`);
+  const headers=rows.shift().map(x=>{const key=slug(x.trim()).replace(/[\s-]+/g,'_');return CSV_COLUMNS[key]||key;});
+  for(const [key,label] of CSV_REQUIRED)if(!headers.includes(key))throw Error(`Coluna obrigatória ausente: ${label}. Use o cabeçalho nome;código;preço;estoque;mínimo;categoria.`);
   if(rows.length>5000)throw Error('O CSV pode ter no máximo 5.000 produtos.');
-  const out=rows.map((cells,index)=>{const v=Object.fromEntries(headers.map((h,i)=>[h,(cells[i]||'').trim()]));const price=Number(v.price.replace(/^R\$\s*/,'').replace(/\./g,'').replace(',','.'));const stock=Number(v.stock),minimum=Number(v.minimum);if(!v.name||!v.sku||!Number.isSafeInteger(Math.round(price*100))||price<0||!Number.isInteger(stock)||stock<0||!Number.isInteger(minimum)||minimum<0)throw Error(`Linha ${index+2}: nome, SKU, preço, estoque ou mínimo inválido.`);return {name:v.name,sku:v.sku.toUpperCase(),category:v.category||'',price:Math.round(price*100),stock,minimum};});
-  if(new Set(out.map(x=>x.sku)).size!==out.length)throw Error('O CSV contém SKUs duplicados.');return out;
+  const number=v=>{const clean=String(v||'').replace(/^R\$\s*/,'').trim();return Number(clean.includes(',')?clean.replace(/\./g,'').replace(',','.'):clean);};
+  const out=rows.map((cells,index)=>{const v=Object.fromEntries(headers.map((h,i)=>[h,(cells[i]||'').trim()]));const price=number(v.price),stock=number(v.stock),minimum=number(v.minimum);if(!v.name||!v.sku||!Number.isFinite(price)||price<0||!Number.isInteger(stock)||stock<0||!Number.isInteger(minimum)||minimum<0)throw Error(`Linha ${index+2}: nome, código, preço, estoque ou mínimo inválido.`);return {name:v.name,sku:v.sku.toUpperCase(),category:v.category||'',price:Math.round(price*100),stock,minimum};});
+  if(new Set(out.map(x=>x.sku)).size!==out.length)throw Error('O CSV contém códigos duplicados.');return out;
 }
 export function saveProducts(store,rows){
   const {one,run}=store;
@@ -61,7 +78,8 @@ export function createRetailConversation(store,core){
    run('UPDATE conversations SET state_json=? WHERE id=?','{}',c.id);store.audit('bot','retail_order_created',orderId);
    return {text:`Pedido confirmado! Código ${code}. ${state.fulfillment==='delivery'?'Vamos entregar no endereço informado.':'Seu pedido está separado para retirada.'} Você paga por Pix no recebimento.`,engine:'drogaria'};
   }
-  if(/^(oi|ola|bom dia|boa tarde|boa noite|menu)$/.test(n))return {text:'Olá! Sou a Lara. Quais produtos você procura?',engine:'drogaria'};
+  // Sem repetir a saudação: o bot.js já prefixa "Olá! Sou a Lara..." na primeira resposta da conversa.
+  if(/^(oi|ola|bom dia|boa tarde|boa noite|menu)$/.test(n))return {text:'Quais produtos você procura?',engine:'drogaria'};
   const allProducts=store.all('SELECT * FROM products WHERE active=1 ORDER BY name'),terms=n.split(/[^a-z0-9]+/).filter(Boolean);
   const matches=allProducts.filter(p=>slug(p.name).split(' ').some(w=>w.length>3&&terms.some(term=>near(w,term))));
   if(!matches.length){const unavailable=store.all('SELECT * FROM products WHERE active=1').find(p=>slug(p.name).split(' ').some(w=>w.length>3&&n.includes(w)));if(unavailable)return {text:`No momento não há ${unavailable.name} disponível. Posso chamar uma pessoa da equipe para ajudar com uma alternativa.`,engine:'drogaria'};return {text:'Não encontrei esse produto no catálogo cadastrado. Posso chamar uma pessoa da equipe para ajudar.',engine:'drogaria'};}

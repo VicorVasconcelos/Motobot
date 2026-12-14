@@ -12,3 +12,146 @@
 .retail-messages p{max-width:85%;padding:10px 12px;border-radius:12px;background:#303740;white-space:pre-wrap}
 .retail-messages .outgoing{align-self:flex-end;background:#163d20}
 @media(max-width:680px){.stats-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.stat-card{padding:12px}.stat-card b{font-size:1.55rem}.retail-inbox{grid-template-columns:1fr}.retail-chat{grid-row:1}}
+
+/* ---------- Retail (drogaria): telas Operação, Pedidos, Produtos, Estoque, Clientes e Empresa ---------- */
+.retail-heading-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.retail-heading-actions .button{margin-top:0}
+.retail-cta{background:var(--tenant-primary,#094606)!important;border-color:var(--tenant-primary,#094606)!important;color:#fff!important}
+.retail-cta:hover{filter:brightness(1.18)}
+.retail-muted{color:var(--muted,#9BA3AE);font-size:13px;line-height:1.55}
+.retail-code{font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.retail-num{text-align:right!important;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* indicadores compactos com a cor da marca */
+.retail-stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin:0 0 16px}
+.retail-stats-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.retail-stat{display:flex;align-items:center;gap:11px;min-width:0;padding:13px 14px;border:1px solid var(--line,#343A40);border-top:3px solid var(--tenant-accent,#FCC705);border-radius:12px;background:var(--paper,#262B30)}
+.retail-stat-icon{display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:10px;background:var(--tenant-accent,#FCC705);color:#14181C}
+.retail-stat-text{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.retail-stat-text b{font-size:1.45rem;color:var(--ink,#F2F4F7)}
+.retail-stat-text small{font-size:12px;color:var(--muted,#9BA3AE)}
+.retail-alert{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 16px;padding:12px 16px;border:1px solid var(--warn,#F5B942);border-radius:12px;background:rgba(245,185,66,.1);color:var(--ink,#F2F4F7)}
+.retail-alert p{flex:1;min-width:220px;margin:0;font-size:13px;line-height:1.5}
+.retail-alert .button{margin-top:0}
+/* busca + filtros */
+.retail-toolbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.retail-search{display:flex;align-items:center;gap:8px;flex:1 1 260px;max-width:460px;min-height:44px;padding:0 12px;border:1px solid var(--line-control,#78818C);border-radius:10px;background:var(--bg-input,#1B1F23);color:var(--muted,#9BA3AE)}
+.retail-search input{flex:1;min-width:0;border:0;background:transparent;color:var(--ink,#F2F4F7);outline:none;min-height:42px}
+.retail-search:focus-within{outline:2px solid var(--tenant-focus,#76D600);outline-offset:1px}
+.retail-toolbar .field{margin:0;min-width:180px}
+.retail-toolbar-count{margin:0 0 12px auto;font-size:12px;color:var(--muted,#9BA3AE);white-space:nowrap}
+/* tabelas estruturadas (cabeçalho sempre visível, mesmo vazias) */
+.retail-table-scroll{overflow-x:auto}
+.retail-table{width:100%;border-collapse:collapse;font-size:13px;color:var(--ink,#F2F4F7)}
+.retail-table th{padding:10px 12px;text-align:left;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#9BA3AE);border-bottom:2px solid var(--tenant-accent,#FCC705);white-space:nowrap}
+.retail-table td{padding:11px 12px;vertical-align:middle;border-bottom:1px solid var(--line,#343A40)}
+.retail-table tbody tr:last-child td{border-bottom:0}
+.retail-table td small{display:block;margin-top:2px;font-size:12px;color:var(--muted,#9BA3AE)}
+.retail-table .button{margin-top:0}
+.retail-empty-row td{padding:20px 12px;text-align:center;color:var(--muted,#9BA3AE)}
+.retail-empty-inline{display:inline-flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:center;line-height:1.5}
+.retail-product-cell{display:flex;align-items:center;gap:11px;min-width:0}
+.retail-product-cell>span{min-width:0}
+.retail-thumb{flex:none;border-radius:10px;object-fit:cover;border:1px solid var(--line,#343A40);background:var(--bg-input,#1B1F23)}
+.retail-thumb-empty{display:grid;place-items:center;color:var(--tenant-accent,#FCC705)}
+/* selos de situação / estoque / categoria */
+.retail-chip{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:650;line-height:1.45;white-space:nowrap;background:rgba(139,152,168,.18);color:var(--ink,#F2F4F7)}
+.retail-chip-received{background:rgba(143,184,232,.2)}
+.retail-chip-separating{background:rgba(245,185,66,.22)}
+.retail-chip-out_for_delivery{background:rgba(118,214,0,.18)}
+.retail-chip-ready_for_pickup{background:rgba(252,199,5,.25)}
+.retail-chip-delivered{background:rgba(46,160,90,.28)}
+.retail-chip-cancelled{background:rgba(255,122,122,.2)}
+.retail-chip-category{background:rgba(252,199,5,.16)}
+.retail-chip-stock-low{margin-left:8px;background:rgba(245,185,66,.25)}
+.retail-chip-stock-out{margin-left:8px;background:rgba(255,122,122,.25)}
+.retail-chip-stock-ok{background:rgba(46,160,90,.22)}
+td .retail-chip-stock-low,td .retail-chip-stock-out{margin-left:8px}
+td[data-label="Situação"] .retail-chip{margin-left:0}
+/* fila de pedidos: colunas por situação, sempre visíveis */
+.retail-board{display:grid;grid-template-columns:repeat(6,minmax(238px,1fr));gap:12px;overflow-x:auto;padding-bottom:8px;align-items:start}
+.retail-column{min-width:0;border:1px solid var(--line,#343A40);border-radius:12px;background:var(--bg-chrome,#23272B)}
+.retail-column>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:3px solid var(--tenant-accent,#FCC705)}
+.retail-column>header h2{margin:0;font-size:13.5px}
+.retail-column-count{min-width:24px;padding:2px 7px;border-radius:999px;background:var(--tenant-primary,#094606);color:#fff;font-size:12px;font-weight:700;text-align:center}
+.retail-column-body{display:flex;flex-direction:column;gap:10px;padding:12px;max-height:calc(100dvh - 340px);min-height:120px;overflow-y:auto}
+.retail-column-empty{margin:auto 0;padding:18px 6px;text-align:center;font-size:12.5px;color:var(--muted,#9BA3AE)}
+.retail-order-card{padding:13px;border:1px solid var(--line,#343A40);border-radius:11px;background:var(--paper,#262B30);color:var(--ink,#F2F4F7)}
+.retail-order-card>header{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.retail-order-card>header small{font-size:11.5px;color:var(--muted,#9BA3AE);white-space:nowrap}
+.retail-order-customer{margin:7px 0 0;display:flex;flex-direction:column}
+.retail-order-customer small{color:var(--muted,#9BA3AE);font-size:12px}
+.retail-order-items{margin:10px 0 0;padding:9px 0 0;border-top:1px dashed var(--line,#343A40);list-style:none;display:flex;flex-direction:column;gap:5px;font-size:12.5px}
+.retail-order-items li{display:flex;justify-content:space-between;gap:10px}
+.retail-order-items li span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.retail-order-meta{display:flex;align-items:flex-start;gap:6px;margin:10px 0 0;font-size:12.5px;color:var(--muted,#9BA3AE);line-height:1.45}
+.retail-order-meta svg{flex:none;margin-top:1px}
+.retail-order-total{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:10px 0 0;padding-top:9px;border-top:1px solid var(--line,#343A40);font-size:12.5px;color:var(--muted,#9BA3AE)}
+.retail-order-total b{font-size:16px;color:var(--ink,#F2F4F7);white-space:nowrap}
+.retail-status-field{display:flex;flex-direction:column;gap:5px;margin-top:11px;font-size:12px;font-weight:650;color:var(--muted,#9BA3AE)}
+.retail-status-field select{min-height:40px;width:100%}
+/* estoque: ajuste rápido */
+.retail-stock-adjust{display:inline-flex;align-items:center;gap:7px}
+.retail-stock-adjust input{width:76px;min-height:40px;text-align:center;font-variant-numeric:tabular-nums}
+.retail-stock-adjust .icon-button{width:38px;height:40px;flex:none}
+.retail-stock-adjust .button{margin-top:0;min-height:40px}
+/* modais (novo pedido, importar CSV) e histórico do cliente */
+.retail-modal-text{font-size:13.5px;line-height:1.6;color:var(--ink,#F2F4F7)}
+.retail-modal-text p{margin:0 0 12px}
+.retail-modal-text .form-actions{margin-top:16px}
+.retail-modal-text .form-actions .button{margin-top:0}
+.retail-import-actions{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 12px}
+.retail-import-actions .button{margin-top:0}
+.retail-file-button{cursor:pointer}
+.retail-file-button:focus-within{outline:2px solid var(--tenant-focus,#76D600);outline-offset:2px}
+.retail-file-name{font-size:13px;color:var(--muted,#9BA3AE)}
+.retail-history{display:flex;flex-direction:column;gap:10px;max-height:60vh;overflow-y:auto}
+.retail-history-item{padding:12px 14px;border:1px solid var(--line,#343A40);border-radius:11px;background:var(--paper,#262B30)}
+.retail-history-item header,.retail-history-item footer{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.retail-history-item p{margin:8px 0;font-size:13px;line-height:1.5}
+.retail-history-item footer{font-size:12px;color:var(--muted,#9BA3AE)}
+/* empresa: cartões proporcionais */
+.retail-company-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.retail-company-grid .panel{margin-bottom:0}
+.retail-company-identity{display:flex;gap:14px;align-items:center;margin-bottom:16px}
+.retail-company-logo{width:76px;height:76px;object-fit:contain;border-radius:12px;border:1px solid var(--line,#343A40);background:#fff;padding:6px}
+.retail-company-logo-fallback{width:76px;height:76px}
+.retail-company-identity>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.retail-company-identity b{font-size:16px}
+.retail-company-identity small{display:flex;align-items:center;gap:6px;color:var(--muted,#9BA3AE);font-size:12.5px;overflow-wrap:anywhere}
+.retail-form{display:flex;flex-direction:column;gap:13px}
+.retail-form .field{margin:0}
+.retail-form .form-actions{margin-top:2px}
+.retail-form .form-actions .button{margin-top:0}
+.retail-open-status{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-weight:650;font-size:13.5px}
+.retail-hours{margin:0;display:flex;flex-direction:column}
+.retail-hours>div{display:flex;justify-content:space-between;gap:14px;padding:8px 0;border-bottom:1px solid var(--line,#343A40);font-size:13px}
+.retail-hours>div:last-child{border-bottom:0}
+.retail-hours dt{color:var(--muted,#9BA3AE)}
+.retail-hours dd{margin:0;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.retail-hours-text{display:flex;align-items:center;gap:8px;margin:0;font-size:13.5px;line-height:1.55}
+.retail-brand-preview{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.retail-brand-logo{max-width:170px;max-height:84px;object-fit:contain;border-radius:12px;border:1px solid var(--line,#343A40);background:#fff;padding:8px}
+.retail-brand-colors{display:flex;flex-direction:column;gap:9px}
+.retail-swatch{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:600}
+.retail-swatch i{width:26px;height:26px;flex:none;border-radius:8px;border:1px solid var(--line,#343A40)}
+.retail-swatch small{color:var(--muted,#9BA3AE);font-weight:500;text-transform:uppercase}
+/* responsivo */
+@media(max-width:1280px){.retail-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.retail-board{grid-template-columns:repeat(6,minmax(232px,1fr))}}
+@media(max-width:900px){.retail-company-grid{grid-template-columns:1fr}.retail-stats-3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:680px){
+  .retail-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .retail-stats-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .retail-stat{padding:11px;gap:9px}
+  .retail-stat-icon{width:34px;height:34px}
+  .retail-stat-text b{font-size:1.25rem}
+  .retail-heading-actions{width:100%}
+  .retail-heading-actions .button{flex:1}
+  .retail-toolbar .field{flex:1;min-width:150px}
+  .retail-toolbar-count{margin-left:0}
+  .retail-board{grid-template-columns:repeat(6,minmax(82vw,1fr));scroll-snap-type:x mandatory}
+  .retail-column{scroll-snap-align:start}
+  .retail-column-body{max-height:none}
+  .retail-table th,.retail-table td{padding:9px 8px}
+  .retail-stock-adjust input{width:64px}
+  .retail-import-actions .button{flex:1}
+}

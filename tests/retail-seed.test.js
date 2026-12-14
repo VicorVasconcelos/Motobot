@@ -525,8 +525,8 @@ test('primeiro acesso: o seed não cria usuário; quem entra no painel da empres
   assert.ok(!state.modules.some(module=>['workshop','maintenance'].includes(module)),'o estado operacional não habilita módulos de oficina');
   assert.equal((await tenantApi(world,SLUG,managerCookie,'/api/quotes')).status,403,'a rota de orçamentos também é bloqueada no servidor');
   const demoResponse=await tenantApi(world,SLUG,managerCookie,'/api/demo','POST',{});
-  assert.equal(demoResponse.status,200,'o simulador da drogaria prepara somente um cliente próprio');
-  assert.equal(storeOf(world).all('SELECT id FROM customers WHERE is_demo=1').length,1,'só o cliente do simulador da drogaria');
+  assert.equal(demoResponse.status,200,'o simulador da drogaria prepara os cenários próprios');
+  assert.equal(storeOf(world).all('SELECT id FROM customers WHERE is_demo=1').length,3,'três cenários do simulador da drogaria, iguais ao oficial');
   assert.equal(storeOf(world).all('SELECT id FROM vehicles').length,0,'nenhum veículo do modelo da oficina');
   assert.equal(await errorOf(await world.api(`/workshops/${company.id}/activation`)),'A oficina já tem administrador.');
   assert.equal((await fetch(`${world.base}/w/${SLUG}/api/setup`,{method:'POST',headers:world.headers,body:JSON.stringify({token:activation.token,name:'Outra',email:'outra@drogaria.test',password:PASSWORD})})).status,400,'o primeiro acesso só acontece uma vez');

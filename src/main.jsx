@@ -27,7 +27,7 @@ import {labelNames} from './names';
 import GoogleStatus from './GoogleStatus';
 import {Motorbike} from './Motorbike';
 import {useNow} from './useNow';
-import {RetailOverview,RetailQueue,RetailProducts,RetailCustomers,RetailInbox,RetailStock,RetailGrowth,RetailCompany} from './Retail';
+import {RetailOverview,RetailQueue,RetailProducts,RetailCustomers,RetailStock,RetailGrowth,RetailCompany} from './Retail';
 import {HOLD_WAITING_TEXT,holdBadgeText,holdFlowLink,provisionalCount,provisionalHolds,timelineOf} from './holds';
 const customerOptions=d=>d.customers.map(c=>Option(c.id,c.name+(c.unnamed?' · '+c.phone:'')+(c.is_demo?' · demonstração':'')));
 function App(){const [session,setSession]=useState(null),[data,setData]=useState(null),[page,setPage]=useState(()=>pageFromPath(location.pathname,APP_BASE)),[mode,setMode]=useState('real'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[fatal,setFatal]=useState(''),[draft,setDraft]=useState(null),[focusFlow,setFocusFlow]=useState('');
@@ -35,13 +35,13 @@ function App(){const [session,setSession]=useState(null),[data,setData]=useState
   useEffect(()=>{load();const timer=setInterval(load,12000);return()=>clearInterval(timer);},[load]);useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),6000);return()=>clearTimeout(t);}},[toast]);
   const act=async(fn,message='Salvo com sucesso')=>{try{const result=await fn();await load();if(message)setToast(message);return result;}catch(e){setToast({message:e.message,tone:'error'});throw e;}};
   const mutate=async(path,body,method)=>{const result=await api(path,body,method);await load();setModal(null);setToast('Salvo com sucesso');return result;};
-  const go=useCallback((p,{replace=false}={})=>{const url=pathFor(p,APP_BASE);if(location.pathname!==url)history[replace?'replaceState':'pushState'](null,'',url);setPage(p);},[]);
+  const segmentRef=useRef('');const go=useCallback((p,{replace=false}={})=>{const url=pathFor(p,APP_BASE,segmentRef.current);if(location.pathname!==url)history[replace?'replaceState':'pushState'](null,'',url);setPage(p);},[]);
   useEffect(()=>{const onPop=()=>setPage(pageFromPath(location.pathname,APP_BASE));window.addEventListener('popstate',onPop);if(!location.pathname.slice(APP_BASE.length).replace(/\/+$/,''))history.replaceState(null,'',pathFor(pageFromPath(location.pathname,APP_BASE),APP_BASE));return()=>window.removeEventListener('popstate',onPop);},[]);
   useEffect(()=>{if(page!=='inbox'&&page!=='orders')setFocusFlow('');},[page]);useEffect(()=>{if(!data?.modules)return;const module=({inbox:'inbox',agenda:'agenda',quotes:'workshop',orders:data.settings.profile.segment==='drogaria'?'stock':'workshop',stock:'stock',maintenance:'maintenance',campaigns:'campaigns',insights:'insights',connections:'whatsapp'})[page];if(module&&!data.modules.includes(module)&&!(retail&&['campaigns','insights'].includes(page))&&!(page==='connections'&&data.modules.includes('ai')))go('overview',{replace:true});},[data?.modules?.join(','),page]);useEffect(()=>{if(data&&page==='settings'&&!can(data.user,'kodexArea')){go('overview',{replace:true});setToast({message:'Esta área é exclusiva da equipe KodeX. Para mudar algo na sua oficina, fale com a KodeX.',tone:'error'});}},[data?.user?.kodex,page]);useEffect(()=>{if(data&&page==='connections'&&!can(data.user,'whatsappConnect')){go('overview',{replace:true});setToast({message:'A conexão do WhatsApp é feita pelo atendimento e pelo gerente da oficina.',tone:'error'});}},[data?.user?.role,data?.user?.kodex,page]);const filter=rows=>mode==='all'?rows:rows.filter(r=>!!r.is_demo===(mode==='demo'));
   if(!session)return <LoadingScreen error={fatal} retry={load}/>;
   if(!session.user)return <Auth session={session} onLogin={load}/>;
   if(!data)return <LoadingScreen error={fatal} retry={load} tenant={session.tenant}/>;
-  const canFront=can(data.user,'frontDesk'),canManage=can(data.user,'management'),retail=data.settings.profile.segment==='drogaria';
+  const canFront=can(data.user,'frontDesk'),canManage=can(data.user,'management'),retail=data.settings.profile.segment==='drogaria';segmentRef.current=data.settings.profile.segment;
   const context={d:data,filter,act,mutate,setModal,go,canFront,canManage,contact:session.contact,mode,setMode,focusFlow,openFlow:link=>{setFocusFlow(link.flowId);go(link.page);}};
   const scopedCustomers=filter(data.customers),formData={...data,customers:scopedCustomers,vehicles:data.vehicles.filter(v=>scopedCustomers.some(c=>c.id===v.customer_id))};
   function openCustomer(){setModal({title:'Novo cliente',body:<Form fields={[{key:'name',label:'Nome completo'},{key:'phone',label:'WhatsApp (DDI + DDD)',placeholder:'5561999999999'},{key:'notes',label:'Observações',type:'textarea',required:false}]} onSubmit={v=>mutate('/customers',v)}/>});}
@@ -54,13 +54,13 @@ function App(){const [session,setSession]=useState(null),[data,setData]=useState
     {draft&&!modal&&<div className="draft-banner" role="status"><span>Você tem um agendamento em andamento{page==='customers'?': cadastre o cliente ou a moto e continue de onde parou.':'.'}</span><Button small onClick={()=>openBooking(draft.appointment,draft)}>Continuar agendamento</Button><Button small secondary onClick={()=>setDraft(null)}>Descartar</Button></div>}
     <m.div className="page" key={page} initial={false}>
       {page==='overview'&&(retail?<RetailOverview {...context}/>:<Overview {...context} openBooking={openBooking}/>)}
-      {retail&&page==='inbox'&&<RetailInbox {...context}/>}
+      {page==='inbox'&&<InboxPage {...context}/>}
       {retail&&page==='agenda'&&<RetailQueue {...context}/>}
       {retail&&page==='customers'&&<RetailCustomers {...context}/>}
       {retail&&page==='orders'&&<RetailProducts {...context}/>}
       {retail&&page==='stock'&&<RetailStock {...context}/>}
       {retail&&['campaigns','insights'].includes(page)&&<RetailGrowth page={page}/>}
-      {!retail&&['inbox','orders'].includes(page)&&<ServiceFlow {...context}/>}{!retail&&page==='inbox'&&<InboxPage {...context}/>}
+      {!retail&&['inbox','orders'].includes(page)&&<ServiceFlow {...context}/>}
       {!retail&&page==='agenda'&&<Agenda {...context} openBooking={openBooking}/>}
       {!retail&&page==='customers'&&<Customers {...context} openCustomer={openCustomer}/>}
       {!retail&&page==='quotes'&&<Quotes {...context} openQuote={openQuote}/>}

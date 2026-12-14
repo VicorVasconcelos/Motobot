@@ -118,7 +118,7 @@ test('AI configuration lives only in the master panel: the workshop settings scr
   const source=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
   for(const field of ['aiProvider','aiModel','aiKey','hasApiKey','aiEnabled','autoReply','replyScope','testPhone','personality','AI_PROVIDERS','/ai/models','/ai/test'])assert.ok(!source.includes(field),`settings.jsx ainda cita ${field}`);
   assert.ok(!source.includes('Configurar provedor de IA'));
-  assert.ok(source.includes('A inteligência artificial é configurada pela KodeX no Painel mestre.'));
+  assert.ok(source.includes('A assistente já vem configurada para a sua empresa.'),'texto neutro, sem bastidor do fornecedor');assert.ok(!source.includes('configurada pela KodeX no Painel mestre'));
   assert.equal(auditLabel('bot_provider_tested'),'Conexão com a IA testada');
   assert.equal(auditLabel('bot_flow_tested'),'Fluxo da assistente testado');
 });
@@ -388,4 +388,26 @@ test('master panel: roles come from effective_role, 429 errors reach role=alert 
   assert.equal(ROLE_LABELS.admin,'Administrador (equipe KodeX)');
   assert.equal(ROLE_LABELS.manager,'Gerente');
   assert.equal(ROLE_LABELS.attendant,'Atendente');
+});
+
+test('rotas drogaria: pedidos/produtos por segmento, oficina inalterada e aliases antigos vivos',()=>{
+  assert.equal(pathFor('agenda','/w/drogaria-nacional','drogaria'),'/w/drogaria-nacional/pedidos');
+  assert.equal(pathFor('orders','/w/drogaria-nacional','drogaria'),'/w/drogaria-nacional/produtos');
+  assert.equal(pathFor('agenda','/w/oficina','oficina'),'/w/oficina/agenda');
+  assert.equal(pathFor('orders','/w/oficina'),'/w/oficina/servicos');
+  assert.equal(pageFromPath('/w/drogaria-nacional/pedidos','/w/drogaria-nacional'),'agenda');
+  assert.equal(pageFromPath('/w/drogaria-nacional/produtos','/w/drogaria-nacional'),'orders');
+  assert.equal(pageFromPath('/w/drogaria-nacional/agenda','/w/drogaria-nacional'),'agenda','link antigo continua abrindo');
+  assert.equal(pageFromPath('/w/drogaria-nacional/servicos','/w/drogaria-nacional'),'orders','link antigo continua abrindo');
+});
+
+test('simulador drogaria reusa o oficial e identidade sem resíduo de oficina no carregamento',()=>{
+  const main=read('main.jsx'),inbox=read('Inbox.jsx'),shell=read('AppShell.jsx'),components=read('components.jsx');
+  const index=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.ok(main.includes("page==='inbox'&&<InboxPage"),'drogaria usa o mesmo InboxPage da oficina');
+  assert.ok(!main.includes('RetailInbox'),'simulador simplificado fora de uso');
+  assert.ok(inbox.includes('Fluxo aprovado · Lara e equipe')&&inbox.includes('Pedido → separação → entrega ou retirada'));
+  assert.ok(inbox.includes('Pedidos recentes')&&inbox.includes("retail?'Lara':'MotoBot'"));
+  assert.ok(shell.includes('ShoppingBag')&&shell.includes('Pill'),'ícones de pedido/produto no segmento drogaria');
+  assert.ok(!index.includes('Oficina conectada')&&components.includes('loading-logo'),'aba e carregamento sem marca de oficina');
 });

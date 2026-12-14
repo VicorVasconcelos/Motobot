@@ -605,3 +605,23 @@ summary{padding-block:4px;cursor:pointer}
   .pres-contrast li{grid-template-columns:auto minmax(0,1fr)}
   .pres-contrast-state{grid-column:2}
 }
+/* Drogaria tenant identity: brand colours as the tenant theme, scoped so the
+   workshop tenant renders exactly as before. */
+.retail-app .sidebar{background:var(--tenant-primary)}
+.retail-app .sidebar-brand{padding:18px 16px 10px}
+.retail-app .sidebar-brand img{width:100%;max-width:180px;max-height:96px;object-fit:contain}
+.retail-app .tenant-header-logo{width:44px;height:44px;object-fit:contain;flex:none}
+.retail-app .sidebar nav button.active,.retail-app .sidebar .shortcut.active{background:var(--tenant-accent);color:#111}
+.retail-app .sidebar .group-toggle{color:rgba(255,255,255,.82)}
+.retail-app .sidebar .group-toggle.has-active{color:#fff}
+.retail-app .topbar{border-bottom:4px solid var(--tenant-accent)}
+.retail-app .button:not(.secondary){background:var(--tenant-primary);border-color:var(--tenant-primary);color:#fff}
+.retail-app .button:not(.secondary):hover{background:var(--tenant-focus);border-color:var(--tenant-focus)}
+.retail-app a{color:var(--tenant-focus)}
+.retail-app .status-dot.online{background:var(--tenant-accent)}
+.retail-app .page-footer{opacity:.75;font-size:12px}
+.loading-retail .loading-card{border-top:6px solid var(--tenant-accent)}
+.loading-retail .loading-logo{width:160px;height:160px;object-fit:contain;margin:0 auto 12px;display:block}
+.loading-retail h2{color:var(--tenant-primary)}
+.retail-flow-block{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 14px;padding:12px 16px;border:1px solid var(--line,#dfe6f0);border-left:6px solid var(--tenant-accent,#FCC705);border-radius:12px;background:var(--paper,#fff)}
+.retail-flow-block span{color:var(--muted,#53657f)}
