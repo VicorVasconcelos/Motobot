@@ -38,7 +38,7 @@ export function WorkshopForm({data,workshop,onSubmit}){
   const fields=[
     {key:'name',label:'Nome da empresa'},
     ...(workshop?[]:[{key:'slug',label:'Endereço (letras minúsculas e hífens)',placeholder:'minha-oficina',hint:'Fica em /w/endereço. Não pode ser alterado depois.'}]),
-    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label))},
+    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label)),hint:workshop?'O segmento é definido ao criar a empresa.':'Oficina: atendimento, agenda, serviços e estoque. Drogaria: página de apresentação e (em breve) fluxo de pedidos.'},
     {key:'plan_id',label:'Plano do catálogo',required:!workshop||!!workshop.plan_id,options:[...(workshop&&!workshop.plan_id?[Option('','Sem plano do catálogo (acesso mantido)')]:[]),...plans.map(p=>Option(p.id,`${p.name}${p.active?'':' (inativo)'}`))]},
     ...(workshop?[{key:'status',label:'Situação',options:[Option('active','Ativa'),Option('suspended','Suspensa'),Option('canceled','Cancelada')]}]:[]),
     {key:'trial_ends_on',label:'Teste gratuito até',type:'date',required:false,hint:'Vazio usa o período de teste do plano. Depois da data, o acesso é bloqueado até haver um plano ativo.'},

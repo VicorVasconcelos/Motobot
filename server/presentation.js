@@ -1,3 +1,4 @@
+import {renderRetailPresentation} from './retail-presentation.js';
 // Public presentation page for one workshop, generated only from its own settings
 // and active services (no customers, orders or conversations are ever read here).
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -8,7 +9,9 @@ export function whatsappLink(phone,text){
   if(digits.length<=11)digits='55'+digits;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
-export function renderPresentation({settings,services,legalLinks=[]}){
+export function renderPresentation({settings,services,legalLinks=[],base=''}){
+  // Drogaria segment with a published settings.presentation: the retail page. Any other case (including a drogaria without it) falls through to the page below, untouched.
+  const retail=settings?.profile?.segment==='drogaria'&&settings.presentation?renderRetailPresentation({settings,legalLinks,base}):null;if(retail)return retail;
   const legalFooter=legalLinks.length?`<footer class="legal"><nav aria-label="Documentos legais"><ul>${legalLinks.map(link=>`<li><a href="${esc(link.href)}">${esc(link.label)}</a></li>`).join('')}</ul></nav></footer>`:'';
   const legalCss=legalLinks.length?'.legal ul{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center}.legal ul li{display:block;padding:0;border:0}.legal a{color:#9BA3AE}':'';
   const name=settings.name||'Oficina',assistant=settings.profile?.assistantName||'Lara';

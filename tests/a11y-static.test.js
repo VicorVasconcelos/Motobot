@@ -19,6 +19,7 @@ import {createStore} from '../server/db.js';
 import {createPrivacy} from '../server/privacy.js';
 import {registerLegalPages} from '../server/legal-pages.js';
 import {renderPresentation} from '../server/presentation.js';
+import {presetContent} from '../server/presentation-presets.js';
 import {errorField,renderSignup,signupSchema} from '../server/signup.js';
 
 const ROOT=path.resolve(import.meta.dirname,'..');
@@ -205,6 +206,8 @@ test('páginas públicas: lang, título, viewport, um <main> e um <h1>, skip lin
     '/apresentacao':renderPresentation({settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000}]}),
     '/apresentacao (mínima)':renderPresentation({settings:{},services:[]}),
     '/apresentacao (links legais)':renderPresentation({settings:{name:'Oficina X'},services:[],legalLinks}),
+    '/apresentacao (drogaria, modelo Drogaria Nacional)':renderPresentation({settings:{profile:{segment:'drogaria'},presentation:presetContent('drogaria-nacional')},services:[],base:'/w/drogaria-nacional'}),
+    '/apresentacao (drogaria, modelo genérico, links legais)':renderPresentation({settings:{profile:{segment:'drogaria'},presentation:presetContent('drogaria',{name:'Drogaria Exemplo'})},services:[],legalLinks}),
     '/consent':privacy.renderConsent(token,store.settings()),
     '/consent/terms':privacy.renderTerms(token,store.settings()),
     '/consent (link indisponível)':privacy.unavailablePage(),

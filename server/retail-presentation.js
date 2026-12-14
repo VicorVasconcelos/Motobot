@@ -1,0 +1,127 @@
+import {PRESENTATION_LIMITS as L,SAFE_COLORS,cleanText,contrastFailures,isHandle,isHex,isHttpsUrl,isInstagramUrl,isLogoPath,isWhatsappUrl} from './presentation-config.js';
+
+// Public presentation page of a company of the "drogaria" segment, built ONLY from settings.presentation (version 1, see presentation-config.js).
+// It receives no connection to the data of the company: nothing about customers, conversations, orders or stock can reach it.
+// The stored configuration is validated when it is saved, but it is never trusted here: every text is cleaned and escaped, every colour, link and
+// image path is checked again, and anything that fails is dropped (colours fall back, as a whole, to a safe readable palette).
+// Returns null when the configuration cannot make a page, so the caller keeps serving the page it always served.
+
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const text=(v,max)=>(typeof v==='string'?cleanText(v):'').slice(0,max).trim();
+const whole=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+const BASE=/^\/w\/[a-z][a-z0-9-]{2,39}$/;
+
+function pairs(list,max){
+  return (Array.isArray(list)?list:[]).slice(0,max).map(item=>({title:text(item?.title,L.itemTitle),text:text(item?.text,L.itemText)})).filter(item=>item.title&&item.text);
+}
+function block(value){
+  const title=text(value?.title,L.longTitle),body=text(value?.text,L.longText);
+  return title&&body?{title,text:body}:null;
+}
+function palette(colors){
+  const keys=Object.keys(SAFE_COLORS),own={};
+  for(const key of keys){const raw=colors?.[key];own[key]=typeof raw==='string'?raw.trim().toUpperCase():'';}
+  return keys.every(key=>isHex(own[key]))&&contrastFailures(own).length===0?own:{...SAFE_COLORS};
+}
+function logoOf(value,name){
+  if(!value||typeof value!=='object'||!isLogoPath(value.src)||!whole(value.width,L.logoMin,L.logoMax)||!whole(value.height,L.logoMin,L.logoMax))return null;
+  const seen=new Map([[value.src,value.width]]);
+  for(const item of Array.isArray(value.variants)?value.variants.slice(0,L.variants):[])if(isLogoPath(item?.src)&&whole(item.width,L.logoMin,L.logoMax))seen.set(item.src,item.width);
+  const sources=[...seen].map(([src,width])=>({src,width})).sort((a,b)=>a.width-b.width);
+  return {src:value.src,alt:text(value.alt,L.alt)||`Logo da ${name}`,ratio:value.height/value.width,sources};
+}
+function read(raw){
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
+  const name=text(raw.brand?.name,L.name),headline=text(raw.hero?.headline,L.headline),subtitle=text(raw.hero?.subtitle,L.subtitle),steps=pairs(raw.steps,L.steps),safety=block(raw.safety),offer=block(raw.offer);
+  if(!name||!headline||!subtitle||!steps.length||!safety||!offer)return null;
+  const cta=text(raw.hero?.cta?.label,L.label),contact=raw.contact||{},client=raw.client||{};
+  return {
+    name,tagline:text(raw.brand?.tagline,L.tagline),logo:logoOf(raw.brand?.logo,name),colors:palette(raw.brand?.colors),
+    robots:raw.robots==='index'?'index':'noindex',headline,subtitle,
+    cta:cta&&isHttpsUrl(raw.hero?.cta?.url)?{label:cta,url:raw.hero.cta.url}:null,
+    steps,benefits:pairs(raw.benefits,L.benefits),safety,offer,
+    whatsapp:text(contact.whatsappLabel,L.whatsappLabel)?{label:text(contact.whatsappLabel,L.whatsappLabel),url:isWhatsappUrl(contact.whatsappUrl)?contact.whatsappUrl:null}:null,
+    kodexInstagram:isHandle(contact.instagram)?{handle:contact.instagram,url:isInstagramUrl(contact.instagramUrl)?contact.instagramUrl:null}:null,
+    clientInstagram:isHandle(client.instagram)?{handle:client.instagram,url:isInstagramUrl(client.instagramUrl)?client.instagramUrl:null}:null,
+    footer:text(raw.footer?.text,L.footer)
+  };
+}
+
+const external=(url,label,attrs='')=>`<a ${attrs?attrs+' ':''}href="${esc(url)}" rel="noopener noreferrer">${esc(label)}</a>`;
+const linkOrText=(url,label)=>url?external(url,label):esc(label);
+
+function css(c){
+  return `:root{--primary:${c.primary};--on-primary:${c.onPrimary};--accent:${c.accent};--accent-on:${c.accentOn};--ink:${c.ink};--bg:${c.bg};--link:${c.link};--focus:${c.focus};color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;overflow-wrap:anywhere}
+img{max-width:100%;height:auto;display:block}
+a{color:var(--link);text-decoration:underline;text-underline-offset:3px}
+a:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+[tabindex="-1"]:focus{outline:none}
+.skip{position:absolute;left:-9999px;top:0}
+.skip:focus{left:12px;top:12px;z-index:10;background:var(--primary);color:var(--on-primary);padding:12px 16px;border-radius:8px}
+.wrap{max-width:960px;margin:0 auto;padding:0 20px}
+.top{border-bottom:6px solid var(--accent)}
+.top .wrap{display:flex;align-items:center;gap:12px;padding-top:12px;padding-bottom:12px}
+.top img{width:56px;height:auto;flex:none}
+.brand{font-weight:700;font-size:1.2rem}
+.hero{padding:32px 0 40px}
+.hero img{width:min(160px,100%);height:auto;margin:0 0 16px}
+.eyebrow{margin:0 0 8px;font-weight:700;letter-spacing:.02em}
+h1{font-size:clamp(1.6rem,6.5vw,2.5rem);line-height:1.2;margin:0 0 16px}
+h2{font-size:clamp(1.3rem,4.5vw,1.7rem);line-height:1.25;margin:0 0 16px}
+h3{font-size:1.1rem;line-height:1.3;margin:0 0 4px}
+p{margin:0 0 12px}
+.lead{font-size:1.1rem;margin:0 0 24px}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 24px;border:2px solid var(--primary);border-radius:12px;background:var(--primary);color:var(--on-primary);font-weight:700;text-decoration:none;text-align:center;transition:box-shadow .15s}
+.btn:hover{box-shadow:0 0 0 3px var(--ink)}
+section{padding:28px 0}
+.steps{margin:0;padding-left:28px}
+.steps li,.benefits li{margin:0 0 16px;padding-left:4px}
+.steps li::marker,.benefits li::marker{color:var(--link);font-weight:700}
+.benefits{margin:0;padding-left:24px}
+.on-primary{background:var(--primary);color:var(--on-primary)}
+.on-primary h2{color:var(--accent)}
+.on-primary a:focus-visible{outline-color:var(--accent)}
+.on-accent{background:var(--accent);color:var(--accent-on)}
+.links{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.links a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+footer{border-top:6px solid var(--accent);margin-top:16px;padding:24px 0}
+footer p{margin:0 0 8px}
+footer nav ul{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;margin:12px 0 0;padding:0}
+footer nav a{display:inline-flex;align-items:center;min-height:44px}
+@media (min-width:640px){.hero img{width:min(200px,100%)}.hero{padding:48px 0 56px}.wrap{padding:0 32px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}`;
+}
+
+export function renderRetailPresentation({settings,legalLinks=[],base=''}={}){
+  const page=read(settings?.presentation);
+  if(!page)return null;
+  const prefix=BASE.test(base)?base:'',url=src=>esc(prefix+src);
+  const sized=(logo,width)=>`width="${width}" height="${Math.max(1,Math.round(width*logo.ratio))}"`;
+  let headerLogo='',heroLogo='';
+  if(page.logo){
+    const {logo}=page,small=logo.sources.find(s=>s.width>=112)||logo.sources.at(-1);
+    headerLogo=`<img src="${url(small.src)}" alt="" ${sized(logo,56)}>`;
+    const set=logo.sources.length>1?` srcset="${logo.sources.map(s=>`${url(s.src)} ${s.width}w`).join(', ')}" sizes="(max-width:639px) 160px, 200px"`:'';
+    heroLogo=`<img src="${url(logo.src)}"${set} alt="${esc(logo.alt)}" ${sized(logo,200)}>`;
+  }
+  const items=list=>list.map(item=>`<li><h3>${esc(item.title)}</h3><p>${esc(item.text)}</p></li>`).join('');
+  const legal=(Array.isArray(legalLinks)?legalLinks:[]).filter(link=>typeof link?.href==='string'&&/^\/[\w\/-]{1,60}$/.test(link.href)&&text(link.label,80));
+  const legalNav=legal.length?`<nav aria-label="Documentos legais"><ul>${legal.map(link=>`<li><a href="${esc(link.href)}">${esc(text(link.label,80))}</a></li>`).join('')}</ul></nav>`:'';
+  const contact=[page.whatsapp?`<li>${linkOrText(page.whatsapp.url,page.whatsapp.label)}</li>`:'',page.kodexInstagram?`<li>${linkOrText(page.kodexInstagram.url,page.kodexInstagram.handle)}</li>`:''].join('');
+  const footerLinks=[page.clientInstagram?`<li>${linkOrText(page.clientInstagram.url,page.clientInstagram.handle)}</li>`:'',page.kodexInstagram?`<li>${linkOrText(page.kodexInstagram.url,page.kodexInstagram.handle)}</li>`:''].join('');
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">${page.robots==='noindex'?'<meta name="robots" content="noindex,nofollow">':''}<title>${esc(page.name)} — ${esc(page.tagline||'Atendimento pelo WhatsApp')}</title><meta name="description" content="${esc(page.subtitle.slice(0,160))}"><style>
+${css(page.colors)}
+</style></head><body><a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<header class="top"><div class="wrap">${headerLogo}<span class="brand">${esc(page.name)}</span></div></header>
+<main id="conteudo" tabindex="-1">
+<section class="hero" aria-labelledby="titulo"><div class="wrap">${heroLogo}${page.tagline?`<p class="eyebrow">${esc(page.tagline)}</p>`:''}<h1 id="titulo">${esc(page.headline)}</h1><p class="lead">${esc(page.subtitle)}</p>${page.cta?external(page.cta.url,page.cta.label,'class="btn"'):''}</div></section>
+<section aria-labelledby="como"><div class="wrap"><h2 id="como">Como funciona</h2><ol class="steps">${items(page.steps)}</ol></div></section>
+${page.benefits.length?`<section aria-labelledby="beneficios"><div class="wrap"><h2 id="beneficios">Benefícios</h2><ul class="benefits">${items(page.benefits)}</ul></div></section>`:''}
+<section class="on-primary" aria-labelledby="seguranca"><div class="wrap"><h2 id="seguranca">${esc(page.safety.title)}</h2><p>${esc(page.safety.text)}</p></div></section>
+<section class="on-accent" aria-labelledby="oferta"><div class="wrap"><h2 id="oferta">${esc(page.offer.title)}</h2><p>${esc(page.offer.text)}</p></div></section>
+${contact?`<section aria-labelledby="contato"><div class="wrap"><h2 id="contato">Contato da KodeX</h2><ul class="links">${contact}</ul></div></section>`:''}
+</main>
+<footer><div class="wrap">${page.footer?`<p>${esc(page.footer)}</p>`:''}${footerLinks?`<ul class="links">${footerLinks}</ul>`:''}${legalNav}</div></footer></body></html>`;
+}

@@ -6,6 +6,7 @@ import {isValidId,masterPath,seg} from './masterRoutes';
 import {safeUrl} from './safeUrl';
 import {auditActor,auditDetail,auditLabel,groupAudit} from './auditLabels';
 import {DemoForm,KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,ROLE_LABELS,SettingsForm,WorkshopForm,roleCounts,roleKey,roleOptions} from './MasterForms';
+import {PresentationPanel} from './MasterPresentation';
 
 const DIRECTION_LABELS={both:'Nos dois sentidos',to_google:'Somente do MotoBot para o Google',from_google:'Somente do Google para o MotoBot'};
 
@@ -324,6 +325,8 @@ function SettingsTab({id,ctx}){
     <Panel title="Demonstração" detail="Apresentação com um cliente fictício no WhatsApp de teste, separada da operação real.">
       <DemoForm key={demoKey} settings={data} botLink={<Link to={masterPath.bots(id)} go={go}>Ajustar no bot principal</Link>} onSubmit={patch=>save(patch,'Demonstração atualizada')}/>
     </Panel>
+    {/* Only for a company of the Drogaria segment (the block asks the server and renders nothing for any other); it reloads when the segment changes. */}
+    <PresentationPanel key={data.profile?.segment||data.business?.segment||''} id={id} ctx={ctx}/>
     <BackupPanel id={id}/>
   </>;
 }

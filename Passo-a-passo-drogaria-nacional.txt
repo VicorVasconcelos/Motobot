@@ -1,0 +1,313 @@
+================================================================
+ MOTOBOT - PASSO A PASSO: DROGARIA NACIONAL (FATIA 0)
+ Atualizar a VPS, criar a empresa, publicar a pagina de apresentacao
+================================================================
+ Versao: branch "melhorias-lara" (commit ainda nao definido)
+ Repositorio: https://github.com/VicorVasconcelos/Motobot
+ Site: https://kodex-motobot.duckdns.org
+ VPS: <IP_DO_VPS> (SSH na porta 22022, usuario root)
+
+ ATENCAO
+ - Nao compartilhe senhas, chaves ou tokens com ninguem.
+ - O banco e a sessao do WhatsApp ficam em /opt/motobot/data e NAO
+   sao apagados pelo codigo. Nenhuma tabela ou coluna existente e
+   alterada; a pagina nova usa so configuracoes da propria empresa.
+ - As oficinas ja cadastradas NAO mudam: a pagina /apresentacao delas
+   continua exatamente igual (isso e verificado por teste).
+ - A pagina da Drogaria Nacional e uma DEMONSTRACAO. Ela usa a logo e
+   o Instagram de uma empresa de terceiros. Veja o AVISO FINAL.
+ - Esta primeira entrega (Fatia 0) NAO muda o que a Lara faz: ela
+   ainda fala com vocabulario de oficina. Veja o PASSO 9.
+
+
+----------------------------------------------------------------
+ ANTES DE COMECAR: ENTRAR NA VPS
+----------------------------------------------------------------
+ Use o PowerShell do seu computador, com a internet do CELULAR
+ (a rede da empresa bloqueia o SSH).
+
+   ssh -p 22022 <USUARIO_SSH>@<IP_DO_VPS>
+
+
+----------------------------------------------------------------
+ PASSO 1 - BAIXAR O CODIGO NOVO
+----------------------------------------------------------------
+   cd /opt/motobot/app
+   git status --short
+   git fetch origin
+   git checkout -B melhorias-lara origin/melhorias-lara
+   git log --oneline -3
+
+ Esperado: a primeira linha do "git log" comeca com
+   feat(drogaria)
+
+ Se o "git status --short" listar arquivos modificados, PARE e
+ peca ajuda antes de continuar.
+
+
+----------------------------------------------------------------
+ PASSO 2 - GUARDAR A IMAGEM ATUAL E GERAR A NOVA
+----------------------------------------------------------------
+ Primeiro descubra qual imagem esta rodando e guarde uma copia com
+ outro nome (para poder voltar atras):
+
+   docker inspect motobot --format '{{.Config.Image}}'
+   docker tag $(docker inspect motobot --format '{{.Config.Image}}') motobot:antes-drogaria
+
+ Depois gere a imagem nova (o sistema continua no ar):
+
+   docker build -t motobot:drogaria /opt/motobot/app
+
+ Leva cerca de 1 a 2 minutos. Deve terminar sem "ERROR".
+ A logo da Drogaria Nacional vai dentro da imagem (pasta
+ public/brand/drogaria-nacional, que o build copia para dist/).
+
+
+----------------------------------------------------------------
+ PASSO 3 - BACKUP DOS DADOS (com o conteiner parado)
+----------------------------------------------------------------
+ Isso causa cerca de 1 minuto de indisponibilidade.
+
+   docker stop motobot
+   cp -a /opt/motobot/data /opt/motobot/data-backup-$(date +%Y%m%d-%H%M)
+   ls -d /opt/motobot/data-backup-*
+   du -sh /opt/motobot/data /opt/motobot/data-backup-*
+
+ Confira que o backup existe e tem tamanho parecido com o da
+ pasta "data".
+
+
+----------------------------------------------------------------
+ PASSO 4 - TROCAR O CONTEINER
+----------------------------------------------------------------
+ Use EXATAMENTE as mesmas opcoes "-e" do ultimo comando que voce
+ usou (veja o PASSO 4 do arquivo Passo-a-passo-atualizar-VPS.txt:
+ PUBLIC_URL, ENABLE_WHATSAPP, KODEX_ADMIN_EMAILS e, se ja usa,
+ SMTP_*, BILLING_*, GOOGLE_*). Mude so a imagem, no fim:
+
+   docker rm motobot
+   docker run -d --name motobot --restart unless-stopped \
+     -p 127.0.0.1:3000:3000 \
+     -e PUBLIC_URL=https://kodex-motobot.duckdns.org \
+     -e ENABLE_WHATSAPP=true \
+     -e KODEX_ADMIN_EMAILS=<EMAILS_ADMIN_KODEX> \
+     -v /opt/motobot/data:/app/data \
+     motobot:drogaria
+
+ (acrescente aqui as demais opcoes "-e" que o seu comando atual ja tem)
+
+
+----------------------------------------------------------------
+ PASSO 5 - CONFERIR SE SUBIU E SE AS OFICINAS NAO MUDARAM
+----------------------------------------------------------------
+   sleep 8
+   docker ps --filter name=motobot
+   docker logs --tail 15 motobot
+   curl -s http://127.0.0.1:3000/api/health; echo
+   curl -s https://kodex-motobot.duckdns.org/api/health; echo
+   docker exec motobot ls /app/dist/brand/drogaria-nacional
+
+ Esperado:
+ - os dois "curl" mostram {"ok":true,"service":"motobot"}
+ - o "ls" lista os 4 arquivos: logo-drogaria-nacional-128.png,
+   -256.png, -420.png e -512.png
+ - Abra a apresentacao de uma oficina que ja existe (por exemplo
+   https://kodex-motobot.duckdns.org/apresentacao ou
+   /w/<endereco-da-oficina>/apresentacao): deve estar igual a antes
+   (fundo escuro, botao verde-limao "Chamar no WhatsApp").
+
+
+----------------------------------------------------------------
+ PASSO 6 - CRIAR A DEMONSTRACAO PELO PAINEL MESTRE
+----------------------------------------------------------------
+ 1. Entre em https://kodex-motobot.duckdns.org/master/ com a conta
+    KodeX (administrador do Painel mestre).
+ 2. Abra Empresas e localize o bloco
+    "Demonstracao: Drogaria Nacional".
+ 3. Clique em "Criar Drogaria Nacional (demonstracao)" uma unica vez.
+    O mecanismo cria a empresa pelo mesmo provisionamento de "Nova
+    empresa", no segmento Drogaria, e aplica a apresentacao e as
+    regras de exemplo. Nao cria usuario, cliente, produto ou pedido.
+ 4. Quando o estado mudar para "Criada e publicada", use
+    "Abrir pagina" para conferir a apresentacao.
+
+ Se a empresa ja existir, o painel mostra o estado e os links; nao
+ crie outra empresa nem use "Reaplicar modelo" sem querer, pois essa
+ acao substitui as edicoes existentes.
+
+
+----------------------------------------------------------------
+ PASSO 7 - REVISAR E AJUSTAR TEXTO E REGRAS
+----------------------------------------------------------------
+ 1. No bloco da demonstracao, clique em "Abrir empresa no mestre".
+ 2. Abra a aba Configuracao e role ate "Apresentacao publica".
+ 3. Edite os campos de texto, contatos e cores no formulario e clique
+    "Salvar apresentacao". O preview de contraste indica combinações
+    que precisam ser revistas antes de salvar.
+ 4. Para conferir, clique em "Abrir pagina" no bloco. A pagina mostra
+    os valores salvos; o link e publico, portanto compartilhe-o
+    somente para a demonstracao autorizada.
+ 5. Na mesma aba, "Regras da drogaria" mostra e permite ajustar
+    entrega por area, taxa e pedido minimo. Mantenha entrega desligada
+    e a taxa marcada como exemplo ate a empresa confirmar os valores.
+    As regras ainda nao alteram o atendimento da Lara: isso fica para
+    a Fatia 1.
+
+ "Reaplicar modelo" restaura o texto e as regras iniciais e apaga
+ edicoes feitas no painel; use somente depois de confirmar a acao.
+
+
+----------------------------------------------------------------
+ PASSO 8 - ABRIR A PAGINA
+----------------------------------------------------------------
+ Endereco da pagina (nao precisa de login):
+
+   https://kodex-motobot.duckdns.org/w/drogaria-nacional/apresentacao
+
+ O endereco e sempre /w/<endereco-da-empresa>/apresentacao.
+ Para conferir a logo diretamente:
+
+   curl -sI https://kodex-motobot.duckdns.org/w/drogaria-nacional/brand/drogaria-nacional/logo-drogaria-nacional-128.png
+
+ Esperado: "HTTP/2 200" e "content-type: image/png".
+
+
+----------------------------------------------------------------
+ PASSO 9 - O QUE A LARA E O PAINEL DESSA EMPRESA FAZEM HOJE
+----------------------------------------------------------------
+ A Fatia 0 entrega SO a pagina de apresentacao e o segmento. Por
+ dentro, a empresa "Drogaria Nacional" ainda funciona como uma
+ oficina:
+ - O menu da Lara no WhatsApp e o de oficina ("Manutencao ou
+   revisao", "Informacoes sobre sua moto", "Agendamento"...).
+ - O painel mostra Motos, Servicos, Orcamentos, Agenda e Estoque
+   com nomes de oficina.
+ - O texto de consentimento (LGPD) e as mensagens automaticas falam
+   de oficina e de moto.
+ - NAO existe ainda pedido de drogaria, entrega/retirada, receita
+   nem lista de produtos controlados. Isso e a Fatia 1.
+
+ Por isso:
+ - A demonstracao do fluxo da drogaria na reuniao e feita POR
+   ROTEIRO (explicando), nao no WhatsApp ao vivo.
+ - NAO conecte o WhatsApp real da drogaria a esta empresa ainda.
+ - Recomendacao: crie a empresa com um plano SEM o modulo
+   "WhatsApp". Assim a resposta automatica fica desligada de
+   verdade (sem esse modulo o sistema nao responde sozinho).
+   A resposta automatica ja nasce desligada e restrita ao numero
+   de teste; nao mude isso.
+
+
+----------------------------------------------------------------
+ PASSO 10 - CONFERIR NO CELULAR E NO COMPUTADOR
+----------------------------------------------------------------
+ Abra a URL do PASSO 8 em uma aba anonima do computador e no
+ celular (com a internet do celular tambem).
+
+ Confira:
+ 1. Aparece a logo (circulo amarelo) e, ao lado, o nome
+    "Drogaria Nacional" escrito em texto.
+ 2. O titulo e: "Quantos pedidos sua drogaria perde por demorar a
+    responder no WhatsApp?"
+ 3. O botao verde "Falar com a KodeX no WhatsApp" abre a conversa
+    com (61) 9-8277-5972.
+ 4. Aparecem as secoes: Como funciona (3 passos), Beneficios,
+    Seguranca e responsabilidade (fundo verde), 2 meses gratis
+    (fundo amarelo), Contato da KodeX e o rodape com os Instagram
+    @drogarianacionaldf e @kodexsoftwarehouse.
+ 5. Nao ha rolagem para os lados, nem no celular em pe.
+ 6. O texto e legivel; aumente o zoom para 200% e confira.
+ 7. A pagina nao muda se o celular estiver no modo escuro (o tema
+    e sempre claro).
+ 8. Aperte a tecla Tab: cada link mostra um contorno azul grosso.
+ 9. A pagina nao pede nome, telefone nem nenhum dado.
+ 10. Se a logo antiga ou quebrada aparecer, use Ctrl + Shift + R.
+
+
+----------------------------------------------------------------
+ ROTEIRO DA REUNIAO (5 a 8 minutos)
+----------------------------------------------------------------
+ Regra: so fale do que esta na tela. O que ainda nao existe e
+ "objetivo da implantacao".
+
+ 1. ABERTURA (tela inicial): leia a pergunta "Quantos pedidos sua
+    drogaria perde por demorar a responder no WhatsApp?". Pergunte
+    quantas mensagens ficam sem resposta no horario de pico e fora
+    do horario comercial.
+ 2. COMO FUNCIONA: o cliente pede pelo WhatsApp; a Lara responde na
+    hora; na implantacao cadastramos o catalogo para ela confirmar
+    produto, preco e estoque; o objetivo e o pedido chegar
+    organizado para a equipe separar e entregar ou deixar para
+    retirada. A equipe so entra quando precisa.
+ 3. BENEFICIOS: atendimento imediato; estoque minimo avisando no
+    painel; conversas e dados do cliente registrados. Pedidos
+    organizados, andamento do pedido pelo WhatsApp e historico de
+    pedidos sao objetivos da implantacao.
+ 4. SEGURANCA E RESPONSABILIDADE (fundo verde): receita e
+    orientacao farmaceutica ficam sempre com a equipe e o
+    farmaceutico; a Lara recebe o pedido e chama uma pessoa; nunca
+    vende medicamento controlado e nunca orienta uso, dose ou
+    substituicao. Deixe o dono da drogaria dizer as regras dele.
+ 5. OFERTA: 2 meses gratis, implantacao feita pela KodeX (produtos
+    principais, horarios, area de entrega, regras de receita), sem
+    cartao e sem compromisso.
+ 6. CONTATO: WhatsApp (61) 9-8277-5972 e Instagram
+    @kodexsoftwarehouse. Combine o proximo passo.
+
+ NAO prometa: pagamento online, integracao com sistema da
+ drogaria, prazo de entrega, numeros de resultado ou qualquer
+ recurso que nao esteja na tela.
+
+
+----------------------------------------------------------------
+ AVISO FINAL - USO DA MARCA (IMPORTANTE)
+----------------------------------------------------------------
+ A logo, o nome e o Instagram da Drogaria Nacional sao de
+ terceiros. A pagina vem configurada com "noindex": o Google e
+ outros buscadores nao a listam, mas QUEM TEM O LINK consegue
+ abrir. Por isso:
+ - Envie o link so para quem esta na reuniao.
+ - A publicacao publica da marca depende da CONFIRMACAO do dono da
+   drogaria na reuniao. Sem essa confirmacao, mantenha "noindex"
+   e nao divulgue o link.
+ - Se o dono nao autorizar: no Painel mestre, na empresa, remova a
+   apresentacao (despublicar). A pagina volta a ser a pagina
+   padrao de oficina.
+ - Quando ele autorizar, a equipe tecnica troca "noindex" por
+   "index" na apresentacao e voce pode divulgar o link.
+ - Se o dono pedir o vetor ou a logo em alta resolucao (SVG/PDF),
+   peca o arquivo: a logo atual e uma imagem de 420 pixels.
+
+
+----------------------------------------------------------------
+ SE ALGO DER ERRADO (VOLTAR PARA A VERSAO ANTERIOR)
+----------------------------------------------------------------
+   docker stop motobot && docker rm motobot
+   cd /opt/motobot/app && git checkout 3efd669
+   docker run -d --name motobot --restart unless-stopped \
+     -p 127.0.0.1:3000:3000 \
+     -e PUBLIC_URL=https://kodex-motobot.duckdns.org \
+     -e ENABLE_WHATSAPP=true \
+     -e KODEX_ADMIN_EMAILS=<EMAILS_ADMIN_KODEX> \
+     -v /opt/motobot/data:/app/data \
+     motobot:antes-drogaria
+
+ (use as mesmas opcoes "-e" do PASSO 4)
+
+ - As oficinas nao sao afetadas pela volta.
+ - ATENCAO: a versao anterior nao conhece o segmento "Drogaria".
+   Se a empresa Drogaria Nacional ja tiver sido criada, ela passa a
+   funcionar como oficina enquanto o sistema estiver na versao
+   anterior (a pagina de apresentacao volta a ser a de oficina).
+   Quando atualizar de novo, tudo volta como estava.
+ - O backup do PASSO 3 esta em /opt/motobot/data-backup-AAAAMMDD-HHMM.
+
+
+----------------------------------------------------------------
+ COMANDOS UTEIS DO DIA A DIA
+----------------------------------------------------------------
+ Ver conteineres:      docker ps -a
+ Ver logs ao vivo:     docker logs -f motobot
+ Reiniciar o MotoBot:  docker restart motobot
+ Ver espaco em disco:  df -h /
+================================================================

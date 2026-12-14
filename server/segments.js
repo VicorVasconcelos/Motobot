@@ -26,6 +26,8 @@ export const SEGMENT_PROFILES={
     ]
   }
 };
+// Drogaria (Fatia 0): only the label differs. Assistant, vocabulary, navigation and customer fields are the workshop ones until the retail flow ships (Fatia 1).
+SEGMENT_PROFILES.drogaria={...SEGMENT_PROFILES.oficina,label:'Drogaria'};
 export const SEGMENT_IDS=Object.keys(SEGMENT_PROFILES);
 export const DEFAULT_SEGMENT='oficina';
 export const segmentOptions=()=>SEGMENT_IDS.map(id=>({id,label:SEGMENT_PROFILES[id].label}));
