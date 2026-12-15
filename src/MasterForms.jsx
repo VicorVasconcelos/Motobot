@@ -137,13 +137,13 @@ export function SettingsForm({settings,segments,onSubmit}){
     </fieldset>
     <fieldset className="form-section"><legend>Atendimento e avisos</legend>
       <Field label="Mensagem de boas-vindas" hint="É a primeira mensagem que o cliente recebe no WhatsApp."><textarea rows={4} value={v.welcome} onChange={e=>set('welcome',e.target.value)} required minLength={2} maxLength={1500}/></Field>
-      <label className="toggle"><input type="checkbox" checked={v.automations} onChange={e=>set('automations',e.target.checked)}/><span><b>Enviar lembretes e avisos automáticos</b><small>Lembrete antes do agendamento, moto pronta e acompanhamento depois da entrega. Respeita o alcance do bot principal e a pausa para atendimento humano.</small></span></label>
-      <div className="form-grid">
+      <label className="toggle"><input type="checkbox" checked={v.automations} onChange={e=>set('automations',e.target.checked)}/><span><b>Enviar lembretes e avisos automáticos</b><small>{v.segment==='drogaria'?'Avisos de status do pedido para o cliente. Respeita o alcance do bot principal e a pausa para atendimento humano.':'Lembrete antes do agendamento, moto pronta e acompanhamento depois da entrega. Respeita o alcance do bot principal e a pausa para atendimento humano.'}</small></span></label>
+      {v.segment!=='drogaria'&&<div className="form-grid">
         <Field label="Lembrar o agendamento com antecedência (horas)" hint="De 1 a 72 horas."><input type="number" min={1} max={72} step={1} value={v.reminderHours} onChange={number('reminderHours')} required/></Field>
         <Field label="Acompanhamento depois da entrega (dias)" hint="De 1 a 30 dias."><input type="number" min={1} max={30} step={1} value={v.followupDays} onChange={number('followupDays')} required/></Field>
         <Field label="Prazo da conferência de estoque (minutos)" hint={`De ${STOCK_TIMEOUT_MIN} a ${STOCK_TIMEOUT_MAX} minutos (padrão ${STOCK_TIMEOUT_DEFAULT}). ${STOCK_TIMEOUT_HINT}`}><input type="number" min={STOCK_TIMEOUT_MIN} max={STOCK_TIMEOUT_MAX} step={1} value={v.stockCheckTimeoutMinutes} onChange={number('stockCheckTimeoutMinutes')} required/></Field>
         <Field label="Prazo de reserva do horário (minutos)" hint={`De ${STOCK_HOLD_MIN} a ${STOCK_HOLD_MAX} minutos (padrão ${STOCK_HOLD_DEFAULT}). ${STOCK_HOLD_HINT}`}><input type="number" min={STOCK_HOLD_MIN} max={STOCK_HOLD_MAX} step={1} value={v.stockHoldMinutes} onChange={number('stockHoldMinutes')} required/></Field>
-      </div>
+      </div>}
     </fieldset>
     <fieldset className="form-section"><legend>Segmento e assistente</legend>
       <div className="form-grid">

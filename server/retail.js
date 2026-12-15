@@ -1,5 +1,5 @@
 import {id,now} from './db.js';
-import {hoursContext} from './hours-reply.js';
+import {hoursAnswer,hoursContext,hoursQuestion} from './hours-reply.js';
 
 export const INITIAL_PRODUCTS=Object.freeze([
   ['Fralda descartável tamanho M','FRALDA-M','Higiene',12,4290,3],['Vitamina C 1 g','VIT-C-1G','Vitaminas',18,1890,4],
@@ -478,6 +478,8 @@ export function createRetailConversation(store,core,ai,options={}){
    const answer=unknownText(c,state,terms,products,n);
    return reply(hasCart?`${answer}\n${summary(state,'Seu pedido continua assim:')}`:answer);
   }
+  const hoursQ=hoursQuestion(raw);
+  if(hoursQ){const answer=hoursAnswer(store.settings(),hoursQ,new Date(),{noun:'loja'});return reply(hasCart?`${answer}\n${summary(state,'Seu pedido continua assim:')}`:answer);}
   const naturalQuestion=/\?/.test(raw)||/\b(abre|abrem|fecha|fecham|horario|funcionamento|domingo|sabado|feriado|endereco|telefone|onde fica|robo)\b/.test(n);
   if(state.stage!=='address'&&!deliveryIntent&&!pickupIntent&&!/confirm/.test(n)&&!confirmIntent&&!greetingIntent&&(/\b(quero|adiciona|inclui|tem|vende|vendem|procuro)\b/.test(n)||OUT_OF_CONTEXT.test(n)||naturalQuestion)){
    if(OUT_OF_CONTEXT.test(n)){

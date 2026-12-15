@@ -20,10 +20,10 @@ function mockAi(handler){const calls=[];return {calls,complete:async(messages,op
 const retail=(f,ai,options)=>createRetailConversation(f.store,createCore(f.store),ai,options);
 const FALLBACK=/Não encontrei esse produto no catálogo cadastrado/;
 
-test('IA responde pergunta de horário onde caía o fallback, com contexto só da loja e engine marcada',async t=>{const f=fixture();t.after(()=>f.close());
+test('IA responde pergunta natural onde caía o fallback, com contexto só da loja e engine marcada',async t=>{const f=fixture();t.after(()=>f.close());
  const ai=mockAi(()=>'Aos domingos ficamos fechados. De segunda a sábado atendemos em horário comercial. Quer algum produto?');
  const bot=retail(f,ai),c=conversation(f.store);
- const answer=await bot.respond(c,'abrem no domingo?');
+ const answer=await bot.respond(c,'tem alguma novidade hoje?');
  assert.match(answer.text,/domingos ficamos fechados/);assert.doesNotMatch(answer.text,FALLBACK);
  assert.equal(answer.engine,'ia · claude-haiku-5-5','engine marca o consumo da IA');
  assert.equal(ai.calls.length,1);
@@ -35,7 +35,7 @@ test('IA responde pergunta de horário onde caía o fallback, com contexto só d
  assert.match(system,/Formas de pagamento aceitas: Pix, dinheiro, cartão/);
  assert.match(system,/Endereço: Rua Exemplo, 100/);assert.match(system,/Telefone: não informado/);
  assert.match(system,/Sem orientação médica/);assert.match(system,/Nunca invente produto, preço, estoque, promoção/);
- assert.equal(messages.at(-1).content,'abrem no domingo?');
+ assert.equal(messages.at(-1).content,'tem alguma novidade hoje?');
  assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0,'IA não cria pedido');});
 
 test('sintoma: resposta fixa no contexto da drogaria, sem indicar e sem chamar a IA; produto nomeado monta pedido',async t=>{const f=fixture();t.after(()=>f.close());
@@ -57,24 +57,24 @@ test('IA desativada, sem chave, sem modelo ou ausente: fallback determinístico 
  for(const settings of [{aiEnabled:false},{aiKey:''},{aiModel:''}]){
   const f=fixture(settings);t.after(()=>f.close());
   const ai=mockAi(()=>'resposta que não deveria ser usada');
-  const answer=await retail(f,ai).respond(conversation(f.store),'abrem no domingo?');
+  const answer=await retail(f,ai).respond(conversation(f.store),'tem alguma novidade hoje?');
   assert.match(answer.text,FALLBACK,JSON.stringify(settings));assert.equal(answer.engine,'drogaria');
   assert.equal(ai.calls.length,0,JSON.stringify(settings));
  }
  const f=fixture();t.after(()=>f.close());
- const answer=await createRetailConversation(f.store,createCore(f.store)).respond(conversation(f.store),'abrem no domingo?');
+ const answer=await createRetailConversation(f.store,createCore(f.store)).respond(conversation(f.store),'tem alguma novidade hoje?');
  assert.match(answer.text,FALLBACK,'sem objeto ai também é o fallback atual');});
 
 test('erro e timeout da IA caem no fallback fixo, sem erro técnico ao cliente e sem travar',async t=>{
  const f1=fixture();t.after(()=>f1.close());
  const failing=mockAi(()=>{throw Object.assign(new Error('provider exploded'),{status:500});});
- const answer1=await retail(f1,failing).respond(conversation(f1.store),'abrem no domingo?');
+ const answer1=await retail(f1,failing).respond(conversation(f1.store),'tem alguma novidade hoje?');
  assert.match(answer1.text,FALLBACK);assert.doesNotMatch(answer1.text,/provider|500|erro/i);
  assert.equal(f1.store.one("SELECT COUNT(*) n FROM audit WHERE action='retail_ai_failed'").n,1,'falha auditada sem expor ao cliente');
  const f2=fixture();t.after(()=>f2.close());
  const hanging=mockAi(()=>new Promise(()=>{}));
  const started=Date.now();
- const answer2=await retail(f2,hanging,{aiTimeoutMs:30}).respond(conversation(f2.store),'abrem no domingo?');
+ const answer2=await retail(f2,hanging,{aiTimeoutMs:30}).respond(conversation(f2.store),'tem alguma novidade hoje?');
  assert.match(answer2.text,FALLBACK);
  assert.ok(Date.now()-started<2000,'timeout curto não trava a conversa');});
 
@@ -128,7 +128,7 @@ test('pergunta natural no meio do pedido: IA responde e o resumo determinístico
  const ai=mockAi(()=>'Aos domingos ficamos fechados; de segunda a sábado atendemos em horário comercial.');
  const bot=retail(f,ai),c=conversation(f.store);
  await bot.respond(c,'quero uma dipirona');
- const answer=await bot.respond(c,'abrem no domingo?');
+ const answer=await bot.respond(c,'tem alguma novidade hoje?');
  assert.match(answer.text,/domingos ficamos fechados/);
  assert.match(answer.text,/Seu pedido continua assim:/);assert.match(answer.text,/1 × Dipirona 500 mg/);
  assert.equal(answer.engine,'ia · claude-haiku-5-5');
@@ -167,8 +167,8 @@ test('bot.js: drogaria usa a mesma IA no compose, prefixa a apresentação uma v
  const customer={id:id(),name:'Cliente',phone:'5511999991111',notes:'',is_demo:1,created_at:now()};
  f.store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',...Object.values(customer));
  const c=bot.conversation(customer.id,'demo');
- bot.message(c.id,'in','abrem no domingo?');
- const answer=await bot.respond(c.id,'abrem no domingo?');
+ bot.message(c.id,'in','tem alguma novidade hoje?');
+ const answer=await bot.respond(c.id,'tem alguma novidade hoje?');
  assert.match(answer.text,/^Olá! Sou a Lara, atendente virtual da Drogaria Nacional\. Aos domingos ficamos fechados/);
  assert.equal(answer.text.match(/Sou a Lara/g).length,1);
  assert.equal(answer.engine,'ia · claude-haiku-5-5');
@@ -227,3 +227,10 @@ test('sem IA, sintoma recebe acolhimento determinístico, nunca o não-encontrei
  assert.match(answer.text,/Sinto muito que você esteja assim/);
  assert.match(answer.text,/não posso indicar medicamento nem dose/);
  assert.doesNotMatch(answer.text,FALLBACK);assert.equal(answer.engine,'drogaria');});
+
+test('horário é respondido por regra, sem IA e sem frase de dia da semana viajada',async t=>{const f=fixture();t.after(()=>f.close());
+ const ai=mockAi(()=>'não deveria ser chamada para horário');
+ const answer=await retail(f,ai).respond(conversation(f.store),'vocês abrem no domingo?');
+ assert.match(answer.text,/domingos a loja fica fechada/);
+ assert.doesNotMatch(answer.text,/oficina|sábado não é o caso/i);
+ assert.equal(answer.engine,'drogaria');assert.equal(ai.calls.length,0);});

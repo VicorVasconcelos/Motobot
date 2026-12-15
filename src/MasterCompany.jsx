@@ -84,14 +84,14 @@ function KeyReveal({secret,onDone}){
 function PeopleCard({id,go}){
   const {data,error,reload}=useResource(`/workshops/${seg(id)}/users`);
   const counts=data?roleCounts(data.users):[],inactive=data?data.users.filter(u=>!u.active).length:0;
-  return <Panel title="Pessoas e perfis" detail="Quem usa o sistema da oficina, por perfil. O Gerente é o dono ou o responsável da oficina." action={<Link className="button secondary small" to={masterPath.users(id)} go={go}>Gerenciar usuários</Link>}>
+  return <Panel title="Pessoas e perfis" detail="Quem usa o sistema da empresa, por perfil. O Gerente é o dono ou o responsável pela empresa." action={<Link className="button secondary small" to={masterPath.users(id)} go={go}>Gerenciar usuários</Link>}>
     {!data?<Loading error={error} retry={reload}/>:<>
       <Banner error={error} retry={reload}/>
       {counts.length?<dl className="detail-list compact">
         {counts.map(([role,count])=><div key={role}><dt>{ROLE_LABELS[role]}</dt><dd>{count}</dd></div>)}
         {inactive>0&&<div><dt>Inativos</dt><dd>{inactive}</dd></div>}
         <div><dt>Vagas do plano</dt><dd>{data.seats.used} de {data.seats.limit??'sem limite'}</dd></div>
-      </dl>:<p className="muted">Nenhum usuário ativo ainda. O código de ativação cria o primeiro Gerente da oficina.</p>}
+      </dl>:<p className="muted">Nenhum usuário ativo ainda. O código de ativação cria o primeiro Gerente da empresa.</p>}
     </>}
   </Panel>;
 }
@@ -100,7 +100,7 @@ function SummaryTab({detail,ctx}){
   const {data,act,setModal,openCharge}=ctx,w=detail.workshop,life=LIFECYCLE[w.lifecycle]||LIFECYCLE.active,[supportReason,setSupportReason]=useState(''),[supportMinutes,setSupportMinutes]=useState(30),[support,setSupport]=useState(null),[supportError,setSupportError]=useState('');
   async function createSupport(e){e.preventDefault();setSupportError('');try{const result=await api(`/workshops/${seg(w.id)}/support-access`,{reason:supportReason,minutes:Number(supportMinutes)});setSupport(result);}catch(error){setSupportError(error.message);}}
   function edit(){setModal({title:'Editar '+w.name,body:data=><WorkshopForm data={data} workshop={w} onSubmit={v=>act(()=>api('/workshops/'+seg(w.id),v,'PATCH'),'Empresa atualizada')}/>});}
-  function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para o primeiro acesso: ele cria o responsável (Gerente) da oficina.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
+  function activation(){return act(()=>api('/workshops/'+seg(w.id)+'/activation'),'',false).then(a=>{const href=safeUrl(a.url);setModal({title:'Código de ativação · '+w.name,body:<><p>Entregue ao responsável pela empresa. O código vale só para o primeiro acesso: ele cria o responsável (Gerente) da empresa.</p>{href?<p><b>Link:</b> <a href={href} target="_blank" rel="noreferrer">{new URL(href,location.origin).href}</a></p>:<p role="alert" className="error">O servidor devolveu um link de ativação inválido. Use o código abaixo.</p>}<p><b>Código:</b> <code className="mono">{a.token}</code></p></>});}).catch(()=>{});}
   return <>
     <Panel title="Plano e acesso" detail="O plano vem do catálogo e define valor, módulos, teste e limites." action={<div className="row-actions"><Button small secondary onClick={edit}>Editar empresa</Button>{w.id!=='legacy'&&<Button small secondary onClick={activation}>Código de ativação</Button>}</div>}>
       <dl className="detail-list">
@@ -108,7 +108,7 @@ function SummaryTab({detail,ctx}){
         <div><dt>Mensalidade</dt><dd>{brl(w.monthly)}</dd></div>
         <div><dt>Situação</dt><dd><Badge value={life.badge}>{life.label}</Badge></dd></div>
         <div><dt>Teste gratuito</dt><dd>{w.trial_ends_on?'até '+date(w.trial_ends_on):'Sem prazo de teste'}</dd></div>
-        <div><dt>Módulos</dt><dd>{w.modules.map(m=>MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
+        <div><dt>Módulos</dt><dd>{w.modules.filter(m=>w.profile?.segment!=='drogaria'||!['workshop','maintenance','campaigns','insights'].includes(m)).map(m=>w.profile?.segment==='drogaria'&&m==='agenda'?'Pedidos':MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
         <div><dt>Limites</dt><dd>{w.plan?`${w.plan.limits.users??'sem limite'} usuários · ${w.plan.limits.bots??'sem limite'} bots`:'—'}</dd></div>
         <div><dt>Acesso</dt><dd>{w.access?<span role="alert">Bloqueado: {w.access}</span>:'Liberado'}</dd></div>
       </dl>

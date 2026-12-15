@@ -39,7 +39,7 @@ export function closedLead(status){
   return `Agora estamos fechados 🌙${when?` Abrimos ${when}.`:''}`;
 }
 
-export function hoursAnswer(source,question,at=new Date(),{name=''}={}){
+export function hoursAnswer(source,question,at=new Date(),{name='',noun='oficina'}={}){
   const schedule=scheduleOf(source),status=statusAt(schedule,at),{day}=clockOf(at),summary=describe(schedule),closedList=describeClosedDates(schedule,{from:day});
   const statusLine=status.open?'Agora estamos abertos ✅':closedLead(status);
   switch(question.kind){
@@ -50,16 +50,16 @@ export function hoursAnswer(source,question,at=new Date(),{name=''}={}){
       const entry=schedule.businessHours[question.weekday],plural=WEEKDAY_PLURAL[question.weekday];
       const first=cap(plural),date=addDays(day,(question.weekday-weekdayOf(day)+7)%7),next=hoursForDate(schedule,date);
       const note=next.reason==='data_fechada'?` Atenção: ${shortDate(date)} está marcado como fechado (feriado/folga${reasonOf(next)}).`:'';
-      return `${entry.open?`${first} atendemos ${hoursPhrase(entry)}. 🕗`:`${first} a oficina fica fechada. 📅`}${note}`;
+      return `${entry.open?`${first} atendemos ${hoursPhrase(entry)}. 🕗`:`${first} a ${noun} fica fechada. 📅`}${note}`;
     }
     case 'tomorrow':{
       const date=addDays(day,1),hours=hoursForDate(schedule,date),label=`${WEEKDAY_NAMES[hours.weekday]}, ${shortDate(date)}`;
       if(hours.open)return `Amanhã (${label}) atendemos ${hoursPhrase(hours)}. 🕗`;
       const back=nextOpenAfter(schedule,date);
-      return `Amanhã a oficina fica fechada${hours.reason==='data_fechada'?` (feriado/folga${reasonOf(hours)})`:''}. 🌙${back?` Voltamos ${whenLabel(back,day)}.`:''}`;
+      return `Amanhã a ${noun} fica fechada${hours.reason==='data_fechada'?` (feriado/folga${reasonOf(hours)})`:''}. 🌙${back?` Voltamos ${whenLabel(back,day)}.`:''}`;
     }
     case 'holiday':
-      return closedList?`Datas em que a oficina fica fechada: ${closedList}. 📅 Nos demais dias seguimos o horário: ${summary}.`:`No momento não há feriado ou folga cadastrado: seguimos o horário normal (${summary}). 📅 Para uma data específica, envie ATENDENTE.`;
+      return closedList?`Datas em que a ${noun} fica fechada: ${closedList}. 📅 Nos demais dias seguimos o horário: ${summary}.`:`No momento não há feriado ou folga cadastrado: seguimos o horário normal (${summary}). 📅 Para uma data específica, envie ATENDENTE.`;
     default:
       return `Nosso horário de funcionamento${name?` (${name})`:''}: ${summary}. 🕗${closedList?`\nDatas fechadas: ${closedList}.`:''}\n${statusLine}`;
   }
