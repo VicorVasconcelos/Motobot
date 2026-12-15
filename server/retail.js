@@ -226,7 +226,7 @@ export function createRetailConversation(store,core,ai,options={}){
    '1. Use SOMENTE as informações da loja abaixo. Nunca invente produto, preço, estoque, promoção, desconto, horário, endereço, telefone ou prazo. Se a informação não estiver nas informações da loja, diga que não tem essa informação e ofereça enviar ATENDENTE para falar com a equipe.',
    '2. Ao citar um produto, use o nome exato do catálogo e, se citar preço, copie o preço do catálogo no formato R$ 9,90 (com espaço depois de R$). Nunca crie preço nem condição comercial.',
    '3. Você NÃO cria, confirma, altera nem cancela pedido, não gera código e não reserva estoque. Para pedir, o cliente diz o nome do produto e o sistema monta o pedido; você pode apresentar um produto do catálogo e perguntar se ele quer pedir.',
-   '4. Sem orientação médica: não faça diagnóstico, não indique medicamento, dose, posologia ou duração de uso, e não afirme que um produto trata, cura ou alivia sintoma. Se o cliente relatar sintoma ou necessidade de saúde, acolha, diga que não pode indicar medicamento e sugira falar com o farmacêutico ou a equipe (ATENDENTE). Você pode apenas apresentar produtos do catálogo relacionados pelo nome ou categoria, sem afirmar efeito.',
+   '4. Sem orientação médica: não faça diagnóstico, não indique medicamento, dose, posologia ou duração de uso, e não afirme que um produto trata, cura ou alivia sintoma. Se o cliente relatar sintoma ou necessidade de saúde, acolha, diga que não pode indicar medicamento e sugira encaminhar o atendimento para o farmacêutico, que pode indicar o melhor medicamento, ou para a equipe (ATENDENTE). Você pode apenas apresentar produtos do catálogo relacionados pelo nome ou categoria, sem afirmar efeito.',
    '5. Medicamento com receita é só com o farmacêutico/equipe. Não peça foto de receita nem dados de saúde.',
    `6. ${delivery}`,
    '7. Pagamento somente nas formas informadas; não invente chave Pix, link ou parcelamento.',
@@ -472,7 +472,13 @@ export function createRetailConversation(store,core,ai,options={}){
   // 16. Unknown product / out of context / natural question (symptom, hours, general doubt), also
   // mid-order: differentiated answer, cart kept. Out-of-context stays deterministic; the rest is where
   // the AI answers, with the deterministic text as its fallback.
-  const naturalQuestion=/\?/.test(raw)||/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal|abre|abrem|fecha|fecham|horario|funcionamento|domingo|sabado|feriado|endereco|telefone|onde fica|robo)\b/.test(n)||/mal estar/.test(n);
+  // Symptom/need without a named product never goes to the model: the answer is fixed, inside the
+  // drogaria context — no indication from Lara, handoff to the pharmacist who can indicate.
+  if(/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal)\b/.test(n)||/mal estar/.test(n)){
+   const answer=unknownText(c,state,terms,products,n);
+   return reply(hasCart?`${answer}\n${summary(state,'Seu pedido continua assim:')}`:answer);
+  }
+  const naturalQuestion=/\?/.test(raw)||/\b(abre|abrem|fecha|fecham|horario|funcionamento|domingo|sabado|feriado|endereco|telefone|onde fica|robo)\b/.test(n);
   if(state.stage!=='address'&&!deliveryIntent&&!pickupIntent&&!/confirm/.test(n)&&!confirmIntent&&!greetingIntent&&(/\b(quero|adiciona|inclui|tem|vende|vendem|procuro)\b/.test(n)||OUT_OF_CONTEXT.test(n)||naturalQuestion)){
    if(OUT_OF_CONTEXT.test(n)){
     const answer=unknownText(c,state,terms,products,n);
@@ -525,7 +531,7 @@ export function createRetailConversation(store,core,ai,options={}){
  // 16. Out of context vs. a product we simply do not carry (with the closest alternative, when there is one).
  function unknownText(c,state,terms,products,n){
   if(/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal|mal estar)\b/.test(n))
-   return 'Sinto muito que você esteja assim. Eu não posso indicar medicamento nem dose por aqui; o ideal é falar com o farmacêutico ou com a nossa equipe — é só enviar ATENDENTE. Se já souber o nome do produto que procura, me diga que eu verifico o preço e o estoque no catálogo.';
+   return 'Sinto muito que você esteja assim. Eu não posso indicar medicamento nem dose por aqui. Posso encaminhar seu atendimento para o farmacêutico, que pode indicar o melhor medicamento para você — é só enviar ATENDENTE. Se já souber o nome do produto que procura, me diga que eu verifico o preço e o estoque no catálogo.';
   if(OUT_OF_CONTEXT.test(n))
    return 'Aqui é uma drogaria: trabalhamos com medicamentos, vitaminas, higiene e cuidados pessoais, então isso eu não consigo vender por aqui. Quer algum produto da drogaria? É só me dizer qual.';
   const suggestion=products.find(p=>distinctiveWords(p).some(w=>terms.some(t=>t.length>=5&&(t.startsWith(w.slice(0,5))||w.startsWith(t.slice(0,5))))));

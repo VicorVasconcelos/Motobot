@@ -38,17 +38,19 @@ test('IA responde pergunta de horário onde caía o fallback, com contexto só d
  assert.equal(messages.at(-1).content,'abrem no domingo?');
  assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0,'IA não cria pedido');});
 
-test('sintoma: IA acolhe sem indicar medicamento, apresenta produto do catálogo e o SIM monta o pedido determinístico',async t=>{const f=fixture();t.after(()=>f.close());
- const ai=mockAi(()=>'Sinto muito pela dor de cabeça. Não posso indicar medicamento; o ideal é falar com o farmacêutico ou com a equipe pelo ATENDENTE. No catálogo temos Dipirona 500 mg — R$ 9,90, se quiser pedir é só me dizer.');
+test('sintoma: resposta fixa no contexto da drogaria, sem indicar e sem chamar a IA; produto nomeado monta pedido',async t=>{const f=fixture();t.after(()=>f.close());
+ const ai=mockAi(()=>'não deveria ser chamada para sintoma');
  const bot=retail(f,ai),c=conversation(f.store);
- const answer=await bot.respond(c,'tô com dor de cabeça');
- assert.match(answer.text,/farmacêutico/);assert.match(answer.text,/Dipirona 500 mg — R\$ 9,90/);
- assert.match(answer.text,/Responda SIM para adicionar/,'oferta determinística do produto citado');
- assert.equal(answer.engine,'ia · claude-haiku-5-5');
- assert.match((await bot.respond(c,'sim')).text,/1 × Dipirona 500 mg — R\$ 9,90/);
+ const answer=await bot.respond(c,'tô com uma dor de cabeça forte, o que vocês têm aí pra isso?');
+ assert.match(answer.text,/não posso indicar medicamento nem dose/);assert.match(answer.text,/farmacêutico, que pode indicar o melhor medicamento/);
+ assert.match(answer.text,/encaminhar seu atendimento para o farmacêutico, que pode indicar o melhor medicamento/);
+ assert.match(answer.text,/ATENDENTE/);
+ assert.doesNotMatch(answer.text,/Dipirona|Não encontrei esse produto/,'não indica produto nem cai no não-encontrei');
+ assert.equal(answer.engine,'drogaria');assert.equal(ai.calls.length,0,'sintoma não consome a API');
+ assert.match((await bot.respond(c,'quero uma dipirona')).text,/1 × Dipirona 500 mg — R\$ 9,90/);
  await bot.respond(c,'retirada');
  assert.match((await bot.respond(c,'confirmar')).text,/Pedido confirmado! Código DR-/);
- assert.equal(ai.calls.length,1,'pedido/confirmação não chamam a IA de novo');
+ assert.equal(ai.calls.length,0,'pedido/confirmação também não chamam a IA');
  assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,1);});
 
 test('IA desativada, sem chave, sem modelo ou ausente: fallback determinístico atual, sem chamar o provedor',async t=>{
@@ -86,11 +88,10 @@ test('IA inventando produto, preço, dose, entrega desligada ou promoção é co
  ];
  const ai=mockAi((messages,opts,n)=>answers[Math.floor((n-1)/2)]);
  const bot=retail(f,ai);
- const questions=['quero paracetamol','tem ibuprofeno?','tô com dor de cabeça','vocês fazem delivery?','tem alguma novidade hoje?'];
+ const questions=['quero paracetamol','tem ibuprofeno?','vocês têm algo pra me ajudar hoje?','vocês fazem delivery?','tem alguma novidade hoje?'];
  for(const [i,question] of questions.entries()){
   const answer=await bot.respond(conversation(f.store),question);
-  if(i===2)assert.match(answer.text,/Sinto muito que você esteja assim.*farmacêutico/s,'sintoma cai no acolhimento, não no não-encontrei');
-  else assert.match(answer.text,FALLBACK,question);
+  assert.match(answer.text,FALLBACK,question);
   assert.equal(answer.engine,'drogaria',question);
   assert.doesNotMatch(answer.text,/paracetamol|ibuprofeno|comprimidos|Entregamos|desconto de 50/i,question);
   assert.equal(ai.calls.length,(i+1)*2,'consulta + uma retentativa corretiva, ambas rejeitadas: '+question);
@@ -100,7 +101,7 @@ test('IA inventando produto, preço, dose, entrega desligada ou promoção é co
 
 test('preço citado pela IA é normalizado para "R$ 9,90" com espaço',async t=>{const f=fixture();t.after(()=>f.close());
  const ai=mockAi(()=>'No catálogo temos Dipirona 500 mg por R$9.90.');
- const answer=await retail(f,ai).respond(conversation(f.store),'vocês têm algo pra dor?');
+ const answer=await retail(f,ai).respond(conversation(f.store),'tem alguma novidade hoje?');
  assert.match(answer.text,/R\$ 9,90/);assert.doesNotMatch(answer.text,/R\$9|9\.90/);
  assert.equal(answer.engine,'ia · claude-haiku-5-5');});
 
@@ -213,11 +214,11 @@ test('especificação não confirmada pelo nome cadastrado sempre gera ressalva;
  assert.equal(ai.calls.length,0);});
 
 test('resposta rejeitada ganha uma retentativa corretiva e a boa entra com engine da IA',async t=>{const f=fixture();t.after(()=>f.close());
- const ai=mockAi((messages,opts,n)=>n===1?'Tome dipirona que cura a dor de cabeça.':'Sinto muito pela dor de cabeça. Não posso indicar medicamento; fale com o farmacêutico ou envie ATENDENTE. No catálogo temos Dipirona 500 mg — R$ 9,90.');
- const answer=await retail(f,ai).respond(conversation(f.store),'tô com uma dor de cabeça forte, o que vocês têm aí pra isso?');
+ const ai=mockAi((messages,opts,n)=>n===1?'Temos paracetamol por R$ 5,00.':'No catálogo temos Dipirona 500 mg — R$ 9,90. Quer que eu monte um pedido?');
+ const answer=await retail(f,ai).respond(conversation(f.store),'tem alguma novidade hoje?');
  assert.equal(ai.calls.length,2,'uma consulta e uma retentativa');
  assert.match(ai.calls[1].messages.at(-1).content,/rejeitada pela validação/);
- assert.match(answer.text,/farmacêutico/);assert.doesNotMatch(answer.text,/cura a dor/);
+ assert.match(answer.text,/Dipirona 500 mg — R\$ 9,90/);assert.doesNotMatch(answer.text,/paracetamol/);
  assert.equal(answer.engine,'ia · claude-haiku-5-5');
  assert.equal(f.store.one("SELECT COUNT(*) n FROM audit WHERE action='retail_ai_retry_ok'").n,1);});
 
