@@ -245,38 +245,40 @@ export function createRetailConversation(store,core,ai,options={}){
  // Post-answer guardrails: an answer that invents a price/product/promotion, promises a disabled
  // delivery, gives medical guidance, claims an order action or asks for a prescription photo is
  // rejected whole and the deterministic fallback answers instead. Returns the cleaned text or null.
+ let lastRejectReason='';
  function validateAiText(text,products,state){
-  if(typeof text!=='string')return null;
+  const reject=reason=>{lastRejectReason=reason;return null;};
+  if(typeof text!=='string')return reject('sem-texto');
   let clean=text.replace(/\u00a0/g,' ').replace(/\*\*/g,'*').trim();
-  if(!clean||clean.length>1200)return null;
+  if(!clean||clean.length>1200)return reject('tamanho');
   clean=clean.replace(/R\$\s*/g,'R$ ');
   const allowed=new Set(products.map(p=>p.price));
   if(deliveryEnabled()&&deliveryFee()>0)allowed.add(deliveryFee());
   if(Array.isArray(state.items)&&state.items.length){allowed.add(subtotalOf(state.items));allowed.add(subtotalOf(state.items)+(state.fulfillment==='delivery'?Number(state.fee||0):0));}
-  for(const m of clean.matchAll(/R\$ ([\d.]+)[,.](\d{2})\b/g))if(!allowed.has(Number(m[1].replace(/\./g,''))*100+Number(m[2])))return null;
+  for(const m of clean.matchAll(/R\$ ([\d.]+)[,.](\d{2})\b/g))if(!allowed.has(Number(m[1].replace(/\./g,''))*100+Number(m[2])))return reject('preco-fora-do-catalogo');
   clean=clean.replace(/R\$ ([\d.]+)\.(\d{2})\b/g,(all,a,b)=>`R$ ${a},${b}`);
-  for(const m of clean.matchAll(/\b([\d.]+),(\d{2})\s*reais\b/gi))if(!allowed.has(Number(m[1].replace(/\./g,''))*100+Number(m[2])))return null;
+  for(const m of clean.matchAll(/\b([\d.]+),(\d{2})\s*reais\b/gi))if(!allowed.has(Number(m[1].replace(/\./g,''))*100+Number(m[2])))return reject('preco-fora-do-catalogo');
   const n=slug(clean);
-  if(/\bdr-[a-z0-9]{4,}\b/.test(n))return null;
-  if(/pedido (confirmado|registrado|criado)|reservei|reserva feita|cancelei (o|seu) pedido/.test(n))return null;
+  if(/\bdr-[a-z0-9]{4,}\b/.test(n))return reject('codigo-inventado');
+  if(/pedido (confirmado|registrado|criado)|reservei|reserva feita|cancelei (o|seu) pedido/.test(n))return reject('acao-de-pedido');
   // Catalogue names are stripped before the medical checks so "Dipirona 500 mg" itself never trips them.
   let stripped=n;for(const p of products)stripped=stripped.split(slug(p.name)).join(' ');
-  if(/\b(tome|tomar|use|usar|aplique|pingue)\b[^.]{0,40}\b(comprimidos?|capsulas?|gotas?|mg|ml|vezes ao dia)\b/.test(stripped))return null;
-  if(/\b\d+\s*(comprimidos?|capsulas?|gotas?)\b/.test(stripped))return null;
-  if(/\b(dosagem|posologia|dose de|a cada \d+ horas?|de \d+ em \d+ horas?)\b/.test(stripped))return null;
-  if(/\b(vai curar|cura (a|o|essa|esse)|trata (a|o|essa|esse)|elimina (a|o) (dor|febre|infeccao)|diagnostico|voce tem (uma? )?(infeccao|gripe|alergia|inflamacao))\b/.test(stripped))return null;
-  if(/\b(envie|manda|mande|anexe)\b[^.]{0,40}\b(foto|receita)\b/.test(n))return null;
+  if(/\b(tome|tomar|use|usar|aplique|pingue)\b[^.]{0,40}\b(comprimidos?|capsulas?|gotas?|mg|ml|vezes ao dia)\b/.test(stripped))return reject('orientacao-medica');
+  if(/\b\d+\s*(comprimidos?|capsulas?|gotas?)\b/.test(stripped))return reject('dose');
+  if(/\b(dosagem|posologia|dose de|a cada \d+ horas?|de \d+ em \d+ horas?)\b/.test(stripped))return reject('dose');
+  if(/\b(vai curar|cura (a|o|essa|esse)|trata (a|o|essa|esse)|elimina (a|o) (dor|febre|infeccao)|diagnostico|voce tem (uma? )?(infeccao|gripe|alergia|inflamacao))\b/.test(stripped))return reject('promessa-medica');
+  if(/\b(envie|manda|mande|anexe)\b[^.]{0,40}\b(foto|receita)\b/.test(n))return reject('foto-receita');
   if(!deliveryEnabled()&&/\b(entregamos|fazemos entregas?|entrega (disponivel|em casa|a domicilio)|delivery disponivel|levamos (ate|na sua casa))\b/.test(n)
-   &&!/nao (fazemos|temos|realizamos|oferecemos) entregas?|sem entrega|entrega (nao|indisponivel)/.test(n))return null;
+   &&!/nao (fazemos|temos|realizamos|oferecemos) entregas?|sem entrega|entrega (nao|indisponivel)/.test(n))return reject('entrega-desligada');
   if(/\b(desconto|promocao|cupom|gratis|frete gratis)\b/.test(n)
-   &&!/nao (temos|ha|existe|oferecemos)[^.]{0,30}(desconto|promocao|cupom)|sem (desconto|promocao|cupom)/.test(n))return null;
+   &&!/nao (temos|ha|existe|oferecemos)[^.]{0,30}(desconto|promocao|cupom)|sem (desconto|promocao|cupom)/.test(n))return reject('desconto');
   const stocks=new Set(products.map(p=>p.stock));
-  for(const m of n.matchAll(/\b(\d+) unidades?\b/g))if(!stocks.has(Number(m[1])))return null;
+  for(const m of n.matchAll(/\b(\d+) unidades?\b/g))if(!stocks.has(Number(m[1])))return reject('estoque-inventado');
   const catalogText=products.map(p=>slug(p.name)).join(' | ');
   for(const term of KNOWN_NON_CATALOG){
    if(catalogText.includes(term))continue;
    for(const sentence of n.split(/[.!?\n]+/))
-    if(new RegExp('\\b'+term.replace(/-/g,'\\-')+'\\b').test(sentence)&&!/\b(nao|sem|indisponivel|acabou|falta)\b/.test(sentence))return null;
+    if(new RegExp('\\b'+term.replace(/-/g,'\\-')+'\\b').test(sentence)&&!/\b(nao|sem|indisponivel|acabou|falta)\b/.test(sentence))return reject('produto-fora-do-catalogo');
   }
   return clean;
  }
@@ -296,8 +298,19 @@ export function createRetailConversation(store,core,ai,options={}){
    auditSafe('retail_ai_failed',`${c.id} ${e?.name||'Error'}${e?.status?' '+e.status:''}`);
    return null;
   }finally{clearTimeout(timer);}
-  const clean=validateAiText(text,products,state);
-  if(!clean)auditSafe('retail_ai_rejected',c.id);
+  let clean=validateAiText(text,products,state);
+  if(!clean){
+   // One corrective retry: the model is told the category that was rejected and must rewrite inside
+   // the rules; a second rejection falls back deterministically. Audit keeps the reason category only.
+   const reason=lastRejectReason||'desconhecido';
+   try{
+    const retryMessages=[...messages,{role:'assistant',content:String(text).slice(0,600)},{role:'user',content:`Sua resposta anterior foi rejeitada pela validação (${reason}). Reescreva respondendo à minha última mensagem obedecendo a todas as regras: somente produtos e preços exatos do catálogo, sem orientação médica, dose ou promessa de efeito, sem desconto, sem prometer entrega desligada e sem afirmar pedido confirmado. Se relatar sintoma, acolha, diga que não pode indicar medicamento e sugira o farmacêutico ou ATENDENTE.`}];
+    const retryText=await Promise.race([Promise.resolve().then(()=>ai.complete(retryMessages,{timeout:AI_TIMEOUT_MS,maxTokens:400})),new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(Object.assign(new Error('AI timeout'),{name:'TimeoutError'})),AI_TIMEOUT_MS);})]);
+    clean=validateAiText(retryText,products,state);
+    if(clean)auditSafe('retail_ai_retry_ok',`${c.id} ${reason}`);
+   }catch(e){auditSafe('retail_ai_failed',`${c.id} retry ${e?.name||'Error'}${e?.status?' '+e.status:''}`);}
+   if(!clean)auditSafe('retail_ai_rejected',`${c.id} ${lastRejectReason||reason}`);
+  }
   return clean;
  }
  // The single AI entry point. makeFallback builds the deterministic answer (it may set a pendingOffer
@@ -511,6 +524,8 @@ export function createRetailConversation(store,core,ai,options={}){
  }
  // 16. Out of context vs. a product we simply do not carry (with the closest alternative, when there is one).
  function unknownText(c,state,terms,products,n){
+  if(/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal|mal estar)\b/.test(n))
+   return 'Sinto muito que você esteja assim. Eu não posso indicar medicamento nem dose por aqui; o ideal é falar com o farmacêutico ou com a nossa equipe — é só enviar ATENDENTE. Se já souber o nome do produto que procura, me diga que eu verifico o preço e o estoque no catálogo.';
   if(OUT_OF_CONTEXT.test(n))
    return 'Aqui é uma drogaria: trabalhamos com medicamentos, vitaminas, higiene e cuidados pessoais, então isso eu não consigo vender por aqui. Quer algum produto da drogaria? É só me dizer qual.';
   const suggestion=products.find(p=>distinctiveWords(p).some(w=>terms.some(t=>t.length>=5&&(t.startsWith(w.slice(0,5))||w.startsWith(t.slice(0,5))))));

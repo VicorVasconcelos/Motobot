@@ -183,7 +183,7 @@ function BotsTab({detail,ctx}){
   }}/>});
   return <Panel title="Bots da empresa" detail="Provedor, modelo, regras e chaves de integração de cada bot são definidos só aqui. O cliente nunca recebe esses dados." action={<Button small onClick={()=>open()}><Plus size={15}/> Novo bot</Button>}>
     <div className="bot-list">{detail.bots.map(bot=>{const active=bot.keys.filter(k=>k.status==='active').length;return <article className="bot-card" key={bot.id} aria-label={'Bot '+bot.name}>
-      <header><Bot size={20}/><div><b>{bot.name}</b>{bot.is_primary&&<span className="demo-tag">Principal · responde no WhatsApp</span>}</div></header>
+      <header><Bot size={20}/><div><b>{bot.is_primary&&bot.name==='Assistente principal'?(detail.workshop.profile?.assistantName||'Lara'):bot.name}</b>{bot.is_primary&&<span className="demo-tag">Principal · responde no WhatsApp</span>}</div></header>
       <dl className="detail-list compact"><div><dt>Provedor</dt><dd>{PROVIDER_LABELS[bot.provider]||bot.provider}</dd></div><div><dt>Modelo</dt><dd>{bot.model||'—'}</dd></div><div><dt>IA</dt><dd>{bot.ai_enabled?'Ativada':'Desativada'}</dd></div><div><dt>Chave do provedor</dt><dd>{bot.is_primary?(bot.has_provider_key?'Cadastrada':'Não cadastrada'):'Só no bot principal'}</dd></div><div><dt>Chaves de integração</dt><dd>{active} {active===1?'ativa':'ativas'}</dd></div><div><dt>Criado</dt><dd>{stamp(bot.created_at)} por {bot.created_by}</dd></div></dl>
       <div className="row-actions"><Button small secondary onClick={()=>open(bot)}>Configurar</Button><Link className="button small" to={masterPath.keys(w.id,bot.id)} go={go}><KeyRound size={15}/> Chaves de integração</Link></div>
     </article>;})}</div>

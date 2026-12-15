@@ -80,7 +80,7 @@ const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function settingValues(settings){
   const business=settings.business||{};
   return {
-    name:settings.name??'',phone:settings.phone??'',address:settings.address??'',welcome:settings.welcome??'',
+    name:settings.name??'',phone:settings.phone??'',address:settings.address??'',welcome:(settings.profile?.segment==='drogaria'&&/assistente da oficina/i.test(settings.welcome||''))?`Olá! Sou a Lara, atendente virtual da ${settings.name||'drogaria'}. Como posso ajudar?`:(settings.welcome??''),
     hours:hoursForm(settings,{today:today()}),
     reminderHours:settings.reminderHours,followupDays:settings.followupDays,automations:!!settings.automations,
     stockCheckTimeoutMinutes:settings.stockCheckTimeoutMinutes??STOCK_TIMEOUT_DEFAULT,
@@ -148,7 +148,7 @@ export function SettingsForm({settings,segments,onSubmit}){
     <fieldset className="form-section"><legend>Segmento e assistente</legend>
       <div className="form-grid">
         <Field label="Segmento do negócio"><select value={v.segment} onChange={e=>set('segment',e.target.value)}>{segmentOptions.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
-        <Field label="Nome da assistente" hint="Usado nas conversas e nas instruções da IA. Vazio usa o nome padrão do segmento."><input value={v.assistantName} onChange={e=>set('assistantName',e.target.value)} maxLength={40} autoComplete="off"/></Field>
+        <Field label="Nome da assistente" hint="Usado nas conversas e nas instruções da IA. Vazio usa o nome padrão do segmento."><input placeholder={v.segment==='drogaria'?'Lara':''} value={v.assistantName} onChange={e=>set('assistantName',e.target.value)} maxLength={40} autoComplete="off"/></Field>
       </div>
       <Field label="Melhorias desejadas na implantação"><textarea rows={3} value={v.desiredImprovements} onChange={e=>set('desiredImprovements',e.target.value)} maxLength={3000}/></Field>
     </fieldset>

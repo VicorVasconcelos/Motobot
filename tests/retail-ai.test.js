@@ -84,15 +84,16 @@ test('IA inventando produto, preço, dose, entrega desligada ou promoção é co
   'Entregamos em casa rapidinho, é só pedir.',
   'Hoje tem desconto de 50% em tudo, aproveite!'
  ];
- const ai=mockAi((messages,opts,n)=>answers[n-1]);
+ const ai=mockAi((messages,opts,n)=>answers[Math.floor((n-1)/2)]);
  const bot=retail(f,ai);
  const questions=['quero paracetamol','tem ibuprofeno?','tô com dor de cabeça','vocês fazem delivery?','tem alguma novidade hoje?'];
  for(const [i,question] of questions.entries()){
   const answer=await bot.respond(conversation(f.store),question);
-  assert.match(answer.text,FALLBACK,question);
+  if(i===2)assert.match(answer.text,/Sinto muito que você esteja assim.*farmacêutico/s,'sintoma cai no acolhimento, não no não-encontrei');
+  else assert.match(answer.text,FALLBACK,question);
   assert.equal(answer.engine,'drogaria',question);
   assert.doesNotMatch(answer.text,/paracetamol|ibuprofeno|comprimidos|Entregamos|desconto de 50/i,question);
-  assert.equal(ai.calls.length,i+1,'a IA foi consultada e a resposta foi rejeitada: '+question);
+  assert.equal(ai.calls.length,(i+1)*2,'consulta + uma retentativa corretiva, ambas rejeitadas: '+question);
  }
  assert.equal(f.store.one("SELECT COUNT(*) n FROM audit WHERE action='retail_ai_rejected'").n,answers.length);
  assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);});
@@ -210,3 +211,18 @@ test('especificação não confirmada pelo nome cadastrado sempre gera ressalva;
   assert.match(answer.text,/Total dos produtos:/,question);
  }
  assert.equal(ai.calls.length,0);});
+
+test('resposta rejeitada ganha uma retentativa corretiva e a boa entra com engine da IA',async t=>{const f=fixture();t.after(()=>f.close());
+ const ai=mockAi((messages,opts,n)=>n===1?'Tome dipirona que cura a dor de cabeça.':'Sinto muito pela dor de cabeça. Não posso indicar medicamento; fale com o farmacêutico ou envie ATENDENTE. No catálogo temos Dipirona 500 mg — R$ 9,90.');
+ const answer=await retail(f,ai).respond(conversation(f.store),'tô com uma dor de cabeça forte, o que vocês têm aí pra isso?');
+ assert.equal(ai.calls.length,2,'uma consulta e uma retentativa');
+ assert.match(ai.calls[1].messages.at(-1).content,/rejeitada pela validação/);
+ assert.match(answer.text,/farmacêutico/);assert.doesNotMatch(answer.text,/cura a dor/);
+ assert.equal(answer.engine,'ia · claude-haiku-5-5');
+ assert.equal(f.store.one("SELECT COUNT(*) n FROM audit WHERE action='retail_ai_retry_ok'").n,1);});
+
+test('sem IA, sintoma recebe acolhimento determinístico, nunca o não-encontrei frio',async t=>{const f=fixture({aiEnabled:false});t.after(()=>f.close());
+ const answer=await retail(f,mockAi(()=>'não deveria ser chamada')).respond(conversation(f.store),'tô com uma dor de cabeça forte, o que vocês têm aí pra isso?');
+ assert.match(answer.text,/Sinto muito que você esteja assim/);
+ assert.match(answer.text,/não posso indicar medicamento nem dose/);
+ assert.doesNotMatch(answer.text,FALLBACK);assert.equal(answer.engine,'drogaria');});

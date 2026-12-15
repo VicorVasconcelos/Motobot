@@ -57,7 +57,7 @@ function ClosedDates({list,error,today,onChange}){
   // Enter here adds the date; it must not submit the form this editor sits in.
   const enter=e=>{if(e.key==='Enter'){e.preventDefault();if(!full)add();}};
   return <fieldset className="form-section hours-closed"><legend>Feriados e folgas</legend>
-    <p className="muted">Datas em que a oficina não abre, mesmo no dia da semana em que costuma funcionar. Até {MAX_CLOSED_DATES} datas.</p>
+    <p className="muted">Datas em que o negócio não abre, mesmo no dia da semana em que costuma funcionar. Até {MAX_CLOSED_DATES} datas.</p>
     <div className="closed-add">
       <Field label="Data"><input ref={dateRef} type="date" value={draft.date} disabled={full} onChange={e=>{setDraft({...draft,date:e.target.value});setProblem('');}} onKeyDown={enter}/></Field>
       <Field label="Motivo (opcional)"><input type="text" value={draft.reason} maxLength={MAX_REASON_LENGTH} disabled={full} autoComplete="off" placeholder="Ex.: Natal" onChange={e=>setDraft({...draft,reason:e.target.value})} onKeyDown={enter}/></Field>
