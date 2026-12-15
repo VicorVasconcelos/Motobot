@@ -352,7 +352,7 @@ test('página: abre sem login com catálogo inicial e CTA para o WhatsApp própr
     assert.ok(fs.existsSync(file),src);assert.equal(image.width,image.height);assert.ok(image.width>=128);
   }
   const widths=[...html.matchAll(/(\/w\/drogaria-nacional\/brand\/drogaria-nacional\/logo-drogaria-nacional-(\d+)\.png) (\d+)w/g)];
-  assert.deepEqual(widths.map(m=>m[3]),['128','256','420']);
+  assert.deepEqual(widths.map(m=>m[3]),['128','256','420','128','256','420'],'preload e hero com o mesmo srcset');
   for(const [, src, size, declaredWidth] of widths){assert.equal(png(path.join(ROOT,'public',src.replace('/w/'+SLUG,''))).width,Number(size));assert.equal(size,declaredWidth);}
   assert.match(html,/alt="Logo da Drogaria Nacional: círculo amarelo com o nome em verde"/);assert.match(html,/<img [^>]*alt=""/,'o logo do topo é decorativo (o nome já está ao lado)');
   const served=await fetch(world.base+srcs[0]);assert.equal(served.status,200);assert.match(served.headers.get('content-type'),/image\/png/);assert.deepEqual(Buffer.from(await served.arrayBuffer()),fs.readFileSync(path.join(ROOT,'public',srcs[0].replace('/w/'+SLUG,''))));
@@ -383,7 +383,8 @@ test('página: sem formulário nem conteúdo de oficina; produtos e preços vêm
   const world=await boot(t);
   seed(world);
   const html=await (await page(world)).text(),text=readable(html);
-  for(const forbidden of ['form','input','textarea','select','button','script','iframe','object','embed','video','audio','link'])assert.ok(!tags(html).includes(forbidden),'<'+forbidden+'> não pode existir');
+  for(const forbidden of ['form','input','textarea','select','button','script','iframe','object','embed','video','audio'])assert.ok(!tags(html).includes(forbidden),'<'+forbidden+'> não pode existir');
+  for(const link of html.match(/<link\b[^>]*>/g)||[])assert.match(link,/^<link rel="preload" as="image" href="\/(?:w\/[a-z0-9-]+\/)?brand\//,'link só preload da logo, mesma origem: '+link);
   assert.doesNotMatch(html,/\son[a-z]+=|javascript:|<script|style="/i,'sem manipuladores de evento nem estilo em linha');
   assert.doesNotMatch(html,/moto|oficina|agend/i,'vocabulário de oficina na página');
   assert.match(text,/Produtos Dipirona 500 mg R\$ 9,90 · 20 disponíveis/,'preço e estoque conferidos pelo catálogo');

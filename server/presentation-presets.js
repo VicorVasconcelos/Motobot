@@ -17,7 +17,7 @@ const copy=(storeName='Drogaria Nacional')=>({
     cta:{label:'Peça pelo WhatsApp',url:KODEX_CONTACT.whatsappUrl}
   },
   steps:[
-    {title:'Peça pelo WhatsApp',text:'Escreva o que você precisa, a qualquer hora, e a Lara responde na hora.'},
+    {title:'Peça pelo WhatsApp',text:'Escreva o que você precisa e a Lara responde na hora.'},
     {title:'A Lara confirma produto, preço e estoque',text:'A resposta usa o catálogo da loja e mostra os valores e as unidades disponíveis.'},
     {title:'Escolha entrega ou retirada',text:'Confirme o pedido e receba um código para acompanhar a separação e a entrega ou retirada.'}
   ],

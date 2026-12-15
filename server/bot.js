@@ -14,7 +14,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   const serviceFlow=createServiceFlow(store,core);
   const registration=createRegistration(store,core,ai,growth);
   const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy,{marketingPrompt:c=>registration.marketingPrompt(c),handoffNote:()=>hours.handoff()});
-  const retail=createRetailConversation(store,core);
+  const retail=createRetailConversation(store,core,ai);
   const menuBody='1 · 🔧 Manutenção ou revisão\n2 · 📝 Orçamento de serviços\n3 · 🏍️ Informações sobre sua moto\n4 · 📅 Agendamento de atendimento\n5 · 🧼 Lavagem\n6 · 💬 Outras dúvidas';
   const command=text=>normalize(String(text).replace(/\p{Cf}/gu,'')).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
   const isGreeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
@@ -61,8 +61,9 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     const c=core.required('conversations',conversationId),firstResponse=!one("SELECT id FROM messages WHERE conversation_id=? AND direction='out' AND COALESCE(engine,'') NOT IN ('equipe','privacidade') LIMIT 1",c.id);
     if(store.publicSettings().profile.segment==='drogaria'){
       if(c.human)return null;
-      const answer=retail.respond(c,text);
-      return firstResponse?{...answer,text:`Olá! Sou a Lara, atendente virtual da ${store.settings().name}. ${answer.text}`} : answer;
+      const answer=await retail.respond(c,text);
+      // A returning customer already hears the presentation from retail itself; never say it twice.
+      return firstResponse&&!/sou a lara, atendente virtual/i.test(answer.text)?{...answer,text:`Olá! Sou a Lara, atendente virtual da ${store.settings().name}. ${answer.text}`} : answer;
     }
     const answer=asResponse(await handle(conversationId,text));
     if(!answer?.text)return answer;

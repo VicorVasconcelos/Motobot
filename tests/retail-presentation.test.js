@@ -28,7 +28,7 @@ const OFICINA_PAGE={
 const OFICINA_INPUT={settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000},{name:'Avaliação',duration:30,price:0}]};
 const DROGARIA_SETTINGS=(presentation,extra={})=>({name:'Drogaria Nacional',phone:'5511999990000',profile:{segment:'drogaria',assistantName:'Lara'},business:{segment:'drogaria'},presentation,...extra});
 const style=html=>/<style>([\s\S]*?)<\/style>/.exec(html)[1];
-const ALLOWED_TAGS=new Set(['html','head','meta','title','style','body','a','header','main','section','footer','h1','h2','h3','p','ul','ol','li','img','span','nav','div','strong']);
+const ALLOWED_TAGS=new Set(['html','head','meta','title','style','link','body','a','header','main','section','footer','h1','h2','h3','p','ul','ol','li','img','span','nav','div','strong']);
 const tags=html=>[...new Set([...html.matchAll(/<([a-z][a-z0-9]*)/gi)].map(m=>m[1].toLowerCase()))];
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -313,7 +313,7 @@ const NACIONAL=()=>DROGARIA_SETTINGS(good());
 const render=(settings=NACIONAL(),extra={})=>renderRetailPresentation({settings,...extra});
 
 test('página: mostra nome em texto, logo, headline, CTA, passos, benefícios, segurança e rodapé da drogaria, sem oferta nem contato da KodeX',()=>{
-  const c=good(),html=render();
+  const c=good(),html=render(DROGARIA_SETTINGS(c,{retail:{delivery:{enabled:true}}}));
   assert.match(html,/^<!doctype html><html lang="pt-BR">/);
   assert.match(html,/<title>[^<]*Drogaria Nacional[^<]*<\/title>/);assert.match(html,/<meta name="description" content="[^"]{20,}"/);
   assert.match(html,/<meta name="viewport" content="width=device-width,initial-scale=1">/);
@@ -366,7 +366,8 @@ test('página: logo com alt, width/height explícitos 1:1, 128 px no cabeçalho 
 test('página: sem formulário, sem script, sem coleta de dado pessoal, sem depoimentos e sem vocabulário de oficina',()=>{
   for(const id of PRESET_IDS){
     const html=render(DROGARIA_SETTINGS(presetContent(id,{name:'Drogaria Exemplo'})));
-    assert.doesNotMatch(html,/<(script|form|input|textarea|select|button|iframe|object|embed|link|base)\b/i,id);
+    assert.doesNotMatch(html,/<(script|form|input|textarea|select|button|iframe|object|embed|base)\b/i,id);
+    for(const link of html.match(/<link\b[^>]*>/g)||[])assert.match(link,/^<link rel="preload" as="image" href="\/(?:w\/[a-z0-9-]+\/)?brand\//,id+': link só preload da logo, mesma origem: '+link);
     assert.doesNotMatch(html,/\son[a-z]+=|javascript:|data:/i,id);
     assert.doesNotMatch(html,/depoiment|avalia[çc]ões|estrelas|★/i,id);
     assert.doesNotMatch(html,/moto|oficina|agend|placa|mec[âa]nic|bancada|[óo]leo|ve[ií]culo/i,id+': vocabulário de oficina na página da drogaria');
@@ -391,10 +392,14 @@ test('página: mudar a configuração muda a página (nome, headline, cores, CTA
   assert.equal(render(),before,'mesma configuração, mesma página (determinística)');
 });
 
-test('página: sem telefone comercial não inventa um destino de WhatsApp',()=>{
-  const html=render(DROGARIA_SETTINGS(good(),{phone:''}));
+test('página: sem telefone comercial não inventa um destino de WhatsApp nem promete o canal',()=>{
+  const html=render(DROGARIA_SETTINGS(good(),{phone:'',opening:480,closing:1080,workingDays:[1,2,3,4,5,6],retail:{delivery:{enabled:false}}}));
   assert.doesNotMatch(html,/<a class="btn" href="https:\/\/wa\.me\//);
   assert.doesNotMatch(html,/<a class="btn"[^>]*>Peça pelo WhatsApp/);
+  assert.doesNotMatch(html,/WhatsApp|a qualquer hora|Receba em casa|Entrega ou retirada|Escolha entrega/,'sem número e sem entrega, nenhum texto promete os dois');
+  assert.match(html,/Conheça os produtos da Drogaria Nacional/);
+  assert.match(html,/Segunda-feira a sábado, das 08:00 às 18:00/,'o horário real aparece');
+  assert.match(html,/Retire na loja/,'a retirada, que existe, continua');
 });
 
 test('página: links legais seguem o mesmo mecanismo da oficina (flag desligada = nada; ligada = rodapé com a lista)',()=>{
@@ -712,6 +717,8 @@ test('página da loja: CTA de WhatsApp no topo e fixo no mobile, endereço, hor�
   assert.ok(html.includes('QNM 01, Conjunto A, Ceilândia Norte'),'endereço configurado');
   assert.ok(html.includes('Segunda-feira a sábado, das 07:00 às 22:00'),'horários formatados');
   assert.ok(html.includes('Entregamos em Ceilândia Norte, Ceilândia Sul.'),'área de entrega configurada');
+  assert.ok(html.includes('Escolha entrega ou retirada')&&html.includes('Receba em casa, nas áreas atendidas, ou retire na loja.'),'com entrega ativada, a promessa de entrega aparece');
+  assert.doesNotMatch(html,/a qualquer hora/,'seg–sáb 07:00–22:00 não é "a qualquer hora"');
   assert.match(html,/<ul class="cards"><li><h3>Dipirona 500 mg<\/h3><p><strong class="price">R\$\s9,90<\/strong> · 20 disponíveis<\/p><p>Medicamentos<\/p><\/li><\/ul>/,'produto em card com preço');
   assert.ok(!html.includes('Produto inativo'));
   assert.doesNotMatch(html,/Contato da KodeX|2 meses grátis|Proposta comercial da KodeX|kodexsoftwarehouse/);
@@ -721,5 +728,6 @@ test('página da loja: CTA de WhatsApp no topo e fixo no mobile, endereço, hor�
   const bare=render(DROGARIA_SETTINGS(good(),{phone:''}));
   assert.doesNotMatch(bare,/Endereço|Horário de funcionamento|Entregamos em|A loja/);
   const disabled=render(DROGARIA_SETTINGS(good(),{retail:{delivery:{enabled:false,areas:[{name:'Ceilândia Norte',fee:600}]}}}));
-  assert.doesNotMatch(disabled,/Entregamos em/,'entrega desligada não promete área');
+  assert.doesNotMatch(disabled,/Entregamos em|Receba em casa|Entrega ou retirada|Escolha entrega/,'entrega desligada não promete área nem entrega');
+  assert.match(disabled,/Retire na loja/,'com entrega desligada, o passo vira retirada');
 });

@@ -56,7 +56,7 @@ export function createAi(store,fetcher=fetch){
     if(provider==='google')return (response.models||[]).filter(model=>model.supportedGenerationMethods?.includes('generateContent')).map(model=>String(model.name||'').replace(/^models\//,'')).filter(Boolean).sort();
     return (response.data||[]).map(model=>model.id).filter(id=>typeof id==='string'&&!isNonChatModel(id)).sort();
   }
-  async function complete(messages,{apiKey,model,provider,structured=false}={}){
+  async function complete(messages,{apiKey,model,provider,structured=false,timeout,maxTokens=1400}={}){
     const settings=store.settings();provider=getProvider(provider||settings.aiProvider);
     const key=getApiKey(provider,apiKey,settings),chosen=model||settings.aiModel;
     if(!chosen)throw Error(`Selecione um modelo da API ${providerName(provider)}.`);
@@ -64,26 +64,26 @@ export function createAi(store,fetcher=fetch){
     const system=messages.filter(message=>message.role==='system').map(message=>message.content).join('\n\n');
     const history=messages.filter(message=>message.role!=='system');let response,content,finishReason;
     if(providers[provider].format==='openai'){
-      const body={model:chosen,messages,temperature:0.2,max_tokens:1400};
+      const body={model:chosen,messages,temperature:0.2,max_tokens:maxTokens};
       if(structured)body.response_format={type:'json_object'};
       if(provider==='nvidia'&&/nemotron-(?:3(?:\.5)?|nano-3)-/.test(chosen))body.chat_template_kwargs={enable_thinking:false};
-      response=await request(provider,'/chat/completions',{apiKey:key,body});
+      response=await request(provider,'/chat/completions',{apiKey:key,body,timeout});
       finishReason=response.choices?.[0]?.finish_reason;
       content=response.choices?.[0]?.message?.content;
     }else if(provider==='anthropic'){
       const anthropicModel=chosen.replace(/^anthropic\//,'');
-      const body={model:anthropicModel,messages:history.map(message=>({role:message.role,content:message.content})),max_tokens:1400};
+      const body={model:anthropicModel,messages:history.map(message=>({role:message.role,content:message.content})),max_tokens:maxTokens};
       if(system)body.system=system+(structured?'\n\nRetorne somente JSON válido, sem markdown nem texto adicional.':'');
-      response=await request(provider,'/messages',{apiKey:key,body});
+      response=await request(provider,'/messages',{apiKey:key,body,timeout});
       finishReason=response.stop_reason;
       content=(response.content||[]).filter(block=>block.type==='text').map(block=>block.text).join('\n');
     }else{
       const contents=history.map(message=>({role:message.role==='assistant'?'model':'user',parts:[{text:message.content}]}));
-      const generationConfig={temperature:0.2,maxOutputTokens:1400};
+      const generationConfig={temperature:0.2,maxOutputTokens:maxTokens};
       if(structured)generationConfig.responseMimeType='application/json';
       const body={contents,generationConfig};
       if(system)body.systemInstruction={parts:[{text:system}]};
-      response=await request(provider,`/models/${encodeURIComponent(chosen.replace(/^models\//,''))}:generateContent`,{apiKey:key,body});
+      response=await request(provider,`/models/${encodeURIComponent(chosen.replace(/^models\//,''))}:generateContent`,{apiKey:key,body,timeout});
       finishReason=response.candidates?.[0]?.finishReason;
       content=(response.candidates?.[0]?.content?.parts||[]).map(part=>part.text||'').join('\n');
     }

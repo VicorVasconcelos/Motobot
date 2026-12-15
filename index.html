@@ -1,12 +1,17 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><meta name="theme-color" content="#1E2226"/><script src="/theme-init.js"></script><meta name="description" content="Painel de atendimento e gestão da sua empresa."/><link rel="icon" href="/favicon.ico" sizes="any"/><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"/><link rel="apple-touch-icon" href="/apple-touch-icon.png"/><title>Painel</title><style>
-#boot-splash{min-height:100dvh;display:grid;place-items:center;background:var(--boot-bg,#171C21);color:#F4F6F8;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-#boot-splash .boot-card{display:grid;justify-items:center;gap:14px;padding:32px 24px;text-align:center;border-top:6px solid var(--boot-accent,transparent)}
+/* Same surface, card and words as the React LoadingScreen that replaces it,
+   so the logo does not flicker once on reload. */
+#boot-splash{min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;background:#1E2226;color:#F2F4F7;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#boot-splash .boot-card{display:grid;justify-items:center;gap:14px;width:min(450px,100%);box-sizing:border-box;padding:36px;text-align:center;background:#262B30;border:1px solid #343A40;border-top:6px solid var(--boot-accent,transparent);border-radius:16px}
+html[data-theme="light"] #boot-splash{background:#F3F5F7;color:#14181C}
+html[data-theme="light"] #boot-splash .boot-card{background:#FFFFFF;border-color:#DDE2E8;border-top-color:var(--boot-accent,transparent)}
 #boot-splash img{width:160px;height:160px;object-fit:contain}
-#boot-splash .boot-name{font-size:22px;font-weight:750;letter-spacing:-.01em}
+#boot-splash .boot-name{font-size:19px;font-weight:650;letter-spacing:-.01em}
 #boot-splash .boot-wait{font-size:13px;opacity:.75}
 #boot-splash .boot-bar{width:160px;height:4px;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden}
 #boot-splash .boot-bar i{display:block;width:40%;height:100%;border-radius:2px;background:var(--boot-accent,#F4F6F8);animation:boot-slide 1.1s ease-in-out infinite alternate}
 @keyframes boot-slide{from{transform:translateX(-60%)}to{transform:translateX(210%)}}
+html[data-theme="light"] #boot-splash .boot-bar{background:rgba(20,24,28,.14)}
 @media(prefers-reduced-motion:reduce){#boot-splash .boot-bar i{animation:none;width:100%}}
 </style><script>
 // First paint with the tenant's own identity: the last session cached the
@@ -25,19 +30,18 @@
   if(name)document.title=name+' · Painel';
   if(logo){
     var icon=document.querySelector('link[rel="icon"]');if(icon)icon.href=logo;
-    var preload=document.createElement('link');preload.rel='preload';preload.as='image';preload.href=logo;document.head.appendChild(preload);
+    var preload=document.createElement('link');preload.rel='preload';preload.as='image';preload.href=logo;preload.fetchPriority='high';document.head.appendChild(preload);
   }
   if(primary){var meta=document.querySelector('meta[name="theme-color"]');if(meta)meta.setAttribute('content',primary);}
   window.__bootBrand={name:name,logo:logo,primary:primary,accent:accent};
 })();
-</script></head><body style="margin:0"><div id="root"><div id="boot-splash" role="status" aria-label="Carregando o painel"><div class="boot-card"><span class="boot-name"></span><span class="boot-wait">Carregando…</span><span class="boot-bar" aria-hidden="true"><i></i></span></div></div></div><script>
+</script></head><body style="margin:0"><div id="root"><div id="boot-splash" role="status" aria-label="Carregando o painel"><div class="boot-card"><span class="boot-name"></span><span class="boot-wait">Estamos organizando os dados da sua operação.</span><span class="boot-bar" aria-hidden="true"><i></i></span></div></div></div><script>
 (function(){
   var brand=window.__bootBrand||{},splash=document.getElementById('boot-splash');
   if(!splash)return;
-  if(brand.primary)splash.style.setProperty('--boot-bg',brand.primary);
   if(brand.accent)splash.style.setProperty('--boot-accent',brand.accent);
   var card=splash.querySelector('.boot-card'),nameEl=splash.querySelector('.boot-name');
-  if(brand.logo){var img=document.createElement('img');img.src=brand.logo;img.alt=brand.name?'Logo da '+brand.name:'';img.width=160;img.height=160;card.insertBefore(img,nameEl);}
-  if(brand.name)nameEl.textContent=brand.name;else nameEl.remove();
+  if(brand.logo){var img=document.createElement('img');img.src=brand.logo;img.alt=brand.name?'Logo da '+brand.name:'';img.width=160;img.height=160;img.fetchPriority='high';img.decoding='sync';card.insertBefore(img,nameEl);}
+  if(brand.name)nameEl.textContent='Preparando '+brand.name;else nameEl.remove();
 })();
 </script><script type="module" src="/src/main.jsx"></script></body></html>

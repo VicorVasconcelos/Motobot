@@ -406,7 +406,7 @@ test('simulador drogaria reusa o oficial e identidade sem resíduo de oficina no
   const index=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
   assert.ok(main.includes("page==='inbox'&&<InboxPage"),'drogaria usa o mesmo InboxPage da oficina');
   assert.ok(!main.includes('RetailInbox'),'simulador simplificado fora de uso');
-  assert.ok(inbox.includes('Fluxo aprovado · Lara e equipe')&&inbox.includes('Pedido → separação → entrega ou retirada'));
+  assert.ok(!inbox.includes('Fluxo aprovado')&&!inbox.includes('retail-flow-block'),'sem banner interno no Atendimento do cliente');
   assert.ok(inbox.includes('Pedidos recentes')&&inbox.includes("retail?'Lara':'MotoBot'"));
   assert.ok(shell.includes('ShoppingBag')&&shell.includes('Pill'),'ícones de pedido/produto no segmento drogaria');
   assert.ok(!index.includes('Oficina conectada')&&components.includes('loading-logo'),'aba e carregamento sem marca de oficina');

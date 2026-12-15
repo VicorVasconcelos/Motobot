@@ -207,3 +207,62 @@ test('the application validation still protects tables created before the CHECK 
   assert.equal(store.all("SELECT id FROM bots WHERE name IN('Bot falso','Bot')").length,0);
   assert.equal(bots.create('w1',{name:'Bot válido',provider:'nvidia'},'u').name,'Bot válido');
 });
+
+test('the master list shows the real segment and only the presence of the provider key',async t=>{
+  const {platform,base}=await boot(t),master=await masterSession(platform,base);
+  const plan=platform.plans.create({name:'Essencial',monthly:9900,setup_fee:0,trial_days:0,modules:['inbox','ai']});
+  const drogaria=newCompany(platform,'Drogaria Teste',plan,{segment:'drogaria'});
+  const oficina=newCompany(platform,'Oficina Teste',plan,{segment:'oficina'});
+  // A company configured before the workshops copy was kept in sync: the row says oficina, the company is a drogaria.
+  platform.masterStore.run("UPDATE workshops SET segment='oficina' WHERE id=?",drogaria.id);
+
+  const state=await (await master('/state')).json();
+  const label=id=>state.segments.find(s=>s.id===id)?.label;
+  const listed=id=>state.workshops.find(w=>w.id===id);
+  assert.equal(listed(drogaria.id).segment,'drogaria','a lista mostra o segmento real da empresa');
+  assert.equal(label(listed(drogaria.id).segment),'Drogaria');
+  assert.equal(listed(oficina.id).segment,'oficina','empresa oficina continua oficina');
+  assert.equal(label(listed(oficina.id).segment),'Oficina de veículos');
+  assert.equal(platform.masterStore.one('SELECT segment FROM workshops WHERE id=?',drogaria.id).segment,'drogaria','a cópia da lista é reparada');
+
+  const detail=await (await master('/workshops/'+drogaria.id)).json();
+  assert.equal(detail.workshop.segment,'drogaria');
+  const bot=detail.bots[0];
+  assert.equal(bot.is_primary,true);
+  assert.equal(bot.has_provider_key,false,'sem chave salva, a presença é false');
+
+  const saved=await master(`/workshops/${drogaria.id}/bots/${bot.id}`,'PATCH',{provider:'anthropic',model:'claude-teste',provider_key:'chave-de-teste-123456'});
+  assert.equal(saved.status,200);
+  const savedText=await saved.text();
+  assert.equal(JSON.parse(savedText).has_provider_key,true);
+  assert.ok(!savedText.includes('chave-de-teste-123456'),'só a presença sai do servidor, nunca o valor');
+
+  const after=await (await master('/workshops/'+drogaria.id)).text();
+  assert.equal(JSON.parse(after).bots[0].has_provider_key,true,'a lista de bots indica a chave cadastrada');
+  assert.ok(!after.includes('chave-de-teste-123456'));
+  const botsOnly=await (await master(`/workshops/${drogaria.id}/bots`)).json();
+  assert.equal(botsOnly.bots[0].has_provider_key,true);
+
+  const second=await (await master(`/workshops/${drogaria.id}/bots`,'POST',{name:'Bot reserva',provider:'anthropic'})).json();
+  assert.equal(second.has_provider_key,false,'só o bot principal usa a chave do provedor');
+
+  // An explicit segment edit reaches the company's own settings; a partial edit never overwrites the configured one.
+  platform.update(oficina.id,{segment:'drogaria'});
+  assert.equal(platform.getRuntime(oficina.id).store.settings().business.segment,'drogaria');
+  platform.masterStore.run("UPDATE workshops SET segment='oficina' WHERE id=?",oficina.id);
+  platform.update(oficina.id,{name:'Oficina Renomeada'});
+  assert.equal(platform.getRuntime(oficina.id).store.settings().business.segment,'drogaria','edição parcial não volta o segmento');
+});
+
+test('the master panel labels integration keys apart from the provider key',()=>{
+  const company=fs.readFileSync(path.resolve('src/MasterCompany.jsx'),'utf8');
+  const master=fs.readFileSync(path.resolve('src/Master.jsx'),'utf8');
+  for(const source of [company,master])assert.ok(!source.includes('Chaves de API'),'nada de "Chaves de API" ambíguo no Painel mestre');
+  assert.ok(company.includes('<dt>Chaves de integração</dt>'));
+  assert.ok(company.includes('<dt>Chave do provedor</dt>'));
+  assert.ok(company.includes("bot.has_provider_key?'Cadastrada':'Não cadastrada'"));
+  assert.ok(company.includes('Chave já cadastrada — deixe vazio para manter'),'o campo vazio diz que já existe uma chave salva');
+  assert.ok(company.includes('Já existe uma chave cadastrada. Deixe vazio para manter a atual'));
+  assert.ok(company.includes('Nenhuma chave cadastrada ainda'));
+  assert.ok(master.includes("keys:['Chaves de integração'"));
+});

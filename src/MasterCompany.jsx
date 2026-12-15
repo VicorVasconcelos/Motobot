@@ -163,7 +163,7 @@ function BotForm({bot,workshopId,onSubmit}){
     {key:'provider',label:'Provedor de IA',options:Object.entries(PROVIDER_LABELS).map(([v,l])=>Option(v,l))},
     {key:'model',label:'Modelo',required:false,hint:'Use um modelo de conversa. Classificadores e embeddings são recusados.'},
     ...(bot?[
-      {key:'provider_key',label:'Chave do provedor',type:'password',required:false,autoComplete:'off',hint:bot.is_primary?'Deixe vazio para manter a atual. Ela é guardada criptografada e nunca é exibida.':'Só o bot principal usa a chave no atendimento.'},
+      {key:'provider_key',label:'Chave do provedor',type:'password',required:false,autoComplete:'off',placeholder:bot.is_primary?(bot.has_provider_key?'Chave já cadastrada — deixe vazio para manter':'Cole a chave do provedor'):undefined,hint:!bot.is_primary?'Só o bot principal usa a chave no atendimento.':bot.has_provider_key?'Já existe uma chave cadastrada. Deixe vazio para manter a atual; preencha só para trocar. Ela é guardada criptografada e nunca é exibida.':'Nenhuma chave cadastrada ainda. Ela é guardada criptografada e nunca é exibida.'},
       {key:'personality',label:'Regras e personalidade da assistente',type:'textarea',required:false},
       {key:'ai_enabled',label:'IA ativada',type:'checkbox'},
       {key:'auto_reply',label:'Resposta automática ligada',type:'checkbox'}
@@ -181,11 +181,11 @@ function BotsTab({detail,ctx}){
     const {provider_key,...rest}=v;
     return act(()=>api(`/workshops/${seg(w.id)}/bots/${seg(bot.id)}`,provider_key?{...rest,provider_key}:rest,'PATCH'),'Bot atualizado');
   }}/>});
-  return <Panel title="Bots da empresa" detail="Provedor, modelo, regras e chaves de API de cada bot são definidos só aqui. O cliente nunca recebe esses dados." action={<Button small onClick={()=>open()}><Plus size={15}/> Novo bot</Button>}>
+  return <Panel title="Bots da empresa" detail="Provedor, modelo, regras e chaves de integração de cada bot são definidos só aqui. O cliente nunca recebe esses dados." action={<Button small onClick={()=>open()}><Plus size={15}/> Novo bot</Button>}>
     <div className="bot-list">{detail.bots.map(bot=>{const active=bot.keys.filter(k=>k.status==='active').length;return <article className="bot-card" key={bot.id} aria-label={'Bot '+bot.name}>
       <header><Bot size={20}/><div><b>{bot.name}</b>{bot.is_primary&&<span className="demo-tag">Principal · responde no WhatsApp</span>}</div></header>
-      <dl className="detail-list compact"><div><dt>Provedor</dt><dd>{PROVIDER_LABELS[bot.provider]||bot.provider}</dd></div><div><dt>Modelo</dt><dd>{bot.model||'—'}</dd></div><div><dt>IA</dt><dd>{bot.ai_enabled?'Ativada':'Desativada'}</dd></div><div><dt>Chaves de API</dt><dd>{active} {active===1?'ativa':'ativas'}</dd></div><div><dt>Criado</dt><dd>{stamp(bot.created_at)} por {bot.created_by}</dd></div></dl>
-      <div className="row-actions"><Button small secondary onClick={()=>open(bot)}>Configurar</Button><Link className="button small" to={masterPath.keys(w.id,bot.id)} go={go}><KeyRound size={15}/> Chaves de API</Link></div>
+      <dl className="detail-list compact"><div><dt>Provedor</dt><dd>{PROVIDER_LABELS[bot.provider]||bot.provider}</dd></div><div><dt>Modelo</dt><dd>{bot.model||'—'}</dd></div><div><dt>IA</dt><dd>{bot.ai_enabled?'Ativada':'Desativada'}</dd></div><div><dt>Chave do provedor</dt><dd>{bot.is_primary?(bot.has_provider_key?'Cadastrada':'Não cadastrada'):'Só no bot principal'}</dd></div><div><dt>Chaves de integração</dt><dd>{active} {active===1?'ativa':'ativas'}</dd></div><div><dt>Criado</dt><dd>{stamp(bot.created_at)} por {bot.created_by}</dd></div></dl>
+      <div className="row-actions"><Button small secondary onClick={()=>open(bot)}>Configurar</Button><Link className="button small" to={masterPath.keys(w.id,bot.id)} go={go}><KeyRound size={15}/> Chaves de integração</Link></div>
     </article>;})}</div>
   </Panel>;
 }
@@ -205,7 +205,7 @@ export function KeysPage({id,botId,ctx}){
   return <>
     <Banner error={error} retry={reload}/>
     <p><Link to={masterPath.bots(id)} go={go}>← Bots de {detail.workshop.name}</Link></p>
-    <Panel title={`Chaves de API · ${bot.name}`} detail="A chave completa aparece uma única vez, ao ser criada. Depois só o prefixo e os últimos caracteres." action={<div className="row-actions"><Button small onClick={()=>issue(false).catch(()=>{})}><Plus size={15}/> Gerar nova chave</Button><Button small secondary onClick={askRotate}><RefreshCw size={15}/> Rotacionar</Button></div>}>
+    <Panel title={`Chaves de integração · ${bot.name}`} detail="Chaves para integrações autenticarem neste bot — não é a chave do provedor de IA. A chave completa aparece uma única vez, ao ser criada. Depois só o prefixo e os últimos caracteres." action={<div className="row-actions"><Button small onClick={()=>issue(false).catch(()=>{})}><Plus size={15}/> Gerar nova chave</Button><Button small secondary onClick={askRotate}><RefreshCw size={15}/> Rotacionar</Button></div>}>
       {bot.keys.length?<Table rows={bot.keys} columns={[["Chave",k=><code className="mono">{k.masked}</code>],["Situação",k=><Badge value={k.status==='active'?'active':'failed'}>{k.status==='active'?'Ativa':'Revogada'}</Badge>],["Criada",k=><>{stamp(k.created_at)}<small>por {k.created_by}</small></>],["Último uso",k=>k.last_used_at?stamp(k.last_used_at):'Nunca usada'],["Ações",k=>k.status==='active'&&<Button small secondary onClick={()=>askRevoke(k)}>Revogar</Button>]]}/>:<Empty title="Nenhuma chave gerada">Gere uma chave para este bot autenticar integrações.</Empty>}
       <p className="muted">Uso: <code className="mono">GET {location.origin}/bot-api/{detail.workshop.slug}/{bot.id}/status</code> com o cabeçalho <code className="mono">Authorization: Bearer &lt;chave&gt;</code>.</p>
     </Panel>

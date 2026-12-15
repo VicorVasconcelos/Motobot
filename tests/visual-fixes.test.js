@@ -112,6 +112,8 @@ test('página pública: configuração antiga de proposta vira página da loja',
   assert.doesNotMatch(html, /Quantos pedidos|implanta[çc][ãa]o|atendente virtual da sua|Demonstra[çc][ãa]o preparada|preparada pela KodeX|estoque m[íi]nimo|registradas no painel/i);
   assert.match(html, /<h1[^>]*>[^<]*pedido pelo WhatsApp<\/h1>/);
   assert.match(html, /Por que pedir pelo WhatsApp/);
+  assert.doesNotMatch(html, /Receba em casa|Entrega ou retirada|Escolha entrega|a qualquer hora/, 'entrega desligada e sem horário 24h: nenhuma dessas promessas');
+  assert.match(html, /Retire na loja/, 'retirada, que é o que a loja oferece, continua na página');
   assert.match(html, /Rua A, 100/, 'endereço cadastrado aparece');
   assert.match(html, /Tecnologia KodeX/, 'crédito discreto');
   assert.match(html, /R\$ 9,90/, 'preço com espaço');
@@ -121,6 +123,8 @@ test('página pública: configuração antiga de proposta vira página da loja',
   assert.ok(html.includes('class="btn cta-fixed"'), 'CTA fixo mobile com telefone');
   const semTelefone = renderRetailPresentation({settings: settings(presetContent('drogaria-nacional'), {phone: '', address: ''})});
   assert.doesNotMatch(semTelefone, /wa\.me|class="btn cta-fixed"|class="btn top-cta"/, 'sem telefone o CTA some sem quebrar o layout');
+  assert.doesNotMatch(semTelefone, /WhatsApp|a qualquer hora|Receba em casa|Entrega ou retirada/, 'sem telefone, nenhum texto manda pedir pelo WhatsApp');
+  assert.match(semTelefone, /Conheça os produtos da Drogaria Nacional/);
   assert.doesNotMatch(semTelefone, /Endereço/, 'sem endereço cadastrado, sem bloco de endereço');
 });
 
@@ -164,4 +168,55 @@ test('Empresa mostra a cor azul e Operação tem painéis de resumo', () => {
   for (const panel of ['Pedidos hoje', 'Atendimento', 'Estoque', 'retail-overview-grid']) {
     assert.ok(retail.includes(panel), panel);
   }
+});
+
+// Menores 1, 4, 5, 6, 7 (14/12) — página pública conforme a configuração,
+// carregamento sem piscar, horários dentro do card, código sem quebra e
+// menu com destaque só na tela atual.
+test('página pública: promessa só com a configuração correspondente (entrega, telefone, horário)', () => {
+  const old = presetContent('drogaria-nacional');
+  // Configuração antiga gravada no tenant, com as promessas de antes.
+  old.steps[0] = {title: 'Peça pelo WhatsApp', text: 'Escreva o que você precisa, a qualquer hora, e a Lara responde na hora.'};
+  const hours = {opening: 480, closing: 1080, workingDays: [1, 2, 3, 4, 5, 6]};
+  // Produção: sem telefone, entrega desligada, seg–sáb 08:00–18:00.
+  const prod = renderRetailPresentation({settings: settings(old, {...hours, phone: '', retail: {delivery: {enabled: false}, pickup: {enabled: true}}})});
+  assert.doesNotMatch(prod, /WhatsApp|wa\.me|a qualquer hora|Receba em casa|Entrega ou retirada|Escolha entrega/);
+  assert.match(prod, /Segunda-feira a sábado, das 08:00 às 18:00/, 'horário real na página');
+  assert.match(prod, /Retire na loja/);
+  assert.match(prod, /rel="preload" as="image"[^>]*fetchpriority="high"/, 'logo do hero com preload');
+  assert.match(prod, /counter\(step\)/, 'número do passo com espaço reservado, sem colar no título');
+  // Com telefone e entrega desligada: CTA existe, entrega não é prometida e
+  // o "a qualquer hora" vira o horário real.
+  const phone = renderRetailPresentation({settings: settings(old, {...hours, retail: {delivery: {enabled: false}}})});
+  assert.match(phone, /class="btn top-cta" href="https:\/\/wa\.me\/5561999990000/);
+  assert.doesNotMatch(phone, /Receba em casa|Entrega ou retirada|Escolha entrega|a qualquer hora/);
+  assert.match(phone, /Horário de atendimento: segunda-feira a sábado, das 08:00 às 18:00/);
+  assert.match(phone, /Retire na loja/);
+  // Com entrega ativada e telefone: as promessas de entrega voltam.
+  const delivery = renderRetailPresentation({settings: settings(old, {...hours, retail: {delivery: {enabled: true, areas: [{name: 'Ceilândia'}], fee: {amount: 600, example: false}}}})});
+  assert.match(delivery, /Escolha entrega ou retirada/);
+  assert.match(delivery, /Receba em casa, nas áreas atendidas, ou retire na loja/);
+  assert.match(delivery, /Entregamos em Ceilândia/);
+  assert.doesNotMatch(delivery, /a qualquer hora/, 'horário seg–sáb não é "a qualquer hora" nem com entrega');
+  // "A qualquer hora" só numa loja realmente 24/7.
+  const always = renderRetailPresentation({settings: settings(old, {opening: 0, closing: 1440, workingDays: [0, 1, 2, 3, 4, 5, 6], retail: {delivery: {enabled: true}}})});
+  assert.match(always, /a qualquer hora/);
+  assert.match(always, /Todos os dias, 24 horas/);
+});
+
+test('carregamento, Empresa, Pedidos e menu: sem piscar, sem vazar, sem quebrar, destaque só no atual', () => {
+  const index = read('index.html'), css = read('src/kodex-theme.css'), inbox = read('src/Inbox.jsx');
+  // 4: splash e LoadingScreen com a mesma superfície/texto; título legível.
+  assert.ok(index.includes("'Preparando '+brand.name"), 'splash com as mesmas palavras do LoadingScreen');
+  assert.ok(!index.includes("--boot-bg',brand.primary"), 'splash não troca o fundo para o verde da marca');
+  assert.match(css, /\.loading-retail h2\{color:var\(--text\)\}/, 'título do carregamento na cor do tema, não no verde-escuro');
+  assert.doesNotMatch(css, /\.loading-retail h2\{color:var\(--tenant-primary\)\}/);
+  assert.ok(read('src/components.jsx').includes('fetchPriority="high" decoding="sync"'), 'logo do carregamento prioritária');
+  // 5: horários com a margem interna do card.
+  assert.match(css, /\.retail-company-grid \.retail-hours\{margin:12px 24px 20px/, 'lista de horários dentro do card da Empresa');
+  // 6: código do pedido em uma linha só.
+  assert.match(css, /\.retail-code\{white-space:nowrap/, 'código do pedido sem quebra de linha');
+  // 7: sem banner interno e destaque do menu só no item ativo.
+  assert.ok(!inbox.includes('Fluxo aprovado') && !inbox.includes('retail-flow-block'));
+  assert.match(css, /\.retail-app \.sidebar nav button:not\(\.active\)[^{]*\{background:transparent/, 'item inativo do menu sem fundo');
 });

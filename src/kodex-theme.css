@@ -622,9 +622,7 @@ summary{padding-block:4px;cursor:pointer}
 .retail-app .page-footer{opacity:.75;font-size:12px}
 .loading-retail .loading-card{border-top:6px solid var(--tenant-accent)}
 .loading-retail .loading-logo{width:160px;height:160px;object-fit:contain;margin:0 auto 12px;display:block}
-.loading-retail h2{color:var(--tenant-primary)}
-.retail-flow-block{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin:0 0 14px;padding:12px 16px;border:1px solid var(--line,#dfe6f0);border-left:6px solid var(--tenant-accent,#FCC705);border-radius:12px;background:var(--paper,#fff)}
-.retail-flow-block span{color:var(--muted,#53657f)}
+.loading-retail h2{color:var(--text)}
 
 /* Brand slot never collapses while the logo loads or when navigating: fixed
    reserved height + contain, and the topbar logo only appears on mobile
@@ -648,3 +646,41 @@ summary{padding-block:4px;cursor:pointer}
 .retail-summary dt{color:var(--muted,#9BA3AE)}
 .retail-summary dd{margin:0;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 @media(max-width:1100px){.retail-overview-grid{grid-template-columns:1fr}}
+
+/* Drogaria minors (14/12): menu highlight, Empresa hours, order code. */
+/* 7b: only the current screen is highlighted in the tenant menu. Inactive
+   items sit transparent on the tenant sidebar (no greenish hover/focus
+   residue from the workshop theme); the active item keeps the accent. */
+.retail-app .sidebar nav button:not(.active),
+.retail-app .sidebar .shortcut:not(.active){background:transparent;box-shadow:none}
+.retail-app .sidebar nav button:not(.active):hover,
+.retail-app .sidebar .shortcut:not(.active):hover{background:rgba(255,255,255,.14);color:#fff}
+.retail-app .sidebar .group-toggle{background:transparent;box-shadow:none}
+.retail-app .sidebar .group-toggle.has-active{background:transparent}
+/* 5: the hours list (and the other direct panel children on Empresa) keep
+   the panel's inner margin instead of leaking to its left edge, where the
+   day names were clipped. */
+.retail-company-grid .panel{min-width:0}
+.retail-company-grid .retail-company-identity,
+.retail-company-grid .retail-brand-preview{margin:20px 24px 0}
+.retail-company-grid .retail-open-status{margin:20px 24px 4px}
+.retail-company-grid .retail-hours{margin:12px 24px 20px;min-width:0;box-sizing:border-box}
+.retail-company-grid .retail-hours>div{min-width:0;flex-wrap:wrap}
+.retail-company-grid .retail-hours dt{flex:1 1 150px;min-width:0;overflow-wrap:anywhere}
+.retail-company-grid .retail-hours dd{flex:0 1 auto;min-width:0;white-space:nowrap}
+.retail-company-grid .retail-hours-text,
+.retail-company-grid .panel>.retail-muted{margin:16px 24px 20px}
+.retail-overview-grid .retail-summary{margin:4px 24px 16px;min-width:0;box-sizing:border-box}
+@media(max-width:640px){
+  .retail-company-grid .retail-company-identity,
+  .retail-company-grid .retail-brand-preview{margin:18px 20px 0}
+  .retail-company-grid .retail-open-status{margin:18px 20px 4px}
+  .retail-company-grid .retail-hours{margin:10px 20px 18px}
+  .retail-company-grid .retail-hours-text,
+  .retail-company-grid .panel>.retail-muted{margin:14px 20px 18px}
+}
+/* 6: the order code never breaks across lines in the queue cards/tables;
+   the timestamp beside it is what shrinks. */
+.retail-code{white-space:nowrap;overflow-wrap:normal;word-break:keep-all;flex:none}
+.retail-order-card>header{min-width:0}
+.retail-order-card>header small{min-width:0;overflow:hidden;text-overflow:ellipsis}
