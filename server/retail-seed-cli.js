@@ -19,8 +19,6 @@ async function run(){
     console.log(`Diretório de dados: ${dir}`);
     console.log(result.message);
     console.log(`Empresa: ${result.company.name} (segmento ${result.company.segment}, plano "${result.company.plan}", situação ${result.company.status})`);
-    console.log(`Página: ${result.url}`);
-    console.log(`Publicada: ${result.published?'sim':'não'}`);
     console.log(`Indexação: ${result.noindex?'noindex,nofollow (oculta para buscadores)':'liberada para buscadores'}`);
     console.log(`Acesso da empresa: ${result.access?'bloqueado ('+result.access+')':'liberado'}`);
     console.log(`Painel da empresa: /w/${result.slug}/ (o primeiro acesso usa o código de ativação do Painel mestre; este comando não cria usuário)`);

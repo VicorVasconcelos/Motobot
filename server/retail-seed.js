@@ -2,7 +2,6 @@ import {localClock} from './core.js';
 import {parsePresentation} from './presentation-config.js';
 import {presetContent} from './presentation-presets.js';
 import {parseRetail} from './retail-config.js';
-import {renderRetailPresentation} from './retail-presentation.js';
 import {ensureRetailCatalog} from './retail.js';
 
 // Seed of the first client of the drogaria mechanism: "Drogaria Nacional", ready to review (Fatia 0).
@@ -16,7 +15,6 @@ import {ensureRetailCatalog} from './retail.js';
 export const DEMO_SLUG='drogaria-nacional';
 export const DEMO_NAME='Drogaria Nacional';
 export const DEMO_PRESET='drogaria-nacional';
-export const DEMO_URL=`/w/${DEMO_SLUG}/apresentacao`;
 export const DEMO_WELCOME='Olá! Sou a Lara, atendente virtual da Drogaria Nacional. Como posso ajudar com seu pedido?';
 // A catalog plan of its own: no WhatsApp module, no monthly fee, no setup fee and no trial end, so the public page never expires on its own
 // (the shared plans, like the open-signup trial, are not touched). It is created through the normal catalog path (plans.create).
@@ -41,17 +39,17 @@ function describeCompany(platform,company){
 function stateOf(platform,company){
   const settings=platform.getRuntime(company.id).store.publicSettings();
   return {
-    exists:true,slug:DEMO_SLUG,url:DEMO_URL,
-    published:settings.profile.segment==='drogaria'&&renderRetailPresentation({settings})!==null,
+    exists:true,slug:DEMO_SLUG,url:null,
+    published:false,
     noindex:(settings.presentation?.robots??'noindex')!=='index',
     company:describeCompany(platform,company),retail:settings.retail||null,access:platform.accessBlock(company)||null
   };
 }
 
-// The state the panel shows: whether the company exists, whether its page is published (segment drogaria and a valid settings.presentation), the address and the indexing.
+// The state the panel shows: whether the company exists and the indexing. There is no public presentation page for the drogaria segment (15/12/2026): url is null and published is false; settings.presentation stays stored only as the panel brand (logo/colours).
 export function drogariaNacionalState({platform}){
   const company=platform.masterStore.one('SELECT * FROM workshops WHERE slug=?',DEMO_SLUG);
-  if(!company)return {exists:false,slug:DEMO_SLUG,url:DEMO_URL,published:false,noindex:true,company:null,retail:null,access:null};
+  if(!company)return {exists:false,slug:DEMO_SLUG,url:null,published:false,noindex:true,company:null,retail:null,access:null};
   return stateOf(platform,company);
 }
 
@@ -99,7 +97,7 @@ export function seedDrogariaNacional({platform,actor='system',reapply=false}={})
   }
   const state=stateOf(platform,company),changed=applied.filter(x=>x!=='company');
   let message;
-  if(created)message=`${DEMO_NAME} criada e preenchida (segmento Drogaria, plano "${state.company.plan}"). Revise a página em ${DEMO_URL}. O acesso ao painel da empresa é pelo código de ativação do Painel mestre.`;
+  if(created)message=`${DEMO_NAME} criada e preenchida (segmento Drogaria, plano "${state.company.plan}"). O acesso ao painel da empresa é pelo código de ativação do Painel mestre.`;
   else if(reapply)message='Modelo, regras e mensagem de boas-vindas reaplicados: a configuração anterior foi substituída e a ação foi auditada.';
   else if(changed.length)message=`A ${DEMO_NAME} já existia: foram preenchidos só os campos ausentes (${changed.join(', ')}). Nada do que já estava configurado foi sobrescrito.`;
   else message=`A ${DEMO_NAME} já existe: nada foi sobrescrito. Para reaplicar o modelo e as regras (isso substitui a configuração atual), envie reapply:true.`;

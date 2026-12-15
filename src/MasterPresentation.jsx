@@ -273,8 +273,9 @@ export function PresentationPanel({id,ctx}){
   // Saving and unpublishing answer with the full settings; the block reads its own state again.
   const refresh=useCallback(async()=>{const next=await api(base);latest.current+=1;setView(next);setError('');},[base]);
   if(!view)return error?<div role="alert" className="error load-error"><span>{error}</span><Button small secondary onClick={reload}><RefreshCw size={15}/> Tentar novamente</Button></div>:null;
-  // Only the Drogaria segment has this page: for any other company the block does not exist.
-  if(!view.available)return null;
+  // 15/12/2026: a drogaria não tem página pública de apresentação — sem editor nem link no mestre.
+  // As regras da drogaria continuam editáveis aqui; para qualquer outro segmento, o bloco não existe.
+  if(!view.available)return view.segment==='drogaria'?<RetailRulesPanel id={id} ctx={ctx}/>:null;
   const href=safeUrl(view.url),full=href?new URL(href,location.origin).href:'';
   const save=next=>act(async()=>{await api(settingsPath,{presentation:next},'PATCH');await refresh();},'Apresentação salva',false);
   const apply=preset=>{

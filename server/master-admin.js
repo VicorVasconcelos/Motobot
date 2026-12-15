@@ -239,7 +239,8 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   // The configuration, whether the page is published and the models the master can apply. Only the master panel edits it: the company's own PATCH /api/settings still answers "Esta configuração é feita no Painel mestre."
   const presentationView=(runtime,id)=>{
     const full=runtime.store.publicSettings(),segment=full.profile.segment,saved=full.presentation||null;
-    return {segment,available:segment==='drogaria',presentation:saved,published:segment==='drogaria'&&!!saved,url:'/w/'+workshop(id).slug+'/apresentacao',presets:presetList(),limits:PRESENTATION_LIMITS};
+    // 15/12/2026: a drogaria não tem mais página pública de apresentação (rota 404 em app.js): nada a editar nem a abrir no mestre. O dado gravado (marca/logo/cores do painel) continua devolvido e preservado.
+    return {segment,available:false,presentation:saved,published:false,url:null,presets:presetList(),limits:PRESENTATION_LIMITS};
   };
   master.get('/api/workshops/:id/presentation',wrap(req=>presentationView(tenant(req),req.params.id)));
   // Applies a model: its content is validated like any other and copied into the company's settings.presentation (it replaces what was there; the segment and the rest are untouched).

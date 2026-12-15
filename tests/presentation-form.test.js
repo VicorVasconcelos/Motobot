@@ -212,20 +212,14 @@ test('master panel: the new company form offers every segment the server has (Of
   assert.ok(SEGMENT_IDS.includes('drogaria')&&SEGMENT_IDS[0]==='oficina');
 });
 
-test('presentation block: it exists only in the master company page, asks the server, and uses the existing routes and the confirmation texts',()=>{
-  const block=read('src/MasterPresentation.jsx'),company=read('src/MasterCompany.jsx');
+test('presentation block: sem página pública na drogaria, o mestre não mostra editor nem link; só as regras da drogaria',()=>{
+  const block=read('src/MasterPresentation.jsx'),company=read('src/MasterCompany.jsx'),demo=read('src/MasterDemo.jsx');
   assert.ok(company.includes("import {PresentationPanel} from './MasterPresentation';")&&company.includes('<PresentationPanel '));
   for(const other of ['Company.jsx','settings.jsx','AppShell.jsx','main.jsx','Overview.jsx','ServiceCatalog.jsx'])assert.ok(!/MasterPresentation|PresentationPanel|presentationForm/.test(read('src/'+other)),other+' não pode conhecer a apresentação pública');
-  assert.ok(block.includes('if(!view.available)return null;'),'sem segmento Drogaria o bloco não existe');
-  assert.ok(block.includes("api(base+'/preset',{preset:preset.id})")&&block.includes("{presentation:next},'PATCH'")&&block.includes("{presentation:null},'PATCH'"));
-  assert.ok(block.includes('Aplicar o modelo substitui a configuração atual da apresentação.'));
-  assert.ok(block.includes('Permitir indexação por buscadores')&&block.includes('Ligue somente depois da autorização do dono da marca.'));
-  assert.ok(block.includes('target="_blank" rel="noopener noreferrer"'),'a página abre em outra aba, sem ligação com esta');
-  assert.ok(!/<iframe/i.test(block),'sem iframe: só o link Abrir página');
+  assert.ok(block.includes("if(!view.available)return view.segment==='drogaria'?<RetailRulesPanel id={id} ctx={ctx}/>:null;"),'sem página: só as regras da drogaria, nenhum editor/link de apresentação');
+  assert.ok(!demo.includes('apresentacao')&&!demo.includes('Abrir página'),'a demonstração no mestre não linka página pública');
+  assert.ok(!/<iframe/i.test(block));
   assert.ok(!/dangerouslySetInnerHTML/.test(block));
-  assert.ok(block.includes('safeUrl(view.url)'),'o endereço do servidor passa pelo safeUrl');
   assert.ok(block.includes('role="alert"'),'os erros ficam em role=alert');
   assert.ok(!/localStorage|sessionStorage/.test(block));
-  // Only what the server needs: the editor sends the whole version-1 object, and only when something changed.
-  assert.ok(block.includes('presentationChanged(saved,form)')&&block.includes('Nenhuma alteração para salvar.'));
 });

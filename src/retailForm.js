@@ -4,8 +4,8 @@
 import {cleanText} from './presentationForm.js';
 
 export const DEMO_SLUG='drogaria-nacional';
-export const DEMO_NOTICE='Página em modo demonstração (não indexada). A marca só pode ser usada publicamente após autorização do dono da Drogaria Nacional.';
-export const REAPPLY_WARNING='Isto SOBRESCREVE a apresentação e as regras da drogaria com o modelo original. Edições feitas no painel serão perdidas.';
+export const DEMO_NOTICE='Empresa de demonstração da Drogaria Nacional, sem página pública. A marca só pode ser usada publicamente após autorização do dono da Drogaria Nacional.';
+export const REAPPLY_WARNING='Isto SOBRESCREVE a marca e as regras da drogaria com o modelo original. Edições feitas no painel serão perdidas.';
 export const RETAIL_NOTE='Estas regras ainda não são usadas pelo atendimento (fluxo de pedidos na próxima etapa).';
 export const RETAIL_LIMITS=Object.freeze({areaName:60,areas:50,amount:100000000});
 export const EMPTY_RETAIL=Object.freeze({
@@ -21,7 +21,7 @@ export const EMPTY_RETAIL=Object.freeze({
 export function demoState(view){
   if(!view||!view.exists)return {key:'absent',label:'Não criada',badge:'pending',detail:''};
   if(view.access)return {key:'blocked',label:'Bloqueada',badge:'failed',detail:String(view.access)};
-  return view.published?{key:'published',label:'Criada e publicada',badge:'active',detail:''}:{key:'unpublished',label:'Criada, não publicada',badge:'pending',detail:''};
+  return {key:'created',label:'Criada',badge:'active',detail:''};
 }
 
 // ---------------------------------------------------------------- money: cents (integers, as the server stores) <-> "R$ 6,00"

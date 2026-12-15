@@ -150,7 +150,7 @@ test('seed: cria a empresa pelo MESMO caminho da "Nova empresa" (mesma função,
   const result=seedDrogariaNacional({platform:spy,actor:world.masterId});
   assert.equal(calls.length,1,'provision (a função da Nova empresa) foi chamada exatamente uma vez');
   assert.deepEqual({name:calls[0].name,slug:calls[0].slug,segment:calls[0].segment,status:calls[0].status,trial_ends_on:calls[0].trial_ends_on},{name:'Drogaria Nacional',slug:SLUG,segment:'drogaria',status:'active',trial_ends_on:null});
-  assert.equal(result.created,true);assert.equal(result.slug,SLUG);assert.equal(result.url,PAGE);assert.equal(result.noindex,true);assert.equal(result.published,true);
+  assert.equal(result.created,true);assert.equal(result.slug,SLUG);assert.equal(result.url,null);assert.equal(result.noindex,true);assert.equal(result.published,false);
   assert.deepEqual(Object.keys(result.company).filter(k=>['id','name','segment','plan','status'].includes(k)).sort(),['id','name','plan','segment','status']);
   assert.equal(result.company.name,'Drogaria Nacional');assert.equal(result.company.segment,'drogaria');assert.equal(result.company.status,'active');
   const stored=row(world);
@@ -254,7 +254,7 @@ test('seed: é idempotente — a segunda execução diz "já existe", devolve o 
   const store=storeOf(world),snapshot=JSON.stringify(store.settings()),companyBefore=JSON.stringify(row(world));
   const auditBefore=store.one('SELECT COUNT(*) n FROM audit').n,masterAuditBefore=world.platform.masterStore.one('SELECT COUNT(*) n FROM audit').n;
   const second=seed(world);
-  assert.equal(first.created,true);assert.equal(second.created,false);assert.equal(second.slug,SLUG);assert.equal(second.url,PAGE);assert.equal(second.published,true);assert.equal(second.noindex,true);
+  assert.equal(first.created,true);assert.equal(second.created,false);assert.equal(second.slug,SLUG);assert.equal(second.url,null);assert.equal(second.published,false);assert.equal(second.noindex,true);
   assert.equal(second.company.id,first.company.id);assert.match(second.message,/já existe/i);assert.deepEqual(second.applied,[]);
   assert.equal(JSON.stringify(store.settings()),snapshot,'configuração idêntica');assert.equal(JSON.stringify(row(world)),companyBefore);
   assert.equal(store.one('SELECT COUNT(*) n FROM audit').n,auditBefore);assert.equal(world.platform.masterStore.one('SELECT COUNT(*) n FROM audit').n,masterAuditBefore);
@@ -333,66 +333,17 @@ test('seed: o argumento reapply só aceita true/false',async t=>{
 // ---------------------------------------------------------------------------------------------------------------------
 // 3. A página pública, vinda do seed
 // ---------------------------------------------------------------------------------------------------------------------
-test('página: abre sem login com catálogo inicial e CTA para o WhatsApp próprio da loja',async t=>{
+test('página: a drogaria não tem página pública de apresentação — a rota responde 404 (decisão de 15/12/2026)',async t=>{
   const world=await boot(t);
   seed(world);
   storeOf(world).saveSettings({phone:'61982775972'});
   const response=await page(world);
-  assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/text\/html/);assert.match(response.headers.get('cache-control')||'',/no-store/);
-  const html=await response.text(),css=style(html),text=readable(html);
-  // Nome.
-  assert.match(html,/<title>Drogaria Nacional — Atendimento pelo WhatsApp<\/title>/);assert.match(html,/<span class="brand">Drogaria Nacional<\/span>/);assert.match(html,/<h1 id="titulo">Encontre seus produtos e faça seu pedido pelo WhatsApp<\/h1>/);
-  assert.ok(visible(html).includes('Drogaria Nacional'));
-  // Logo: caminho /brand/drogaria-nacional/ (sob o prefixo da empresa), arquivo existente, PNG quadrado com as dimensões declaradas.
-  const srcs=[...html.matchAll(/<img [^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
-  assert.ok(srcs.length>=2,'logo no topo e na chamada principal');
-  for(const src of srcs){
-    assert.match(src,/^\/w\/drogaria-nacional\/brand\/drogaria-nacional\/logo-drogaria-nacional-\d+\.png$/);
-    const file=path.join(ROOT,'public',src.replace('/w/'+SLUG,'')),image=png(file);
-    assert.ok(fs.existsSync(file),src);assert.equal(image.width,image.height);assert.ok(image.width>=128);
-  }
-  const widths=[...html.matchAll(/(\/w\/drogaria-nacional\/brand\/drogaria-nacional\/logo-drogaria-nacional-(\d+)\.png) (\d+)w/g)];
-  assert.deepEqual(widths.map(m=>m[3]),['128','256','420','128','256','420'],'preload e hero com o mesmo srcset');
-  for(const [, src, size, declaredWidth] of widths){assert.equal(png(path.join(ROOT,'public',src.replace('/w/'+SLUG,''))).width,Number(size));assert.equal(size,declaredWidth);}
-  assert.match(html,/alt="Logo da Drogaria Nacional: círculo amarelo com o nome em verde"/);assert.match(html,/<img [^>]*alt=""/,'o logo do topo é decorativo (o nome já está ao lado)');
-  const served=await fetch(world.base+srcs[0]);assert.equal(served.status,200);assert.match(served.headers.get('content-type'),/image\/png/);assert.deepEqual(Buffer.from(await served.arrayBuffer()),fs.readFileSync(path.join(ROOT,'public',srcs[0].replace('/w/'+SLUG,''))));
-  // Cores no CSS entregue.
-  const v=vars(css);
-  assert.equal(v['--primary'],'#094606');assert.equal(v['--accent'],'#FCC705');assert.equal(v['--focus'],'#092B7A');assert.equal(v['--on-primary'],'#FFFFFF');
-  for(const color of ['#FCC705','#094606','#092B7A'])assert.ok(css.includes(color),color);
-  // Botão primário: verde com texto branco; o amarelo nunca é cor de texto sobre fundo claro.
-  assert.equal(resolve(declared(css,'.btn','background'),v),'#094606');assert.equal(resolve(declared(css,'.btn','color'),v),'#FFFFFF');
-  assert.ok(ratio('#FFFFFF','#094606')>=4.5,'texto branco sobre verde: '+ratio('#FFFFFF','#094606').toFixed(2));
-  const accentText=rulesOf(css).filter(r=>(r.declarations.color||'').includes('var(--accent)')).map(r=>r.selector);
-  assert.deepEqual(accentText,['.on-primary h2'],'amarelo como texto só sobre o verde');
-  const accentBackground=rulesOf(css).filter(r=>Object.entries(r.declarations).some(([k,val])=>/^background/.test(k)&&val.includes('var(--accent)'))).map(r=>r.selector);
-  assert.deepEqual(accentBackground,['.on-accent'],'amarelo como fundo só na faixa da oferta, com texto escuro');
-  assert.equal(resolve(declared(css,'.on-accent','color'),v),'#1A1A1A');assert.ok(ratio('#1A1A1A','#FCC705')>=4.5);assert.ok(ratio('#FCC705','#094606')>=4.5,'amarelo sobre verde: '+ratio('#FCC705','#094606').toFixed(2));
-  assert.ok(ratio('#092B7A',v['--bg'])>=3,'anel de foco azul sobre o fundo');
-  // CTA só WhatsApp.
-  assert.match(html,/<a class="btn" href="https:\/\/wa\.me\/5561982775972\?text=/);assert.match(html,/>Peça pelo WhatsApp<\/a>/);assert.ok(text.includes('Produtos'));assert.ok(text.includes('Fralda descartável tamanho M'));assert.ok(text.includes('(61) 9-8277-5972'));
-  const links=[...html.matchAll(/<a [^>]*href="([^"]+)"/g)].map(m=>m[1]);
-  for(const href of links)assert.ok(/^https:\/\/wa\.me\/5561982775972(?:\?text=.*)?$|^https:\/\/www\.instagram\.com\/(kodexsoftwarehouse|drogarianacionaldf)\/$|^#conteudo$|^\/[\w\/-]+$/.test(href),'link inesperado: '+href);
-  assert.ok(!links.some(h=>/^(mailto|tel):/.test(h)),'sem e-mail nem telefone clicável: o único canal é o WhatsApp');
-  // Celular e desktop: viewport, imagens fluidas, contêiner centrado e ajuste a partir de 640 px.
-  assert.match(html,/<meta name="viewport" content="width=device-width,initial-scale=1">/);assert.match(css,/img\{max-width:100%;height:auto/);assert.match(css,/\.wrap\{max-width:960px;margin:0 auto/);assert.match(css,/@media \(min-width:640px\)/);assert.match(html,/sizes="\(max-width:639px\) 160px, 200px"/);
-  assert.match(declared(css,'.btn','min-height'),/^48px$/,'alvo de toque confortável no celular');
-});
-
-test('página: sem formulário nem conteúdo de oficina; produtos e preços vêm do catálogo',async t=>{
-  const world=await boot(t);
-  seed(world);
-  const html=await (await page(world)).text(),text=readable(html);
-  for(const forbidden of ['form','input','textarea','select','button','script','iframe','object','embed','video','audio'])assert.ok(!tags(html).includes(forbidden),'<'+forbidden+'> não pode existir');
-  for(const link of html.match(/<link\b[^>]*>/g)||[])assert.match(link,/^<link rel="preload" as="image" href="\/(?:w\/[a-z0-9-]+\/)?brand\//,'link só preload da logo, mesma origem: '+link);
-  assert.doesNotMatch(html,/\son[a-z]+=|javascript:|<script|style="/i,'sem manipuladores de evento nem estilo em linha');
-  assert.doesNotMatch(html,/moto|oficina|agend/i,'vocabulário de oficina na página');
-  assert.match(text,/Produtos Dipirona 500 mg R\$ 9,90 · 20 disponíveis/,'preço e estoque conferidos pelo catálogo');
-  const inventedClaim=/depoiment|avalia[cç]|estrela|★|⭐|nota \d|clientes? satisfeit|milhares|mais de|taxa|frete|entrega gr[aá]tis|entrega paga|cashback|desconto|Exemplo/i;
-  assert.doesNotMatch(text,inventedClaim,'sem prova social, desconto ou taxa inventados: '+(inventedClaim.exec(text)?.[0]||''));
-  assert.match(html,/<meta name="robots" content="noindex,nofollow">/,'oculta para buscadores');
-  assert.doesNotMatch(html,/rel="canonical"|property="og:|application\/ld\+json|sitemap/i,'nada que convide a indexação');
-  assert.doesNotMatch(html,/master@kodex|motobot_|token|senha/i);
+  assert.equal(response.status,404);
+  const text=await response.text();
+  assert.equal(text,'Página não encontrada.');
+  assert.doesNotMatch(text,/Drogaria Nacional|Peça pelo WhatsApp|Agende seu serviço/,'sem apresentação da drogaria nem página de oficina no lugar');
+  const logo=await fetch(world.base+'/w/'+SLUG+'/brand/drogaria-nacional/logo-drogaria-nacional-128.png');
+  assert.equal(logo.status,200);assert.match(logo.headers.get('content-type'),/image\/png/);
 });
 
 test('página: a configuração do seed passa nos contrastes de todos os pares que a página desenha',async t=>{
@@ -403,25 +354,16 @@ test('página: a configuração do seed passa nos contrastes de todos os pares q
   for(const [fg,bg,minimum] of pairs)assert.ok(ratio(c[fg],c[bg])>=minimum,`${fg} sobre ${bg}: ${ratio(c[fg],c[bg]).toFixed(2)} < ${minimum}`);
 });
 
-test('página: não é bloqueada com o plano escolhido — 90 dias depois ainda abre; um teste vencido ou a suspensão (comportamento existente) a bloqueariam',async t=>{
+test('página: continua 404 com o plano escolhido, +90 dias depois; suspensão segue bloqueando o tenant (403)',async t=>{
   const world=await boot(t);
   seed(world);
   const id=row(world).id;
-  assert.equal((await page(world)).status,200);
-  // Controle: o bloqueio existente continua valendo para quem expira ou é suspenso (o seed não muda isso).
-  world.platform.update(id,{trial_ends_on:'2000-01-01'});assert.equal((await page(world)).status,403,'teste vencido bloqueia');
-  world.platform.update(id,{trial_ends_on:null});assert.equal((await page(world)).status,200);
-  world.platform.update(id,{status:'suspended'});assert.equal((await page(world)).status,403,'suspensa bloqueia');
+  assert.equal((await page(world)).status,404);
+  world.platform.update(id,{status:'suspended'});assert.equal((await page(world)).status,403,'suspensa bloqueia o tenant inteiro');
   world.platform.update(id,{status:'active'});
   assert.equal(world.platform.masterStore.one('SELECT trial_ends_on FROM workshops WHERE id=?',id).trial_ends_on,null);
-  const listing=await body(await world.api('/state'));
-  const listed=listing.workshops.find(w=>w.slug===SLUG);
-  assert.equal(listed.access,null,'sem bloqueio de acesso');assert.equal(listed.lifecycle,'active');assert.equal(listed.status,'active');
-  // +90 dias no relógio: a demonstração continua aberta (sem fim de teste, não há data para vencer).
   t.mock.timers.enable({apis:['Date'],now:Date.now()+90*86400000});
-  assert.ok(today()>row(world).joined_on,'o relógio avançou');
-  assert.equal(world.platform.accessBlock(row(world)),'');
-  assert.equal((await page(world)).status,200,'+90 dias: a página continua aberta');
+  assert.equal((await page(world)).status,404,'+90 dias: continua sem página pública');
   t.mock.timers.reset();
 });
 
@@ -451,12 +393,12 @@ test('página: a empresa de oficina não vê nada disso — mesma página de sem
 test('rota GET /master/api/demo/drogaria-nacional: estado antes e depois, só para o mestre',async t=>{
   const world=await boot(t);
   const before=await body(await world.api('/demo/drogaria-nacional'));
-  assert.deepEqual(before,{exists:false,slug:SLUG,url:PAGE,published:false,noindex:true,company:null,retail:null,access:null});
+  assert.deepEqual(before,{exists:false,slug:SLUG,url:null,published:false,noindex:true,company:null,retail:null,access:null});
   assert.deepEqual(drogariaNacionalState({platform:world.platform}),before);
   assert.equal((await world.anonymous('/demo/drogaria-nacional')).status,401);
   await body(await world.api('/demo/drogaria-nacional','POST',{}));
   const after=await body(await world.api('/demo/drogaria-nacional'));
-  assert.equal(after.exists,true);assert.equal(after.published,true);assert.equal(after.url,PAGE);assert.equal(after.noindex,true);assert.equal(after.access,null);
+  assert.equal(after.exists,true);assert.equal(after.published,false);assert.equal(after.url,null);assert.equal(after.noindex,true);assert.equal(after.access,null);
   assert.deepEqual(after.retail,RETAIL_EXPECTED());assert.equal(after.company.name,'Drogaria Nacional');
   // Apresentação removida: existe, mas deixa de estar publicada.
   await body(await world.api(`/workshops/${after.company.id}/settings`,'PATCH',{presentation:null}));
@@ -471,12 +413,12 @@ test('rota POST /master/api/demo/drogaria-nacional: contrato da resposta, idempo
   assert.equal((await world.anonymous('/demo/drogaria-nacional','POST',{})).status,401);
   assert.equal(row(world),undefined,'sem sessão do mestre nada acontece');
   const created=await body(await world.api('/demo/drogaria-nacional','POST',{}));
-  assert.equal(created.created,true);assert.equal(created.slug,SLUG);assert.equal(created.url,PAGE);assert.equal(created.published,true);assert.equal(created.noindex,true);
+  assert.equal(created.created,true);assert.equal(created.slug,SLUG);assert.equal(created.url,null);assert.equal(created.published,false);assert.equal(created.noindex,true);
   assert.deepEqual(Object.keys(created.company).filter(k=>['id','name','segment','plan','status'].includes(k)).sort(),['id','name','plan','segment','status']);
   assert.equal(created.company.name,'Drogaria Nacional');assert.equal(created.company.segment,'drogaria');assert.equal(created.company.status,'active');assert.equal(typeof created.company.plan,'string');assert.match(created.company.plan,/Demonstração/);
   assert.deepEqual(created.retail,RETAIL_EXPECTED());assert.ok(!JSON.stringify(created).match(/token|password|senha|aiKey|setupToken/i));
   const again=await body(await world.api('/demo/drogaria-nacional','POST'));
-  assert.equal(again.created,false);assert.match(again.message,/já existe/i);assert.equal(again.company.id,created.company.id);assert.equal(again.published,true);
+  assert.equal(again.created,false);assert.match(again.message,/já existe/i);assert.equal(again.company.id,created.company.id);assert.equal(again.published,false);
   const reapplied=await body(await world.api('/demo/drogaria-nacional','POST',{reapply:true}));
   assert.equal(reapplied.created,false);assert.match(reapplied.message,/reaplic/i);assert.deepEqual([...reapplied.applied].sort(),['presentation','retail','welcome']);
   assert.equal((await world.api('/demo/drogaria-nacional','POST',{reapply:false})).status,200);
@@ -531,8 +473,8 @@ test('primeiro acesso: o seed não cria usuário; quem entra no painel da empres
   assert.equal(storeOf(world).all('SELECT id FROM vehicles').length,0,'nenhum veículo do modelo da oficina');
   assert.equal(await errorOf(await world.api(`/workshops/${company.id}/activation`)),'A oficina já tem administrador.');
   assert.equal((await fetch(`${world.base}/w/${SLUG}/api/setup`,{method:'POST',headers:world.headers,body:JSON.stringify({token:activation.token,name:'Outra',email:'outra@drogaria.test',password:PASSWORD})})).status,400,'o primeiro acesso só acontece uma vez');
-  // A demonstração (página pública) funciona antes e depois, sem depender de nenhum usuário.
-  assert.equal((await page(world)).status,200);
+  // Sem página pública de apresentação na drogaria (15/12/2026): a rota é 404 com ou sem usuário.
+  assert.equal((await page(world)).status,404);
 });
 
 test('acesso assistido: identidade, empresa, motivo e expiração são auditados; link expirado deixa de autenticar',async t=>{
@@ -590,10 +532,9 @@ test('settings.retail: o mestre lê e edita com o esquema estrito; valores invá
   ];
   for(const [input,expected] of bads){const message=await errorOf(await world.api(`/workshops/${company.id}/settings`,'PATCH',{retail:input}));assert.match(message,expected,JSON.stringify(input));assert.match(message,/^Regras da drogaria: /);}
   assert.deepEqual(storeOf(world).settings().retail,next,'recusas não gravam nada');
-  // null remove: sem regras = comportamento atual (a página pública não muda, o estado diz que não há regras).
-  const pageBefore=await (await page(world)).text();
+  // null remove: sem regras = comportamento atual (o estado diz que não há regras; a rota da apresentação segue 404).
   await body(await world.api(`/workshops/${company.id}/settings`,'PATCH',{retail:null}));
-  assert.equal(storeOf(world).settings().retail,null);assert.equal(await (await page(world)).text(),pageBefore,'a página pública não depende de settings.retail');
+  assert.equal(storeOf(world).settings().retail,null);assert.equal((await page(world)).status,404);
   assert.equal((await body(await world.api('/demo/drogaria-nacional'))).retail,null);
 });
 
@@ -604,7 +545,7 @@ test('settings.retail: gerente e atendente não editam (o Painel da empresa resp
   const manager=await tenantSession(world,target,'gerente@drogaria.test','manager'),attendant=await tenantSession(world,target,'atendente@drogaria.test','attendant');
   assert.equal((await tenantApi(world,SLUG,manager,'/api/settings','PATCH',{phone:'5561991234567'})).status,200,'o gerente cadastra o WhatsApp comercial da loja');
   assert.equal(storeOf(world).settings().phone,'5561991234567');
-  assert.match(await (await page(world)).text(),/href="https:\/\/wa\.me\/5561991234567\?text=/,'o botão público passa a direcionar ao número da Drogaria');
+  assert.equal((await page(world)).status,404,'cadastrar o WhatsApp não recria página pública na drogaria');
   assert.equal((await tenantApi(world,SLUG,attendant,'/api/settings','PATCH',{phone:'5561990000000'})).status,403,'atendente não altera o número comercial');
   const before=JSON.stringify(storeOf(world).settings().retail);
   const attempt=RETAIL_EXPECTED();attempt.delivery.minimumOrder.amount=9999;
@@ -637,7 +578,7 @@ test('CLI: node server/retail-seed-cli.js usa o mesmo módulo no DATA_DIR inform
   const run=(...args)=>spawnSync(process.execPath,[path.join(ROOT,'server','retail-seed-cli.js'),...args],{cwd:dir,env,encoding:'utf8',timeout:120000});
   const first=run();
   assert.equal(first.status,0,first.stderr+first.stdout);
-  assert.match(first.stdout,/Drogaria Nacional/);assert.match(first.stdout,/criada/i);assert.match(first.stdout,/\/w\/drogaria-nacional\/apresentacao/);assert.match(first.stdout,/noindex/);assert.match(first.stdout,/Publicada: sim/);
+  assert.match(first.stdout,/Drogaria Nacional/);assert.match(first.stdout,/criada/i);assert.doesNotMatch(first.stdout,/apresentacao|Publicada/,'a CLI não anuncia página pública');assert.match(first.stdout,/noindex/);
   assert.ok(first.stdout.includes(dir),'mostra o diretório de dados usado');
   assert.doesNotMatch(first.stdout+first.stderr,/token|senha|password/i,'nunca imprime segredos');
   const second=run();

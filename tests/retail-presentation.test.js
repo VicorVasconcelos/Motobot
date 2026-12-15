@@ -530,9 +530,9 @@ test('o módulo da página não toca o banco: nenhuma importação de dados e ne
 test('mestre: GET da configuração devolve segmento, configuração atual e a lista de modelos (sem conteúdo); oficina sem chave nova',async t=>{
   const world=await boot(t),drogaria=world.company('Drogaria Nacional','drogaria-nacional','drogaria'),oficina=world.company('Oficina Alfa','oficina-alfa');
   const before=await body(await world.api(`/workshops/${drogaria.id}/presentation`));
-  assert.equal(before.segment,'drogaria');assert.equal(before.available,true);assert.equal(before.presentation,null);assert.equal(before.published,false);
+  assert.equal(before.segment,'drogaria');assert.equal(before.available,false,'sem página pública na drogaria (15/12/2026): nada a editar no mestre');assert.equal(before.presentation,null);assert.equal(before.published,false);
   assert.deepEqual(before.presets.map(p=>p.id),['drogaria-nacional','drogaria']);assert.ok(before.presets.every(p=>p.label&&p.description&&!('brand' in p)));
-  assert.equal(before.url,'/w/drogaria-nacional/apresentacao');assert.ok(before.limits.headline>0);
+  assert.equal(before.url,null);assert.ok(before.limits.headline>0);
   const other=await body(await world.api(`/workshops/${oficina.id}/presentation`));
   assert.equal(other.segment,'oficina');assert.equal(other.available,false);assert.equal(other.presentation,null);
   assert.ok(!('presentation' in await body(await world.api(`/workshops/${oficina.id}/settings`))),'o GET de configurações da oficina não ganhou chave');
@@ -540,11 +540,11 @@ test('mestre: GET da configuração devolve segmento, configuração atual e a l
   assert.equal((await world.api('/workshops/nao-existe/presentation')).status,400);
 });
 
-test('mestre: aplicar o modelo grava settings.presentation, publica a página e audita nos dois históricos',async t=>{
+test('mestre: aplicar o modelo grava settings.presentation (marca do painel, sem página pública) e audita nos dois históricos',async t=>{
   const world=await boot(t),company=world.company('Drogaria Nacional','drogaria-nacional','drogaria'),runtime=world.platform.getRuntime(company.id);
   const applied=await body(await world.api(`/workshops/${company.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
   assert.deepEqual(runtime.store.settings().presentation,good());
-  assert.equal(applied.published,true);assert.deepEqual(applied.presentation,good());
+  assert.equal(applied.published,false);assert.equal(applied.url,null);assert.deepEqual(applied.presentation,good());
   assert.equal((await body(await world.api(`/workshops/${company.id}/presentation`))).presentation.brand.name,'Drogaria Nacional');
   assert.deepEqual((await body(await world.api(`/workshops/${company.id}/settings`))).presentation,good(),'o GET de configurações também devolve a apresentação');
   const entry=runtime.store.all("SELECT actor,entity FROM audit WHERE action='presentation_preset_applied'");
@@ -556,7 +556,7 @@ test('mestre: aplicar o modelo grava settings.presentation, publica a página e 
   const second=world.company('Drogaria Pinheiros','drogaria-pinheiros','drogaria');
   const generic=await body(await world.api(`/workshops/${second.id}/presentation/preset`,'POST',{preset:'drogaria'}));
   assert.equal(generic.presentation.brand.name,'Drogaria Pinheiros');assert.equal(generic.presentation.client,undefined);
-  const html=await (await page(world,second)).text();assert.ok(html.includes('Drogaria Pinheiros')&&!html.includes('Nacional'));
+  assert.equal((await page(world,second)).status,404,'modelo aplicado não cria página pública');
   // Recusas: modelo desconhecido, corpo inválido, empresa que não é drogaria, sem sessão.
   for(const payload of [{preset:'padaria'},{preset:''},{},{preset:['drogaria']},{preset:'drogaria',extra:1},null,'drogaria'])assert.equal((await world.api(`/workshops/${company.id}/presentation/preset`,'POST',payload)).status,400,JSON.stringify(payload));
   const oficina=world.company('Oficina Alfa','oficina-alfa');
@@ -570,7 +570,7 @@ test('mestre: PATCH /settings salva presentation (estrito), recusa paleta ruim c
   const edited=good();edited.hero.headline='Nova chamada para a drogaria';edited.brand.colors.primary='#0B3D91';
   const saved=await body(await world.api(url,'PATCH',{presentation:edited}));
   assert.deepEqual(runtime.store.settings().presentation,edited);assert.equal(saved.presentation.hero.headline,'Nova chamada para a drogaria');
-  assert.ok((await (await page(world,company)).text()).includes('Nova chamada para a drogaria'));
+  assert.equal((await page(world,company)).status,404,'salvar a configuração não publica página');
   const entry=runtime.store.all("SELECT actor,entity FROM audit WHERE action='presentation_saved'").at(-1);
   assert.equal(entry.actor,world.masterId);assert.doesNotMatch(entry.entity,/Nova chamada|Drogaria/,'a trilha não guarda o texto');
   assert.equal(runtime.store.all("SELECT 1 FROM audit WHERE action='settings_saved'").length,0,'só a apresentação mudou: sem "Configurações salvas" genérico');
@@ -587,10 +587,10 @@ test('mestre: PATCH /settings salva presentation (estrito), recusa paleta ruim c
   ];
   for(const [payload,pattern] of refusals){const message=await errorOf(await world.api(url,'PATCH',{presentation:payload}));assert.match(message,pattern,message);assert.ok(message.length<400,'mensagem curta');assert.doesNotMatch(message,/Users|node_modules|ENOENT/);}
   assert.deepEqual(runtime.store.settings().presentation,edited,'as recusas não mudaram nada');
-  // Despublicar: null volta ao caminho atual (página de oficina), e é auditado com rótulo próprio.
+  // Remover a configuração: a rota continua 404 (nem apresentação da drogaria, nem página de oficina no lugar), auditado com rótulo próprio.
   await body(await world.api(url,'PATCH',{presentation:null}));
   assert.ok(!runtime.store.settings().presentation);
-  const html=await (await page(world,company)).text();assert.match(html,/Agende seu serviço/);assert.doesNotMatch(html,/Nova chamada/);
+  assert.equal((await page(world,company)).status,404);
   assert.equal(runtime.store.all("SELECT 1 FROM audit WHERE action='presentation_unpublished'").length,1);
   // Junto com outros campos: o registro genérico continua listando os campos não relacionados.
   await body(await world.api(url,'PATCH',{presentation:edited,followupDays:6}));
@@ -634,40 +634,37 @@ test('permissões: gerente e atendente da empresa NÃO editam a apresentação (
 // ---------------------------------------------------------------------------------------------------------------------
 // 8. Página pública pelo servidor real: rota do tenant, cabeçalhos, logo servida, isolamento
 // ---------------------------------------------------------------------------------------------------------------------
-test('HTTP: /w/<slug>/apresentacao serve a página da drogaria com CSP, nosniff, sem cache e sem cookie; a logo sai como image/png',async t=>{
+test('HTTP: /w/<slug>/apresentacao da drogaria responde 404 sem apresentação; a logo da marca continua servida como image/png',async t=>{
   const world=await boot(t),company=world.company('Drogaria Nacional','drogaria-nacional','drogaria');
   world.platform.getRuntime(company.id).store.saveSettings({phone:'5511999990000'});
-  const fallback=await (await page(world,company)).text();
-  assert.match(fallback,/Agende seu serviço pelo WhatsApp/,'sem configuração: a página atual (regressão zero)');
+  const before=await page(world,company);
+  assert.equal(before.status,404,'sem configuração: 404, sem página de oficina no lugar');
+  assert.equal(await before.text(),'Página não encontrada.');
   await body(await world.api(`/workshops/${company.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
-  const response=await page(world,company),html=await response.text();
-  assert.equal(response.status,200);assert.match(response.headers.get('content-type'),/^text\/html/);assert.equal(response.headers.get('cache-control'),'no-store');
+  const response=await page(world,company);
+  assert.equal(response.status,404,'com modelo aplicado: continua 404 (decisão de 15/12/2026)');
+  assert.equal(response.headers.get('cache-control'),'no-store');
   assert.equal(response.headers.get('x-content-type-options'),'nosniff');assert.equal(response.headers.get('set-cookie'),null);
-  const csp=response.headers.get('content-security-policy');assert.match(csp,/img-src 'self' data:/);assert.match(csp,/script-src 'self'/);assert.match(csp,/frame-ancestors 'none'/);assert.match(csp,/default-src 'self'/);
-  assert.ok(html.includes('Drogaria Nacional')&&html.includes('Encontre seus produtos')&&html.includes('Peça pelo WhatsApp'));assert.doesNotMatch(html,/Agende seu serviço|Chamar no WhatsApp|moto|oficina/i);
-  assert.equal(html,renderRetailPresentation({settings:DROGARIA_SETTINGS(good(),{phone:'5511999990000',opening:480,closing:1080,workingDays:[1,2,3,4,5,6]}),base:'/w/drogaria-nacional'}),'a rota usa o caminho do tenant (/w/<slug>) nas imagens');
+  assert.doesNotMatch(await response.text(),/Drogaria Nacional|Peça pelo WhatsApp|Agende seu serviço/);
   for(const size of [128,256,420]){
     const url=`${world.base}/w/drogaria-nacional/brand/drogaria-nacional/logo-drogaria-nacional-${size}.png`,logo=await fetch(url);
     assert.equal(logo.status,200,url);assert.equal(logo.headers.get('content-type'),'image/png');assert.equal(logo.headers.get('x-content-type-options'),'nosniff');
-    assert.ok(html.includes(`/w/drogaria-nacional/brand/drogaria-nacional/logo-drogaria-nacional-${size}.png`));
     assert.deepEqual(Buffer.from(await logo.arrayBuffer()),fs.readFileSync(path.join(ROOT,'public','brand','drogaria-nacional',`logo-drogaria-nacional-${size}.png`)),'bytes idênticos ao arquivo, sem recolorir');
   }
-  // Caminhos fora da pasta de estáticos não vazam código nem dados.
   for(const bad of ['/w/drogaria-nacional/brand/..%2f..%2fserver%2fdb.js','/w/drogaria-nacional/brand/%2e%2e/%2e%2e/server/db.js','/w/drogaria-nacional/../server/db.js','/w/drogaria-nacional/brand/drogaria-nacional/..%5c..%5cpackage.json']){
     const r=await fetch(world.base+bad);assert.doesNotMatch(await r.text(),/createStore|"name":\s*"motobot-oficina"|node:sqlite/,bad);
   }
-  // Empresa suspensa não publica a página (o mesmo bloqueio de acesso de sempre).
   world.platform.masterStore.run("UPDATE workshops SET status='suspended' WHERE id=?",company.id);
-  assert.equal((await page(world,company)).status,403);
+  assert.equal((await page(world,company)).status,403,'suspensa bloqueia o tenant inteiro');
 });
 
 test('HTTP: isolamento — a oficina nunca mostra texto ou cor da drogaria e a drogaria nunca mostra a oficina',async t=>{
   const world=await boot(t),oficina=world.company('Oficina Alfa','oficina-alfa'),drogaria=world.company('Drogaria Nacional','drogaria-nacional','drogaria');
   await body(await world.api(`/workshops/${drogaria.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
-  const o=await (await page(world,oficina)).text(),d=await (await page(world,drogaria)).text();
+  const o=await (await page(world,oficina)).text(),dResponse=await page(world,drogaria),d=await dResponse.text();
   assert.match(o,/Oficina Alfa/);assert.match(o,/Agende seu serviço pelo WhatsApp/);
   assert.doesNotMatch(o,/Drogaria|drogaria|FCC705|094606|092B7A|5561982775972|kodexsoftwarehouse|drogarianacionaldf|brand\/drogaria/i);
-  assert.doesNotMatch(d,/Oficina Alfa|Agende seu serviço|Troca de óleo|#76D600|#1E2226|logo-kodex/i);
+  assert.equal(dResponse.status,404,'a drogaria não tem página pública');assert.doesNotMatch(d,/Drogaria Nacional|Oficina Alfa|Agende seu serviço/);
   // O legado (raiz /apresentacao) segue como sempre, mesmo com a drogaria publicada.
   const root=await (await fetch(world.base+'/apresentacao')).text();assert.doesNotMatch(root,/Drogaria|drogaria/);
   // Gravar a configuração direto num tenant de oficina (sem passar pelo mestre) continua sem efeito na página.
@@ -675,19 +672,14 @@ test('HTTP: isolamento — a oficina nunca mostra texto ou cor da drogaria e a d
   assert.equal(await (await page(world,oficina)).text(),o);
 });
 
-test('HTTP: a página pública não consulta clientes, conversas, pedidos, estoque nem usuários e não vaza nada do tenant além da configuração',async t=>{
+test('HTTP: a rota 404 da drogaria não consulta nem vaza nada do tenant',async t=>{
   const world=await boot(t),company=world.company('Drogaria Nacional','drogaria-nacional','drogaria'),store=world.platform.getRuntime(company.id).store;
   await body(await world.api(`/workshops/${company.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
   store.saveSettings({phone:'(61) 91234-5678',address:'Quadra Secreta 99',welcome:'Boas-vindas internas SEGREDO-BOAS-VINDAS'});
   store.run('INSERT INTO customers(id,name,phone,created_at) VALUES(?,?,?,?)',randomUUID(),'SEGREDO-CLIENTE Maria','5561987654321',new Date().toISOString());
-  store.run('INSERT INTO parts(id,name,sku,compatibility,stock,price,minimum) VALUES(?,?,?,?,?,?,?)',randomUUID(),'SEGREDO-PRODUTO','SKU1','',5,1234,1);
-  const sql=[],original=store.db.prepare.bind(store.db);store.db.prepare=text=>{sql.push(String(text));return original(text);};
-  let html;try{html=await (await page(world,company)).text();}finally{store.db.prepare=original;}
-  assert.ok(html.includes('Drogaria Nacional'));
-  assert.ok(sql.length>0,'a página leu as configurações');
-  for(const statement of sql)assert.doesNotMatch(statement,/\b(?:customers|customer_profiles|messages|conversations|orders|appointments|parts|quotes|reservations|vehicles|jobs|users|sessions|media|consents|customer_memories|audit)\b/i,statement);
-  for(const secret of ['SEGREDO','5561987654321','91234-5678','Boas-vindas internas','master@kodex.test'])assert.ok(!html.includes(secret),secret);
-  assert.ok(html.includes('Quadra Secreta 99'),'o endereço da loja é informação pública da página (item 16), não vazamento');
+  const response=await page(world,company),text=await response.text();
+  assert.equal(response.status,404);assert.equal(text,'Página não encontrada.');
+  for(const secret of ['SEGREDO','5561987654321','91234-5678','Quadra Secreta 99','master@kodex.test'])assert.ok(!text.includes(secret),secret);
 });
 
 test('HTTP: a página não tem formulário e não aceita envio (POST não existe)',async t=>{
@@ -695,7 +687,7 @@ test('HTTP: a página não tem formulário e não aceita envio (POST não existe
   await body(await world.api(`/workshops/${company.id}/presentation/preset`,'POST',{preset:'drogaria-nacional'}));
   const post=await fetch(`${world.base}/w/${company.slug}/apresentacao`,{method:'POST',headers:{'Content-Type':'application/json',Origin:world.base},body:'{}'});
   assert.notEqual(post.status,200);
-  assert.doesNotMatch(await (await page(world,company)).text(),/<form|<input|method="post"/i);
+  assert.equal((await page(world,company)).status,404);
 });
 
 test('a CSP não foi relaxada: img-src continua \'self\' data: e a página não carrega script, estilo ou imagem externos',()=>{
