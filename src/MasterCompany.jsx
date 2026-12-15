@@ -108,7 +108,7 @@ function SummaryTab({detail,ctx}){
         <div><dt>Mensalidade</dt><dd>{brl(w.monthly)}</dd></div>
         <div><dt>Situação</dt><dd><Badge value={life.badge}>{life.label}</Badge></dd></div>
         <div><dt>Teste gratuito</dt><dd>{w.trial_ends_on?'até '+date(w.trial_ends_on):'Sem prazo de teste'}</dd></div>
-        <div><dt>Módulos</dt><dd>{w.modules.filter(m=>w.profile?.segment!=='drogaria'||!['workshop','maintenance','campaigns','insights'].includes(m)).map(m=>w.profile?.segment==='drogaria'&&m==='agenda'?'Pedidos':MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
+        <div><dt>Módulos</dt><dd>{w.modules.filter(m=>w.segment!=='drogaria'||!['workshop','maintenance','campaigns','insights'].includes(m)).map(m=>w.segment==='drogaria'&&m==='agenda'?'Pedidos':MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
         <div><dt>Limites</dt><dd>{w.plan?`${w.plan.limits.users??'sem limite'} usuários · ${w.plan.limits.bots??'sem limite'} bots`:'—'}</dd></div>
         <div><dt>Acesso</dt><dd>{w.access?<span role="alert">Bloqueado: {w.access}</span>:'Liberado'}</dd></div>
       </dl>

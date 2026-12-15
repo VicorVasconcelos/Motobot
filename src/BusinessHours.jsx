@@ -86,7 +86,7 @@ export default function BusinessHoursFields({value,onChange,errors=null,today=''
   }
   return <>
     <fieldset className="form-section hours-week"><legend>Horário por dia da semana</legend>
-      <p className="muted">A Lara usa estes horários para informar clientes e só marca agendamentos dentro do expediente.</p>
+      <p className="muted">A Lara usa estes horários para informar os clientes.</p>
       <p className="muted">Use o formato HH:MM (24:00 para fechar à meia-noite). Os botões de copiar usam o horário de segunda-feira, ou do primeiro dia aberto.</p>
       <div className="row-actions hours-copy">
         <Button type="button" small secondary onClick={()=>copy('weekdays')}><Copy size={15}/> Copiar para os outros dias úteis</Button>

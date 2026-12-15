@@ -80,7 +80,7 @@ function CompanyData({d,act,contact,go}){
         <div><dt>Endereço</dt><dd>{s.address||'Não informado'}</dd></div>
       </dl>}
     </Panel>
-    <Panel title="Horário de funcionamento" detail={canEdit?'A Lara usa estes horários para informar clientes e só marca agendamentos dentro do expediente.':'Somente leitura. O gerente da oficina altera o horário. A Lara usa estes horários para informar clientes e só marca agendamentos dentro do expediente.'} action={canEdit&&!editingHours&&<Button small secondary onClick={()=>{setNotice(null);setEditingHours(true);}}><Pencil size={15}/> Editar horários</Button>}>
+    <Panel title="Horário de funcionamento" detail={canEdit?'A Lara usa estes horários para informar os clientes.':'Somente leitura. O gerente da empresa altera o horário. A Lara usa estes horários para informar os clientes.'} action={canEdit&&!editingHours&&<Button small secondary onClick={()=>{setNotice(null);setEditingHours(true);}}><Pencil size={15}/> Editar horários</Button>}>
       {notice&&<AffectedNotice notice={notice} go={go} agenda={!d.modules||d.modules.includes('agenda')} dismiss={()=>setNotice(null)}/>}
       {editingHours?<HoursEditor settings={s} today={d.today} act={act} close={()=>setEditingHours(false)} saved={affected=>setNotice(affectedNotice(affected))}/>:<HoursReadOnly settings={s}/>}
     </Panel>
