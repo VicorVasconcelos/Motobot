@@ -50,16 +50,3 @@ test('without a configured mailer recovery is unavailable and no link is produce
   assert.equal(createMailer({MAIL_API_URL:'https://api.test/send',MAIL_API_KEY:'k',MAIL_FROM:'a@b.co'}).configured,true);
 });
 
-test('the public presentation page uses only the workshop settings and escapes content',async t=>{
-  const {base}=await boot(t,createMailer({}));
-  const {renderPresentation,whatsappLink}=await import('../server/presentation.js');
-  assert.equal(whatsappLink('(11) 98888-7777','oi'),'https://wa.me/5511988887777?text=oi');
-  assert.equal(whatsappLink('123','oi'),null);
-  const html=renderPresentation({settings:{name:'<b>Moto & Cia</b>',phone:'11988887777',address:'Rua "A", 1',profile:{assistantName:'Lara'}},services:[{name:'Troca de óleo',duration:30,price:8000},{name:'Diagnóstico',duration:20,price:0}]});
-  assert.ok(html.includes('&lt;b&gt;Moto &amp; Cia&lt;/b&gt;')&&!html.includes('<b>Moto'));
-  assert.ok(html.includes('R$')&&html.includes('Sob consulta')&&html.includes('https://wa.me/5511988887777'));
-  const live=await fetch(base+'/apresentacao');
-  assert.equal(live.status,200);
-  assert.match(live.headers.get('content-type'),/html/);
-  assert.ok(!(await live.text()).includes('ana@oficina.test'));
-});

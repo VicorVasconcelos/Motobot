@@ -38,14 +38,11 @@ test('delivery can only be enabled with a real fee and at least one uniquely nam
 });
 
 test('the master panel loads and saves only the current tenant retail settings',()=>{
-  const source=read('src/MasterPresentation.jsx');
-  const master=read('src/Master.jsx'),demo=read('src/MasterDemo.jsx');
+  const source=read('src/MasterRetail.jsx');
   assert.ok(source.includes("api(settingsPath,{retail:result.retail},'PATCH')"));
   assert.ok(source.includes("const retail=settings.retail||EMPTY_RETAIL"));
   assert.ok(source.includes('Regras da drogaria')&&source.includes('Esta taxa é só um exemplo'));
-  assert.ok(source.includes('Estas regras ficam salvas por empresa, mas ainda não alteram as respostas da Lara.'));
+  assert.ok(source.includes('Ao salvar, a Lara passa a usar a entrega, a taxa padrão e as áreas cadastradas no atendimento'));
   assert.ok(source.includes('role="alert"'));
-  assert.ok(master.includes('<MasterDemo go={go} setModal={setModal}/>'));
-  assert.ok(demo.includes('setModal?.({title:')&&demo.includes('onClick={confirmReapply}'));
-  assert.ok(demo.includes('Criar Drogaria Nacional (demonstração)'));
+  assert.ok(source.includes('export function RetailRulesPanel'),'o painel de regras vive em src/MasterRetail.jsx');
 });

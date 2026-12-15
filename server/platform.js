@@ -158,7 +158,7 @@ export function createPlatform(directory,options={}){
   master.post('/api/workshops/:id/charges',wrap(req=>{const r=charge(req.params.id,req.body);masterStore.audit(req.user.id,'platform_charge_created',r.id);return r;}));
   master.post('/api/charges/:id/receive',wrap(req=>{const c=one('SELECT * FROM platform_charges WHERE id=?',req.params.id);if(!c)throw Error('Cobrança não encontrada.');if(req.body.confirmation!=='RECEBIDO')throw Error('Confirme o recebimento.');if(!c.received_at){run('UPDATE platform_charges SET received_at=? WHERE id=?',now(),c.id);masterStore.audit(req.user.id,'platform_receipt_recorded',c.id);}return {ok:true};}));
   // Users, Lara learning, backup, full configuration and audit of each company: the workshop app serves none of these (server/master-admin.js).
-  registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap,env,provision,plans,accessBlock});
+  registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap,env});
   // LGPD tools of the master panel (export / erasure of a company, retention): the routes answer only with LGPD_TOOLS on.
   const tenantLgpd=createTenantLgpd({masterStore,root,env,instances,getRuntime,google,erasing});
   registerMasterLgpd(master,{masterStore,getRuntime,tenantLgpd,env,graceDays:options.lgpdGraceDays});

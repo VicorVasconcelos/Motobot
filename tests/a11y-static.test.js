@@ -2,7 +2,7 @@
 //  1. ESLint with the project's own config: every jsx-a11y rule (and the local "labelled-control" rule) is an error and src/ has no violation.
 //  2. A scanner of its own over src/**/*.jsx (espree), so the result does not depend on the lint configuration: field without label, button/link
 //     without a name, img without alt, positive tabindex, landmark main and skip link in each shell.
-//  3. The HTML that the server renders for the public pages (/cadastro, /apresentacao, /consent, páginas legais): lang, title, viewport,
+//  3. The HTML that the server renders for the public pages (/cadastro, /consent, páginas legais): lang, title, viewport,
 //     exactly one main and one h1, skip link with a real target, labels, names, alt, unique ids, aria-invalid pointing to its message.
 // The behaviour in a real browser (axe-core, focus, dialogs, touch targets) is in the end-to-end script, which runs axe-core in both themes.
 import assert from 'node:assert/strict';
@@ -18,8 +18,6 @@ import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
 import {createPrivacy} from '../server/privacy.js';
 import {registerLegalPages} from '../server/legal-pages.js';
-import {renderPresentation} from '../server/presentation.js';
-import {presetContent} from '../server/presentation-presets.js';
 import {errorField,renderSignup,signupSchema} from '../server/signup.js';
 
 const ROOT=path.resolve(import.meta.dirname,'..');
@@ -203,11 +201,6 @@ test('páginas públicas: lang, título, viewport, um <main> e um <h1>, skip lin
     '/cadastro (com termos)':renderSignup({trialDays:7,env:{},terms:{label:'Li e aceito os Termos de Uso e a Política de Privacidade.',version:'1'},legalLinks}),
     '/cadastro (erro de senha)':renderSignup({trialDays:7,env:{},error:'A senha precisa ter pelo menos 12 caracteres.',values:{company:'Oficina',name:'Fulano',email:'f@x.co'}}),
     '/cadastro (erro geral)':renderSignup({trialDays:7,env:{},error:'Muitas tentativas. Tente novamente mais tarde.'}),
-    '/apresentacao':renderPresentation({settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000}]}),
-    '/apresentacao (mínima)':renderPresentation({settings:{},services:[]}),
-    '/apresentacao (links legais)':renderPresentation({settings:{name:'Oficina X'},services:[],legalLinks}),
-    '/apresentacao (drogaria, modelo Drogaria Nacional)':renderPresentation({settings:{profile:{segment:'drogaria'},presentation:presetContent('drogaria-nacional')},services:[],base:'/w/drogaria-nacional'}),
-    '/apresentacao (drogaria, modelo genérico, links legais)':renderPresentation({settings:{profile:{segment:'drogaria'},presentation:presetContent('drogaria',{name:'Drogaria Exemplo'})},services:[],legalLinks}),
     '/consent':privacy.renderConsent(token,store.settings()),
     '/consent/terms':privacy.renderTerms(token,store.settings()),
     '/consent (link indisponível)':privacy.unavailablePage(),

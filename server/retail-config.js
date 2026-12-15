@@ -1,11 +1,11 @@
 import {z} from 'zod';
-import {cleanText} from './presentation-config.js';
+import {cleanText} from './brand.js';
 
 // settings.retail (version 1): the operational rules of a company of the "drogaria" segment (delivery, pickup, payment, prescription).
-// Like settings.presentation it lives in the company's own settings (outside "business" and outside "presentation"), is edited only in the master
+// It lives in the company's own settings (outside "business"), is edited only in the master
 // panel (server/master-admin.js) and is validated here, strictly, before it is saved. Absent (or null) means "no rules": the behaviour that exists today.
 // Money is always an integer number of cents. A delivery fee marked as example (example:true) is only an illustration: it can never be active,
-// its label always says "Exemplo", and nothing public shows it (the public page of Fatia 0 reads only settings.presentation).
+// its label always says "Exemplo", and nothing public shows it.
 
 const PREFIX='Regras da drogaria: ';
 

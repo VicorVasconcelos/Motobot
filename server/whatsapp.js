@@ -37,7 +37,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
   function update(value){state={...state,...value,updatedAt:now()};}
   function withinReplyScope(phone,settings){return settings.replyScope==='all'||(settings.replyScope==='test'&&!!settings.testPhone&&phone===settings.testPhone);}
   function eligible(customer){const s=store.settings();return !!(!customer.is_demo&&privacy?.accepted(customer.id)&&s.autoReply&&withinReplyScope(customer.phone,s));}
-  function demoRoute(c,customer){const s=store.settings();return c.channel==='whatsapp_demo'&&!!customer.is_demo&&s.demoWhatsApp&&s.replyScope==='test'&&!!s.testPhone&&s.demoCustomerId===customer.id&&c.external_id===`demo:${customer.id}:${s.testPhone}`;}
+  // Demo customers live only in the simulator: nothing of theirs ever goes through the real WhatsApp, in either direction.
   async function start(){if(process.env.ENABLE_WHATSAPP==='false'){update({error:'WhatsApp desativado pela variável ENABLE_WHATSAPP.'});return state;}if(starting||state.status==='ready'||state.status==='qr')return state;starting=true;stopping=false;const current=++epoch;update({status:'starting',qr:null,error:null});
     try{clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
       client=factory({authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}});
@@ -51,7 +51,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
     }catch(e){starting=false;update({status:'error',qr:null,error:'Não foi possível iniciar o navegador do WhatsApp. Verifique o Chromium no servidor.'});store.audit('system','whatsapp_init_failed',e.name||'Error');return state;}
   }
   async function stop(logout=false){stopping=true;epoch++;const old=client;client=null;starting=false;if(old){if(logout)await old.logout().catch(()=>{});await old.destroy().catch(()=>{});}update({status:'disconnected',qr:null,number:null,name:null,error:null});}
-  async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){const customer=core.required('customers',conversation.customer_id);const presentation=demoRoute(conversation,customer);if(conversation.channel==='demo'||(customer.is_demo&&!presentation)){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}if(!privacy?.accepted(customer.id)&&!(automated&&privacyNotice))throw Error('O cliente ainda não aceitou o termo de atendimento e memória.');if(automated&&!privacyNotice&&!eligible(customer))return {skipped:true};if(state.status!=='ready'||!client)throw Error('Conecte o WhatsApp antes de enviar.');if(typeof text!=='string'||!text.trim()||text.length>10000)throw Error('Mensagem inválida.');const sent=await client.sendMessage(presentation?store.settings().testPhone+'@c.us':conversation.external_id||customer.phone+'@c.us',text,{sendSeen:false});bot.message(conversation.id,'out',text,{externalId:messageKey(sent||{}),status:sent?'sent':'submitted',engine:privacyNotice?'privacidade':automated?'MotoBot':'equipe'});return {sent:true,confirmed:!!sent};}
+  async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){const customer=core.required('customers',conversation.customer_id);if(conversation.channel==='demo'||customer.is_demo){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}if(!privacy?.accepted(customer.id)&&!(automated&&privacyNotice))throw Error('O cliente ainda não aceitou o termo de atendimento e memória.');if(automated&&!privacyNotice&&!eligible(customer))return {skipped:true};if(state.status!=='ready'||!client)throw Error('Conecte o WhatsApp antes de enviar.');if(typeof text!=='string'||!text.trim()||text.length>10000)throw Error('Mensagem inválida.');const sent=await client.sendMessage(conversation.external_id||customer.phone+'@c.us',text,{sendSeen:false});bot.message(conversation.id,'out',text,{externalId:messageKey(sent||{}),status:sent?'sent':'submitted',engine:privacyNotice?'privacidade':automated?'MotoBot':'equipe'});return {sent:true,confirmed:!!sent};}
   async function unknownSender(message,number,settings,choice){
     const key=privacy.numberKey(number);
     sweepKeys(waiting,PENDING_TTL_MS);sweepKeys(noticed,NOTICE_TTL_MS);
@@ -80,32 +80,33 @@ export function createWhatsApp(store,core,bot,{clientFactory,privacy}={}){
   async function receive(message){let receiveStage='dedupe';try{const externalId=messageKey(message);if(!externalId){store.audit('system','whatsapp_message_id_unresolved',JSON.stringify({type:typeof message.id,keys:message.id&&typeof message.id==='object'?Object.keys(message.id).slice(0,12):[]}));return;}if(store.one('SELECT id FROM messages WHERE external_id=?',externalId))return;
     receiveStage='contact';let contact={};try{contact=(await message.getContact())||{};}catch{store.audit('system','whatsapp_contact_fallback');}
     receiveStage='phone';const number=await customerPhone(client,message,contact);if(!number){store.audit('system','whatsapp_phone_unresolved');return;}
-    receiveStage='customer';const settings=store.settings();const demo=settings.demoWhatsApp&&settings.replyScope==='test'&&settings.testPhone===number?store.one('SELECT * FROM customers WHERE id=? AND is_demo=1',settings.demoCustomerId):null;
-    const customer=demo||store.one('SELECT * FROM customers WHERE phone=?',number);
+    receiveStage='customer';const settings=store.settings();
+    const customer=store.one('SELECT * FROM customers WHERE phone=?',number);
+    if(customer?.is_demo)return;
     const consentChoice=normalizeReply(message.body);
     // M8: a number without a record is never stored before it accepts (no customer, conversation, message or clear phone): see unknownSender.
     if(!customer){if(!privacy||!settings.autoReply||!withinReplyScope(number,settings))return;receiveStage='consent';await unknownSender(message,number,settings,consentChoice);return;}
-    if(!demo&&!privacy?.accepted(customer.id)&&(!settings.autoReply||!withinReplyScope(number,settings)))return;
-    if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='1'){
+    if(!privacy?.accepted(customer.id)&&(!settings.autoReply||!withinReplyScope(number,settings)))return;
+    if(!privacy?.accepted(customer.id)&&consentChoice==='1'){
       receiveStage='consent_accept';const acceptedCustomer=privacy?.acceptPending(customer.id);
       if(acceptedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);await send(c,ackText(settings),{automated:true,privacyNotice:true});return;}
     }
-    if(!demo&&!privacy?.accepted(customer.id)&&consentChoice==='2'){
+    if(!privacy?.accepted(customer.id)&&consentChoice==='2'){
       receiveStage='consent_decline';const declinedCustomer=privacy?.declinePending(customer.id);
       if(declinedCustomer){const c=bot.conversation(customer.id,'whatsapp',message.from);const contactInfo=workshopPhone(settings)?`Para atendimento humano, ligue para ${workshopPhone(settings)}.`:'Para atendimento humano, ligue para o telefone comercial da oficina.';await send(c,`Você escolheu não aceitar. O atendimento automatizado não será iniciado. ${contactInfo}`,{automated:true,privacyNotice:true});return;}
     }
-    if(!demo&&!privacy?.accepted(customer.id)){
+    if(!privacy?.accepted(customer.id)){
       receiveStage='consent';const lastInvitation=recentInvitation(customer.id);if(lastInvitation)return;const link=privacy?.invitation(customer.id);if(!link)throw Error('Não foi possível iniciar o fluxo de consentimento.');invited.set(customer.id,Date.now());
       const contactInfo=workshopPhone(settings)?`Se preferir atendimento humano, ligue para ${workshopPhone(settings)}.`:'Depois de aceitar, se preferir falar com uma pessoa, envie ATENDENTE.';
       const invitation=invitationText(settings,link,contactInfo);
       try{await client.sendMessage(message.from,invitation,{sendSeen:false});}catch(e){invited.delete(customer.id);throw e;}
       store.audit('system','privacy_consent_link_sent',customer.id);return;
     }
-    receiveStage='conversation';const c=bot.conversation(customer.id,demo?'whatsapp_demo':'whatsapp',demo?`demo:${customer.id}:${number}`:message.from);let mediaId=null;
+    receiveStage='conversation';const c=bot.conversation(customer.id,'whatsapp',message.from);let mediaId=null;
     if(message.hasMedia){try{const media=await message.downloadMedia();const mime=media?.mimetype?.split(';')[0];const allowed={'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','application/pdf':'pdf','audio/ogg':'ogg','audio/mpeg':'mp3'};if(media&&allowed[mime]&&media.data.length<18*1024*1024){const buffer=Buffer.from(media.data,'base64');if(buffer.length<=12*1024*1024){mediaId=id();const filename=mediaId+'.'+allowed[mime];fs.writeFileSync(path.join(store.dir,'media',filename),buffer,{mode:0o600});const pending=store.one("SELECT id FROM quotes WHERE customer_id=? AND status='analysis' ORDER BY created_at DESC LIMIT 1",customer.id);store.run('INSERT INTO media VALUES(?,?,?,?,?,?,?,?,?)',mediaId,customer.id,c.id,pending?.id||null,mime,String(media.filename||filename).slice(0,200),buffer.length,filename,now());}}}catch{store.audit('system','media_receive_failed',c.id);}}
     receiveStage='message';bot.message(c.id,'in',String(message.body||'').slice(0,12000)||(mediaId?'Arquivo recebido.':'Mensagem sem texto.'),{externalId,mediaId,engine:'whatsapp'});
-    const preference=bot.preference?.(c,String(message.body||''));if(preference){if(demoRoute(c,customer)?settings.autoReply:eligible(customer))await send(c,preference,{automated:true});return;}
-    if(!(demoRoute(c,customer)?settings.autoReply:eligible(customer))||c.human)return;if(message.hasMedia&&!message.body){await send(c,mediaId?'Arquivo recebido e anexado ao atendimento. A equipe poderá avaliar.':'Não consegui salvar esse arquivo. Envie uma imagem, vídeo MP4 ou PDF de até 12 MB.',{automated:true});return;}
+    const preference=bot.preference?.(c,String(message.body||''));if(preference){if(eligible(customer))await send(c,preference,{automated:true});return;}
+    if(!eligible(customer)||c.human)return;if(message.hasMedia&&!message.body){await send(c,mediaId?'Arquivo recebido e anexado ao atendimento. A equipe poderá avaliar.':'Não consegui salvar esse arquivo. Envie uma imagem, vídeo MP4 ou PDF de até 12 MB.',{automated:true});return;}
     receiveStage='bot';let response;try{response=await bot.respond(c.id,String(message.body||''));if(response&&typeof response.text!=='string')throw new TypeError('A resposta do atendimento não contém texto.');}catch(e){response={text:isUserFacing(e)?e.message:reportInternalError(store,bot.memory,c,e,{stage:'whatsapp_respond',text:String(message.body||'')}),engine:'fluxo · erro'};}if(response){receiveStage='send';await send(c,response.text,{automated:true,privacyNotice:response.engine==='privacidade'});}
     }catch(e){e.motobotStage=receiveStage;throw e;}
   }

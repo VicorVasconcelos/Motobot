@@ -23,7 +23,6 @@ import {createPrivacy,TERMS_VERSION} from '../server/privacy.js';
 import {createPlatform} from '../server/platform.js';
 import {localClock} from '../server/core.js';
 import {trialEnd,welcomeText,renderSignup} from '../server/signup.js';
-import {renderPresentation} from '../server/presentation.js';
 import {legalFooterLinks,legalPagesEnabled,renderMarkdown} from '../server/legal-pages.js';
 import {createHash} from 'node:crypto';
 import {classifyLearning} from '../server/learning-class.js';
@@ -613,9 +612,8 @@ test('trial: the texts served by the server say 7 days for the open signup and n
   assert.doesNotMatch(signup,/2 meses|dois meses|60 dias/i);
   assert.match(welcomeText({url:'https://app.test/w/x/',planName:'Teste gratuito',trialDays:7,phone:'(61) 9-8277-5972'}),/7 dias de teste gratuito/);
   assert.doesNotMatch(renderSignup({trialDays:7}),/2 meses|dois meses/i);
-  assert.doesNotMatch(renderPresentation({settings:{name:'Oficina X'},services:[]}),/2 meses|dois meses|teste gratuito/i,'a apresentação da oficina não fala de teste');
-  // Nothing in the files that serve text (sign-up page, e-mails, presentation, master panel) states 2 months.
-  for(const file of ['signup.js','mailer.js','presentation.js','master-admin.js','plans.js'])assert.doesNotMatch(fs.readFileSync(new URL('../server/'+file,import.meta.url),'utf8').replaceAll('condição comercial assistida (2 meses), concedida pela equipe KodeX',''),/\b(?:2|dois) meses\b/i,file);
+  // Nothing in the files that serve text (sign-up page, e-mails, master panel) states 2 months.
+  for(const file of ['signup.js','mailer.js','master-admin.js','plans.js'])assert.doesNotMatch(fs.readFileSync(new URL('../server/'+file,import.meta.url),'utf8').replaceAll('condição comercial assistida (2 meses), concedida pela equipe KodeX',''),/\b(?:2|dois) meses\b/i,file);
   assert.ok(platform);
 });
 
@@ -888,14 +886,11 @@ const sha=text=>createHash('sha256').update(text).digest('hex');
 // SHA-256 of what these pages looked like BEFORE the legal-pages change (measured on the original code): with the flag off nothing about them may differ.
 // Re-measured once for M13 (accessibility): the same four pages, with the legal flag off, after the markup and CSS of the accessibility work (skip link, focus ring,
 // field border with 3:1, aria-invalid on the field that has the error). The legal texts and the routes were not touched. The guard stays what it was: with the flag off,
-// the page is exactly what the code renders without legal links (the assertions below compare it with renderSignup/renderPresentation without them).
+// the page is exactly what the code renders without legal links (the assertions below compare it with renderSignup without them).
 const BASELINE={
   signup:'7a90cb1b46b7f612fb8d126cbed876bf7c1e46b0ff5319d382059ec527c89bf1',
   signupError:'d3a0b2b775994e797634d3a7ea88c715e0932d73da1cbd49c9820b96690bf07e',
-  presentation:'1b18e3fd6810d598c426418640b25be9854b832b771a2e6c01b34c8dda5d1be5',
-  presentationMin:'59050968c26375713fbe0a4aea4c8967f5a8b125b670cd3d6e853efe25c4edb0'
 };
-const PRESENTATION_INPUT={settings:{name:'Oficina X',phone:'(61) 99999-0000',address:'Rua A, 1',profile:{assistantName:'Duda'}},services:[{name:'Troca de óleo',duration:60,price:8000},{name:'Avaliação',duration:30,price:0}]};
 const SIGNUP_ERROR_INPUT={trialDays:3,error:'Erro',values:{company:'A',name:'B',email:'c@d.e'},env:{KODEX_CONTACT_PHONE:'(11) 91111-2222'}};
 const LEGAL_MD=`# Política de Privacidade — [RAZAO_SOCIAL]
 
@@ -938,16 +933,11 @@ test('legal pages: with the flag off every route is 404 (even with the folder an
     assert.equal((await world.get('/w/oficina-legal/privacidade')).status,404);
     const signup=await (await world.get('/cadastro')).text();
     assert.equal(sha(signup),BASELINE.signup,'o /cadastro é idêntico ao de antes');assert.ok(!/privacidade|termos|cookies/i.test(signup.replace(/Política|Termos?/g,'')),'nenhum link legal no rodapé');
-    const presentation=await (await world.get('/w/oficina-legal/apresentacao')).text();
-    assert.ok(!/href="\/(?:privacidade|termos|cookies)"/.test(presentation));
   }
   assert.equal(sha(renderSignup({trialDays:7,env:{}})),BASELINE.signup);
   assert.equal(sha(renderSignup(SIGNUP_ERROR_INPUT)),BASELINE.signupError);
-  assert.equal(sha(renderPresentation(PRESENTATION_INPUT)),BASELINE.presentation);
-  assert.equal(sha(renderPresentation({settings:{},services:[]})),BASELINE.presentationMin);
   assert.deepEqual(legalFooterLinks({LEGAL_PAGES_DIR:files}),[],'sem a flag não há links');
   assert.equal(renderSignup({trialDays:7,env:{},legalLinks:[]}),renderSignup({trialDays:7,env:{}}));
-  assert.equal(renderPresentation({...PRESENTATION_INPUT,legalLinks:[]}),renderPresentation(PRESENTATION_INPUT));
 });
 
 test('legal pages: with the flag on and no folder or no file the route is 404 (nothing from a draft is ever published)',async t=>{
@@ -1040,7 +1030,7 @@ test('legal pages: missing values are reported only in the server log (once, no 
   await legalWorld(t,legalEnv(dir2));assert.equal(warnings.filter(line=>/LGPD_PUBLIC_PAGES/.test(line)).length,0);
 });
 
-test('legal pages: the footer links of /cadastro and /apresentacao appear only with the flag on, only for pages that exist, and the markup is accessible',async t=>{
+test('legal pages: the footer links of /cadastro appear only with the flag on, only for pages that exist, and the markup is accessible',async t=>{
   const dir=legalFiles({'privacidade.md':LEGAL_MD,'cookies.md':'# Cookies\n\ntexto\n'});t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   assert.deepEqual(legalFooterLinks(legalEnv(dir)),[{href:'/privacidade',label:'Política de Privacidade'},{href:'/cookies',label:'Política de Cookies'}]);
   const world=await legalWorld(t,legalEnv(dir));
@@ -1048,8 +1038,6 @@ test('legal pages: the footer links of /cadastro and /apresentacao appear only w
   assert.match(signup,/<footer[^>]*><nav aria-label="Documentos legais"><ul><li><a href="\/privacidade">Política de Privacidade<\/a><\/li><li><a href="\/cookies">Política de Cookies<\/a><\/li><\/ul><\/nav><\/footer>/);
   assert.doesNotMatch(signup,/href="\/termos"/);
   assert.notEqual(sha(signup),BASELINE.signup);
-  const presentation=await (await world.get('/w/oficina-legal/apresentacao')).text();
-  assert.match(presentation,/<nav aria-label="Documentos legais"><ul><li><a href="\/privacidade">Política de Privacidade<\/a><\/li><li><a href="\/cookies">Política de Cookies<\/a><\/li><\/ul><\/nav>/);
   // the sign-up page keeps its own Content-Security-Policy (no script added); the links are plain anchors
   const page=await world.get('/cadastro');assert.match(page.headers.get('content-security-policy'),/script-src 'sha256-/);assert.doesNotMatch(signup.replace(/<script>[\s\S]*?<\/script>/,''),/<script/);
   assert.equal(sha(renderSignup({trialDays:7,env:{}})),BASELINE.signup,'a função sem links continua igual');

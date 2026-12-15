@@ -1,12 +1,6 @@
-// Pure helpers of the master panel for the Drogaria Nacional demonstration (src/MasterDemo.jsx) and for the "Regras da drogaria" of a company
-// (src/MasterPresentation.jsx): the state of the demonstration, money in cents <-> reais, and settings.retail (version 1) <-> form.
-// No React, no network. The server (server/retail-config.js, server/retail-seed.js) stays the authority; tests/retail-form.test.js compares both.
-import {cleanText} from './presentationForm.js';
-
-export const DEMO_SLUG='drogaria-nacional';
-export const DEMO_NOTICE='Empresa de demonstração da Drogaria Nacional, sem página pública. A marca só pode ser usada publicamente após autorização do dono da Drogaria Nacional.';
-export const REAPPLY_WARNING='Isto SOBRESCREVE a marca e as regras da drogaria com o modelo original. Edições feitas no painel serão perdidas.';
-export const RETAIL_NOTE='Estas regras ainda não são usadas pelo atendimento (fluxo de pedidos na próxima etapa).';
+// Pure helpers of the master panel's "Regras da drogaria" (src/MasterRetail.jsx): money in cents <-> reais and
+// settings.retail (version 1) <-> form. No React, no network. The server (server/retail-config.js) stays the authority.
+export const RETAIL_NOTE='Estas regras valem para o atendimento da Lara pelo WhatsApp: entrega, retirada e pagamento.';
 export const RETAIL_LIMITS=Object.freeze({areaName:60,areas:50,amount:100000000});
 export const EMPTY_RETAIL=Object.freeze({
   v:1,
@@ -15,14 +9,6 @@ export const EMPTY_RETAIL=Object.freeze({
   payment:{methods:['pix_on_delivery','cash','card_on_delivery'],online:false},
   prescription:{policy:'pharmacist_only'}
 });
-
-// ---------------------------------------------------------------- state of the demonstration (answer of GET /demo/drogaria-nacional)
-// absent: the company does not exist; blocked: it exists but its access is blocked (the server says why); published / unpublished: its page opens or not.
-export function demoState(view){
-  if(!view||!view.exists)return {key:'absent',label:'Não criada',badge:'pending',detail:''};
-  if(view.access)return {key:'blocked',label:'Bloqueada',badge:'failed',detail:String(view.access)};
-  return {key:'created',label:'Criada',badge:'active',detail:''};
-}
 
 // ---------------------------------------------------------------- money: cents (integers, as the server stores) <-> "R$ 6,00"
 export function formatMoney(cents){
@@ -40,6 +26,9 @@ export function parseMoney(text){
 // A fee that is only an illustration is ALWAYS written as such: "Exemplo: R$ 6,00".
 export const exampleFeeLabel=cents=>'Exemplo: '+formatMoney(cents);
 export const feeLabel=(cents,example)=>example?exampleFeeLabel(cents):'Taxa de entrega: '+formatMoney(cents);
+
+// Plain text: Unicode NFC, line breaks and tabs become a space, control, zero-width and bidi-override characters disappear, spaces collapse.
+export const cleanText=value=>typeof value==='string'?value.normalize('NFC').replace(/[\r\n\t\u2028\u2029]+/g,' ').replace(/[\u0000-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/g,'').replace(/ {2,}/g,' ').trim():'';
 
 // ---------------------------------------------------------------- reading of settings.retail
 const METHOD_LABELS={pix_on_delivery:'Pix na entrega',cash:'Dinheiro',card_on_delivery:'Cartão na entrega'};

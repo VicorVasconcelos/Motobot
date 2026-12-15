@@ -5,8 +5,8 @@ import {api,brl,date,stamp} from './api';
 import {isValidId,masterPath,seg} from './masterRoutes';
 import {safeUrl} from './safeUrl';
 import {auditActor,auditDetail,auditLabel,groupAudit} from './auditLabels';
-import {DemoForm,KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,ROLE_LABELS,SettingsForm,WorkshopForm,roleCounts,roleKey,roleOptions} from './MasterForms';
-import {PresentationPanel} from './MasterPresentation';
+import {KIND_LABELS,LIFECYCLE,MODULE_LABELS,PROVIDER_LABELS,ROLE_LABELS,SettingsForm,WorkshopForm,roleCounts,roleKey,roleOptions} from './MasterForms';
+import {RetailRulesPanel} from './MasterRetail';
 
 const DIRECTION_LABELS={both:'Nos dois sentidos',to_google:'Somente do MotoBot para o Google',from_google:'Somente do Google para o MotoBot'};
 
@@ -313,22 +313,19 @@ function BackupPanel({id}){
 // All company settings except the AI ones (they stay on the main bot, tab "Bots e chaves"). The server answers 400 with a
 // plain-language reason; it is shown inside the form that sent the change.
 function SettingsTab({id,ctx}){
-  const {act,data:state,go}=ctx,path=`/workshops/${seg(id)}/settings`,{data,error,reload}=useResource(path);
+  const {act,data:state}=ctx,path=`/workshops/${seg(id)}/settings`,{data,error,reload}=useResource(path);
   if(!data)return <Loading error={error} retry={reload}/>;
   // A saved change remounts its form with what the server holds now; the other form keeps whatever is being typed.
   const mainKey=JSON.stringify([data.name,data.phone,data.address,data.businessHours,data.closedDates,data.welcome,data.reminderHours,data.followupDays,data.automations,data.stockCheckTimeoutMinutes,data.stockHoldMinutes,data.business]);
-  const demoKey=JSON.stringify([data.demoWhatsApp,data.demoCustomerId,data.botScope,data.demoCustomers]);
   const save=(patch,message)=>act(()=>api(path,patch,'PATCH'),message,false).then(reload);
+  const segment=data.profile?.segment||data.business?.segment;
   return <>
     <Banner error={error} retry={reload}/>
     <Panel title="Configuração da empresa" detail="Dados, horários, mensagem de boas-vindas, avisos automáticos e segmento. A inteligência artificial (provedor, chave, modelo e regras) é configurada em “Bots e chaves”.">
       <SettingsForm key={mainKey} settings={data} segments={state.segments} onSubmit={patch=>save(patch,'Configuração salva')}/>
     </Panel>
-    <Panel title="Demonstração" detail="Apresentação com um cliente fictício no WhatsApp de teste, separada da operação real.">
-      <DemoForm key={demoKey} settings={data} botLink={<Link to={masterPath.bots(id)} go={go}>Ajustar no bot principal</Link>} onSubmit={patch=>save(patch,'Demonstração atualizada')}/>
-    </Panel>
-    {/* Only for a company of the Drogaria segment (the block asks the server and renders nothing for any other); it reloads when the segment changes. */}
-    <PresentationPanel key={data.profile?.segment||data.business?.segment||''} id={id} ctx={ctx}/>
+    {/* Only for a company of the Drogaria segment; it reloads when the segment changes. */}
+    {segment==='drogaria'&&<RetailRulesPanel key={segment} id={id} ctx={ctx}/>}
     <BackupPanel id={id}/>
   </>;
 }

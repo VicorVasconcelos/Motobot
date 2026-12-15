@@ -62,7 +62,7 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     if(store.publicSettings().profile.segment==='drogaria'){
       if(c.human)return null;
       const answer=await retail.respond(c,text);
-      // A returning customer already hears the presentation from retail itself; never say it twice.
+      // A returning customer already hears the greeting from retail itself; never say it twice.
       return firstResponse&&!/sou a lara, atendente virtual/i.test(answer.text)?{...answer,text:`Olá! Sou a Lara, atendente virtual da ${store.settings().name}. ${answer.text}`} : answer;
     }
     const answer=asResponse(await handle(conversationId,text));

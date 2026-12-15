@@ -1,4 +1,4 @@
-import React,{useId,useState} from 'react';
+import React,{useState} from 'react';
 import {AlertCircle} from 'lucide-react';
 import {Button,Field,Form,Option} from './components';
 import BusinessHoursFields,{OpenNow} from './BusinessHours';
@@ -38,7 +38,7 @@ export function WorkshopForm({data,workshop,onSubmit}){
   const fields=[
     {key:'name',label:'Nome da empresa'},
     ...(workshop?[]:[{key:'slug',label:'Endereço (letras minúsculas e hífens)',placeholder:'minha-oficina',hint:'Fica em /w/endereço. Não pode ser alterado depois.'}]),
-    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label)),hint:workshop?'O segmento é definido ao criar a empresa.':'Oficina: atendimento, agenda, serviços e estoque. Drogaria: página de apresentação e (em breve) fluxo de pedidos.'},
+    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label)),hint:workshop?'O segmento é definido ao criar a empresa.':'Oficina: atendimento, agenda, serviços e estoque. Drogaria: catálogo, pedidos e atendimento pelo WhatsApp.'},
     {key:'plan_id',label:'Plano do catálogo',required:!workshop||!!workshop.plan_id,options:[...(workshop&&!workshop.plan_id?[Option('','Sem plano do catálogo (acesso mantido)')]:[]),...plans.map(p=>Option(p.id,`${p.name}${p.active?'':' (inativo)'}`))]},
     ...(workshop?[{key:'status',label:'Situação',options:[Option('active','Ativa'),Option('suspended','Suspensa'),Option('canceled','Cancelada')]}]:[]),
     {key:'trial_ends_on',label:'Teste gratuito até',type:'date',required:false,hint:'Vazio usa o período de teste do plano. Depois da data, o acesso é bloqueado até haver um plano ativo.'},
@@ -157,31 +157,3 @@ export function SettingsForm({settings,segments,onSubmit}){
   </form>;
 }
 
-// Presentation mode. The bot scope is shown, never edited here: it belongs to the company's main bot.
-export function DemoForm({settings,botLink,onSubmit}){
-  const [before]=useState(()=>({demoWhatsApp:!!settings.demoWhatsApp,demoCustomerId:settings.demoCustomerId||''})),[v,setV]=useState(before);
-  const scope=settings.botScope||{},limited=scope.replyScope==='test'&&!!scope.testPhone,customers=settings.demoCustomers||[],noteId=useId();
-  const {busy,error,submit}=useSubmit(async()=>{
-    if(v.demoWhatsApp&&!v.demoCustomerId)throw Error('Selecione o cliente DEMO da apresentação.');
-    const patch={};
-    if(v.demoWhatsApp!==before.demoWhatsApp)patch.demoWhatsApp=v.demoWhatsApp;
-    if(v.demoCustomerId!==before.demoCustomerId)patch.demoCustomerId=v.demoCustomerId;
-    if(!Object.keys(patch).length)throw Error('Nenhuma alteração para salvar.');
-    await onSubmit(patch);
-  });
-  const blocked=!limited&&!v.demoWhatsApp;
-  return <form onSubmit={submit} aria-label="Demonstração">
-    <dl className="detail-list compact">
-      <div><dt>Resposta automática do bot principal</dt><dd>{scope.autoReply?'Ligada':'Desligada'}</dd></div>
-      <div><dt>Alcance do bot principal</dt><dd>{scope.replyScope==='test'?'Somente o número de teste':'Todos os clientes'}</dd></div>
-      <div><dt>Número de teste</dt><dd>{scope.testPhone||'Não definido'}</dd></div>
-    </dl>
-    <p id={noteId} className="quiet-note">A demonstração exige alcance somente para o número de teste, definido no bot principal.{botLink&&<> {botLink}</>}</p>
-    {blocked&&<p className="key-warning">Para ligar a demonstração, deixe o bot principal com o alcance “somente o número de teste” e informe o número de teste.</p>}
-    {v.demoWhatsApp&&!limited&&<p role="alert" className="error"><AlertCircle size={18}/>O bot principal não está mais limitado ao número de teste. Desligue a demonstração ou ajuste o bot principal.</p>}
-    <label className="toggle"><input type="checkbox" checked={v.demoWhatsApp} disabled={blocked} aria-describedby={noteId} onChange={e=>setV(c=>({...c,demoWhatsApp:e.target.checked}))}/><span><b>Usar a demonstração no WhatsApp de teste</b><small>Somente o número de teste conversa como o cliente fictício. Reservas, orçamentos e agendamentos recebem a marca DEMO. Desligada, o atendimento usa o cadastro real.</small></span></label>
-    <Field label="Cliente da demonstração" hint={customers.length?undefined:'Nenhum cliente DEMO cadastrado. Peça para a oficina carregar os dados de demonstração.'}><select value={v.demoCustomerId} onChange={e=>setV(c=>({...c,demoCustomerId:e.target.value}))}><option value="">Selecione um cliente DEMO</option>{v.demoCustomerId&&!customers.some(c=>c.id===v.demoCustomerId)&&<option value={v.demoCustomerId}>Cliente atual (fora da lista DEMO)</option>}{customers.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-    <FormError message={error}/>
-    <div className="form-actions"><Button type="submit" busy={busy}>Salvar demonstração</Button></div>
-  </form>;
-}

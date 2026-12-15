@@ -568,43 +568,14 @@ summary{padding-block:4px;cursor:pointer}
   .hours-copy .button{width:100%}
   .closed-dates li .button{min-height:44px}
 }
-/* ---------- Apresentação pública (painel mestre): situação, cores, medida de contraste, passos e benefícios ---------- */
-.panel>.pres-block{margin:24px}
-.pres-block>*+*{margin-top:12px}
-.pres-url{display:block;overflow-wrap:anywhere;color:var(--text)}
-.pres-list{display:grid;gap:14px;min-width:0}
-.pres-item{min-width:0;margin:0;padding:14px;border:1px solid var(--line-surface);border-radius:12px;background:var(--bg-surface)}
-.pres-item>legend{padding:0 6px;color:var(--text);font-size:13px;font-weight:700}
-.pres-item>.field,.pres-item>.row-actions{margin-top:12px}
+/* ---------- Regras da drogaria (painel mestre) ---------- */
 .form-section>.row-actions,.form-section>.field-error{margin-top:12px}
 .retail-summary{margin:12px 0 18px}
 .retail-example{color:var(--text)}
 .retail-area{margin:14px 0;padding:14px;border:1px solid var(--border);border-radius:10px}
 .retail-rules-form>.form-section>.toggle+.form-grid{margin-top:14px}
 .field-error{display:block;color:var(--danger);font-size:12px;font-weight:650;line-height:1.5;overflow-wrap:anywhere}
-.color-row{display:flex;align-items:center;gap:10px;min-width:0}
-.color-row>input[type=text]{flex:1 1 auto;width:auto;min-width:0}
-.color-row>.color-picker{flex:none;width:56px;min-height:44px;padding:4px;cursor:pointer}
-.pres-contrast{margin-top:18px;padding:14px;border:1px solid var(--line-surface);border-radius:12px;background:var(--bg-surface);color:var(--text)}
-.pres-contrast>b{font-size:13px}
-.pres-contrast-summary{margin:8px 0 0;color:var(--text-2);font-size:12.5px}
-.pres-contrast-summary.bad{color:var(--danger);font-weight:650}
-.pres-contrast ul{display:grid;gap:10px;margin:12px 0 0;padding:0;list-style:none}
-.pres-contrast li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;min-width:0;font-size:12.5px;color:var(--text)}
-.pres-contrast-text{min-width:0;overflow-wrap:anywhere}
-.pres-contrast-state{display:inline-flex;align-items:center;gap:4px;color:var(--text-2);font-weight:650;white-space:nowrap}
-.pres-contrast li.pass .pres-contrast-state{color:var(--lime)}
-.pres-contrast li.fail .pres-contrast-state{color:var(--danger)}
-.pres-swatch{display:inline-grid;place-items:center;width:32px;height:32px;border:1px solid var(--line-control);border-radius:8px;background:var(--bg-input)}
-.pres-swatch>i{width:14px;height:14px;border:1px solid var(--line-control);border-radius:4px;background:var(--bg-surface)}
-.pres-problems{margin:6px 0 0;padding-left:18px}
-@media(max-width:720px){
-  .panel>.pres-block{margin:20px}
-}
-@media(max-width:560px){
-  .pres-contrast li{grid-template-columns:auto minmax(0,1fr)}
-  .pres-contrast-state{grid-column:2}
-}
+.retail-problems{margin:6px 0 0;padding-left:18px}
 /* Drogaria tenant identity: brand colours as the tenant theme, scoped so the
    workshop tenant renders exactly as before. */
 .retail-app .sidebar{background:var(--tenant-primary)}

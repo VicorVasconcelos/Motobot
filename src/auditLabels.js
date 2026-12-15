@@ -75,9 +75,6 @@ const LABELS={
   support_access_created:'Acesso assistido temporário criado',
   support_access_revoked:'Acesso assistido revogado',
   support_session_started:'Sessão de acesso assistido iniciada',
-  presentation_saved:'Apresentação pública salva',
-  presentation_unpublished:'Apresentação pública removida',
-  presentation_preset_applied:'Modelo de apresentação aplicado',
   setup_completed:'Primeiro acesso concluído (gerente da oficina criado)',
   user_created:'Usuário criado',
   user_access_changed:'Acesso de usuário alterado',
@@ -116,11 +113,8 @@ const LABELS={
 // The part of an event that the label does not say. For settings the server writes the readable change in `entity`
 // ("Horário de funcionamento: Seg a sex, 08:00–18:00", "Datas fechadas: 25/12 (Natal)"); the master panel writes the list
 // of the fields it changed. Anything else stays out: an entity is often an internal identifier, which means nothing to the reader.
-const SETTING_FIELDS={name:'Nome da empresa',phone:'Telefone',address:'Endereço',opening:'Horário de funcionamento',closing:'Horário de funcionamento',lunchStart:'Horário de funcionamento',lunchEnd:'Horário de funcionamento',workingDays:'Horário de funcionamento',businessHours:'Horário de funcionamento',closedDates:'Datas fechadas',welcome:'Mensagem de boas-vindas',reminderHours:'Aviso antes do agendamento',followupDays:'Acompanhamento depois da entrega',automations:'Avisos automáticos',stockCheckTimeoutMinutes:'Prazo da conferência de estoque',stockHoldMinutes:'Prazo de reserva do horário',business:'Segmento e assistente',presentation:'Apresentação pública',retail:'Regras da drogaria',demoWhatsApp:'Demonstração',demoCustomerId:'Demonstração'};
-// The model the master applied (the company's trail writes the model id in `entity`, the master's trail writes "company:model").
-const PRESET_NAMES={'drogaria-nacional':'Drogaria Nacional (com a marca do cliente)',drogaria:'Drogaria genérica (sem marca)'};
+const SETTING_FIELDS={name:'Nome da empresa',phone:'Telefone',address:'Endereço',opening:'Horário de funcionamento',closing:'Horário de funcionamento',lunchStart:'Horário de funcionamento',lunchEnd:'Horário de funcionamento',workingDays:'Horário de funcionamento',businessHours:'Horário de funcionamento',closedDates:'Datas fechadas',welcome:'Mensagem de boas-vindas',reminderHours:'Aviso antes do agendamento',followupDays:'Acompanhamento depois da entrega',automations:'Avisos automáticos',stockCheckTimeoutMinutes:'Prazo da conferência de estoque',stockHoldMinutes:'Prazo de reserva do horário',business:'Segmento e assistente',brand:'Marca da empresa',retail:'Regras da drogaria'};
 export function auditDetail(action,entity){
-  if(action==='presentation_preset_applied'){const name=PRESET_NAMES[String(entity??'').split(':').pop()];return name?'Modelo: '+name:'';}
   if(action!=='settings_saved'||typeof entity!=='string'||!entity.trim())return '';
   const text=entity.trim();
   if(/^(Horário de funcionamento|Datas fechadas): /.test(text))return text.replace(/\s+/g,' ');

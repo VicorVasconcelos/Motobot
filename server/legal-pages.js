@@ -39,7 +39,7 @@ function readPage(env,page){
     return text.trim()?text:null;
   }catch{return null;}
 }
-// The links the footers of /cadastro and /apresentacao show: none with the flag off, otherwise only the pages that have an approved file.
+// The links the footer of /cadastro shows: none with the flag off, otherwise only the pages that have an approved file.
 export function legalFooterLinks(env=process.env){
   if(!legalPagesEnabled(env))return [];
   return PAGES.filter(page=>readPage(env,page)).map(({href,label})=>({href,label}));

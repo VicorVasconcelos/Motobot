@@ -114,14 +114,13 @@ test('the workshop refuses every AI setting, even from KodeX, and keeps what the
   }
 });
 
-test('the presentation mode is set only in the master panel: the workshop refuses it and never changes the master-set scope',async t=>{
-  const {as,store,core}=await boot(t),kodex=await as('kodex@kodex.test'),owner=await as('dono@oficina.test');
-  const demo=core.createCustomer({name:'Cliente Demo',phone:'5511900000000',is_demo:true});
+test('the workshop refuses the removed demo-mode fields and never changes the master-set scope',async t=>{
+  const {as,store}=await boot(t),kodex=await as('kodex@kodex.test'),owner=await as('dono@oficina.test');
   store.saveSettings({testPhone:'5511999990000',replyScope:'test'});   // what the master panel saves
   const before=store.settings();
 
   for(const [who,call] of [['KodeX',kodex],['dono',owner]]){
-    for(const body of [{demoWhatsApp:true,demoCustomerId:demo.id},{demoWhatsApp:false},{demoCustomerId:demo.id}]){
+    for(const body of [{demoWhatsApp:true,demoCustomerId:'qualquer'},{demoWhatsApp:false},{demoCustomerId:'qualquer'}]){
       const response=await call('/api/settings','PATCH',body);
       assert.equal(response.status,400,`${who} ${JSON.stringify(body)}`);
       assert.match((await response.json()).error,/Painel mestre/);
@@ -129,14 +128,13 @@ test('the presentation mode is set only in the master panel: the workshop refuse
   }
   assert.deepEqual(store.settings(),before,'nada foi gravado pelas tentativas');
 
-  store.saveSettings({replyScope:'all',demoWhatsApp:true,demoCustomerId:demo.id});   // the master changes it later: the workshop keeps saving its own data
+  store.saveSettings({replyScope:'all'});   // the master changes it later: the workshop keeps saving its own data
   const unrelated=await kodex('/api/settings','PATCH',{name:'Oficina com novo nome'});
   assert.equal(unrelated.status,200);
   const kept=store.settings();
   assert.equal(kept.name,'Oficina com novo nome');
   assert.equal(kept.replyScope,'all','a oficina não força o alcance de volta');
   assert.equal(kept.testPhone,'5511999990000');
-  assert.equal(kept.demoWhatsApp,true,'a oficina não desliga a apresentação');
-  assert.equal(kept.demoCustomerId,demo.id);
+  assert.ok(!('demoWhatsApp' in kept)&&!('demoCustomerId' in kept),'os campos removidos não voltam');
   assert.equal(kept.aiKey,SECRET);
 });

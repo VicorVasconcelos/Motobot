@@ -274,19 +274,19 @@ test('a file-system failure in the master panel never shows server paths; the de
   assert.equal(runtime.store.all("SELECT id FROM audit WHERE action='database_backup'").length,0);
 });
 
-test('editing only the name never revalidates the presentation: an older company with it on and scope "all" can still be renamed',async t=>{
+test('an older company with the removed demo-mode fields stored can still be renamed, and those fields are refused',async t=>{
   const {platform,api}=await boot(t),company=newCompany(platform,'Oficina Antiga'),id=company.id,runtime=platform.getRuntime(id);
-  runtime.store.saveSettings({demoWhatsApp:true,demoCustomerId:'',replyScope:'all',testPhone:''});
+  runtime.store.saveSettings({demoWhatsApp:true,demoCustomerId:'qualquer',replyScope:'all',testPhone:''});
   const renamed=await body(await api(`/workshops/${id}/settings`,'PATCH',{name:'Oficina Antiga Motos'}));
   assert.equal(renamed.name,'Oficina Antiga Motos');
+  assert.ok(!('demoWhatsApp' in renamed)&&!('demoCustomerId' in renamed),'os campos removidos não voltam na configuração');
   assert.equal((await body(await api(`/workshops/${id}/settings`,'PATCH',{reminderHours:10,welcome:'Olá! Seja bem-vindo.'}))).reminderHours,10,'outros campos também');
-  assert.equal(runtime.store.settings().demoWhatsApp,true,'a apresentação segue como estava');
-  // Touching the presentation itself is still checked.
-  assert.match(await errorOf(await api(`/workshops/${id}/settings`,'PATCH',{demoCustomerId:'qualquer'})),/somente ao número de teste/);
-  assert.match(await errorOf(await api(`/workshops/${id}/settings`,'PATCH',{demoWhatsApp:true})),/somente ao número de teste/);
+  // The removed fields are unknown keys now: refused, and nothing is saved.
+  for(const patch of [{demoWhatsApp:true},{demoWhatsApp:false},{demoCustomerId:'qualquer'},{name:'Nome que não grava',demoWhatsApp:true}]){
+    assert.equal((await api(`/workshops/${id}/settings`,'PATCH',patch)).status,400,JSON.stringify(patch));
+  }
   assert.equal(runtime.store.settings().name,'Oficina Antiga Motos');
-  // Turning it off is always possible.
-  assert.equal((await body(await api(`/workshops/${id}/settings`,'PATCH',{demoWhatsApp:false}))).demoWhatsApp,false);
+  assert.ok(!('demoWhatsApp' in runtime.store.settings())&&!('demoCustomerId' in runtime.store.settings()));
 });
 
 test('the last active manager of a company cannot be deactivated or demoted; role changes follow the KodeX rule',async t=>{
@@ -390,8 +390,8 @@ test('backup: a failure while preparing the copy still leaves nothing on disk an
 test('full configuration: every field that left the workshop is edited here, AI fields are not',async t=>{
   const {platform,api,masterId}=await boot(t),company=newCompany(platform,'Oficina Alfa'),id=company.id,runtime=platform.getRuntime(id);
   const view=await body(await api(`/workshops/${id}/settings`));
-  for(const key of ['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays','welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business','profile','botScope','demoCustomers'])assert.ok(key in view,key);
-  for(const key of ['aiKey','hasApiKey','aiModel','aiProvider','aiEnabled','personality','autoReply','replyScope','testPhone'])assert.ok(!(key in view),'campo de IA fora da configuração: '+key);
+  for(const key of ['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays','welcome','reminderHours','followupDays','automations','business','profile'])assert.ok(key in view,key);
+  for(const key of ['aiKey','hasApiKey','aiModel','aiProvider','aiEnabled','personality','autoReply','replyScope','testPhone','demoWhatsApp','demoCustomerId'])assert.ok(!(key in view),'campo fora da configuração: '+key);
   const aiBefore=Object.fromEntries(['aiProvider','aiModel','aiEnabled','personality','autoReply','replyScope','testPhone'].map(k=>[k,runtime.store.settings()[k]]));
 
   const patch={welcome:'Olá! Aqui é a Oficina Alfa, como podemos ajudar?',reminderHours:12,followupDays:5,automations:true,
@@ -423,42 +423,27 @@ test('full configuration: every field that left the workshop is edited here, AI 
   assert.equal(platform.masterStore.all("SELECT id FROM audit WHERE action='settings_saved'").length,2);
 });
 
-test('presentation mode needs the main bot limited to the test number and a DEMO customer, and the bot cannot leave that scope while it is on',async t=>{
+test('the main bot scope is free: a DEMO simulator customer does not lock it, and the removed demo-mode fields are refused',async t=>{
   const {platform,api}=await boot(t),company=newCompany(platform,'Oficina Alfa'),id=company.id,runtime=platform.getRuntime(id);
-  const stamp=new Date().toISOString(),demoId=randomUUID(),realId=randomUUID();
+  const stamp=new Date().toISOString(),demoId=randomUUID();
   runtime.store.run('INSERT INTO customers(id,name,phone,is_demo,created_at) VALUES(?,?,?,1,?)',demoId,'Cliente Demonstração','5511900000001',stamp);
-  runtime.store.run('INSERT INTO customers(id,name,phone,is_demo,created_at) VALUES(?,?,?,0,?)',realId,'Cliente Real','5511900000002',stamp);
-  const enable=customer=>api(`/workshops/${id}/settings`,'PATCH',{demoWhatsApp:true,demoCustomerId:customer});
-
-  // Scope "all", or no test phone: refused.
-  runtime.store.saveSettings({replyScope:'all',testPhone:'5511999990000'});
-  assert.match(await errorOf(await enable(demoId)),/somente ao número de teste/);
-  runtime.store.saveSettings({replyScope:'test',testPhone:''});
-  assert.match(await errorOf(await enable(demoId)),/somente ao número de teste/);
   runtime.store.saveSettings({replyScope:'test',testPhone:'5511999990000'});
-  // The customer must exist and be a DEMO one.
-  assert.equal((await enable('nao-existe')).status,400);
-  assert.equal((await api(`/workshops/${id}/settings`,'PATCH',{demoWhatsApp:true})).status,400,'sem cliente DEMO');
-  assert.match(await errorOf(await enable(realId)),/cliente DEMO/);
-  assert.equal(runtime.store.settings().demoWhatsApp,false);
-  const on=await body(await enable(demoId));
-  assert.equal(on.demoWhatsApp,true);assert.equal(on.demoCustomerId,demoId);assert.deepEqual(on.demoCustomers,[{id:demoId,name:'Cliente Demonstração'}]);
-  assert.deepEqual(on.botScope,{autoReply:false,replyScope:'test',testPhone:'5511999990000'});
 
-  // While it is on, the main bot keeps the test scope: refused with a clear message, tenant untouched.
+  // The removed fields cannot be set any more, with or without a DEMO customer.
+  for(const patch of [{demoWhatsApp:true,demoCustomerId:demoId},{demoWhatsApp:true},{demoWhatsApp:false},{demoCustomerId:demoId}]){
+    assert.equal((await api(`/workshops/${id}/settings`,'PATCH',patch)).status,400,JSON.stringify(patch));
+  }
+  assert.ok(!('demoWhatsApp' in runtime.store.settings())&&!('demoCustomerId' in runtime.store.settings()));
+
+  // Nothing locks the main bot to the test scope: widening it and clearing the test phone both work.
   const bots=(await body(await api(`/workshops/${id}/bots`))).bots,primary=bots.find(b=>b.is_primary);
-  assert.match(await errorOf(await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{reply_scope:'all'})),/apresentação.*ligada/);
-  assert.match(await errorOf(await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{test_phone:''})),/apresentação.*ligada/);
-  assert.equal(runtime.store.settings().replyScope,'test');assert.equal(runtime.store.settings().testPhone,'5511999990000');
-  // Unrelated bot edits and a new test number still work.
-  assert.equal((await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{personality:'Seja objetivo e cordial.'})).status,200);
-  assert.equal((await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{test_phone:'5511988887777'})).status,200);
-  assert.equal(runtime.store.settings().testPhone,'5511988887777');
-  // Turning the presentation off frees the scope.
-  assert.equal((await body(await api(`/workshops/${id}/settings`,'PATCH',{demoWhatsApp:false}))).demoWhatsApp,false);
   assert.equal((await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{reply_scope:'all'})).status,200);
   assert.equal(runtime.store.settings().replyScope,'all');
-  assert.match(await errorOf(await enable(demoId)),/somente ao número de teste/,'com alcance geral a apresentação não liga');
+  assert.equal((await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{test_phone:''})).status,200);
+  assert.equal(runtime.store.settings().testPhone,'');
+  // Unrelated bot edits keep working, and the DEMO customer stays for the simulator.
+  assert.equal((await api(`/workshops/${id}/bots/${primary.id}`,'PATCH',{personality:'Seja objetivo e cordial.'})).status,200);
+  assert.equal(runtime.store.one('SELECT is_demo FROM customers WHERE id=?',demoId).is_demo,1);
 });
 
 test('companies are isolated: an id from another company never reaches its users, learning, settings, audit or backup',async t=>{

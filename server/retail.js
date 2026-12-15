@@ -495,9 +495,9 @@ export function createRetailConversation(store,core,ai,options={}){
   }
   if(confirmIntent)return reply('Não há pedido aguardando confirmação. Quer fazer um pedido? É só me dizer o produto.');
 
-  // Sem duplicar a apresentação: na primeira resposta da conversa o bot.js já prefixa "Olá! Sou a
+  // Sem duplicar a saudação: na primeira resposta da conversa o bot.js já prefixa "Olá! Sou a
   // Lara, atendente virtual da ...", então aqui vai só a pergunta. Cliente retornante (já recebeu
-  // alguma resposta nossa, nesta ou em outra conversa) ouve a apresentação uma única vez, daqui —
+  // alguma resposta nossa, nesta ou em outra conversa) ouve a saudação uma única vez, daqui —
   // e o bot.js não prefixa de novo quando o texto já a traz.
   if(greetingIntent){
    const returning=!!one("SELECT m.id FROM messages m JOIN conversations cv ON cv.id=m.conversation_id WHERE cv.customer_id=? AND m.direction='out' LIMIT 1",c.customer_id);

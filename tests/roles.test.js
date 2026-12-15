@@ -161,7 +161,7 @@ test('the manager and KodeX edit company data and hours; anything else answers 4
   for(const field of AI_FIELDS)assert.ok(!(field in body),`a resposta não traz ${field}`);
   const after=store.settings();
   for(const [key,value] of Object.entries(COMPANY))assert.deepEqual(after[key],value,key);
-  for(const field of [...AI_FIELDS.filter(x=>x!=='hasApiKey'),'welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business'])assert.deepEqual(after[field],before[field],`${field} segue como o mestre gravou`);
+  for(const field of [...AI_FIELDS.filter(x=>x!=='hasApiKey'),'welcome','reminderHours','followupDays','automations','business'])assert.deepEqual(after[field],before[field],`${field} segue como o mestre gravou`);
   assert.ok(store.all("SELECT id FROM audit WHERE action='settings_saved'").length>=1);
 
   assert.equal((await manager('/api/settings','PATCH',{phone:'11988887777'})).status,200,'um campo só também vale');

@@ -730,7 +730,7 @@ export function RetailCompany({d, mutate}) {
             </div>
           </div>
           <form onSubmit={saveData} className="retail-form">
-            <Field label="WhatsApp comercial (DDI + DDD)" hint="O botão público de pedidos usa este número.">
+            <Field label="WhatsApp comercial (DDI + DDD)" hint="Número que a Lara usa para atender os clientes.">
               <input value={phone} onChange={e => setPhone(e.target.value)} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="5561999999999" />
             </Field>
             <Field label="Endereço da loja">
@@ -771,7 +771,7 @@ export function RetailCompany({d, mutate}) {
           </form>
         </Panel>
 
-        <Panel title="Marca da loja" detail="Logo e cores exibidas no painel e na página pública.">
+        <Panel title="Marca da loja" detail="Logo e cores exibidas no painel da loja.">
           <div className="retail-brand-preview">
             {brand.logo?.src
               ? <img className="retail-brand-logo" src={brand.logo.src} alt={brand.logo.alt || `Logo da ${settings.name || 'loja'}`} width="170" height="84" decoding="async" />

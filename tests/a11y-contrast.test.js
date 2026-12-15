@@ -11,7 +11,6 @@ import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
 import {createPrivacy} from '../server/privacy.js';
 import {registerLegalPages} from '../server/legal-pages.js';
-import {renderPresentation} from '../server/presentation.js';
 import {renderSignup} from '../server/signup.js';
 
 const read=file=>fs.readFileSync(new URL('../'+file,import.meta.url),'utf8');
@@ -100,7 +99,7 @@ for(const [name,t] of Object.entries(signupTokens(renderSignup({trialDays:7,env:
   });
 }
 
-// ---------------------------------------------------------------- /apresentacao (fixed dark palette written in the CSS)
+// ---------------------------------------------------------------- helpers for the fixed-palette pages below
 const rule=(source,selector,property)=>{
   const escaped=selector.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   const block=new RegExp('(?:^|[}\\s;])'+escaped+'\\{([^}]*)\\}','m').exec(source)?.[1];
@@ -110,18 +109,6 @@ const rule=(source,selector,property)=>{
   return value.trim();
 };
 const colorIn=value=>/#[0-9a-f]{3,6}\b|white/i.exec(value)?.[0];
-test('/apresentacao: texto 4,5:1, botão e anel de foco',()=>{
-  const style=/<style>([\s\S]*?)<\/style>/.exec(renderPresentation({settings:{name:'Oficina',phone:'(61) 99999-0000'},services:[{name:'Troca',duration:30,price:5000}]}))[1];
-  const page=colorIn(rule(style,'body','background')),panel=colorIn(rule(style,'section','background'));
-  check('texto principal',colorIn(rule(style,'body','color')),[page,panel],TEXT);
-  check('texto secundário (p)',colorIn(rule(style,'p','color')),[page,panel],TEXT);
-  check('texto secundário (ol)',colorIn(rule(style,'ol','color')),[panel],TEXT);
-  check('texto secundário (rodapé)',colorIn(rule(style,'footer','color')),[page],TEXT);
-  check('botão Chamar no WhatsApp',colorIn(rule(style,'.cta','color')),[colorIn(rule(style,'.cta','background'))],TEXT);
-  check('anel de foco',colorIn(rule(style,'a:focus-visible','outline')),[page,panel],PART);
-  settle();
-});
-
 // ---------------------------------------------------------------- consent pages (fixed light palette written in the CSS)
 test('/consent: texto 4,5:1; botão secundário com borda e anel de foco 3:1',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-a11y-consent-')),store=createStore(dir);

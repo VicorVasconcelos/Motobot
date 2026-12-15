@@ -6,12 +6,13 @@ import { resolveProfile } from './segments.js';
 import { LGPD_SCHEMA } from './lgpd-schema.js';
 import { resolveMasterKey } from './master-key.js';
 import { ensureFlowSchema, holdMinutesOf } from './flow-schema.js';
+import { migrateSettings } from './brand.js';
 
 export const id = () => randomUUID();
 export const now = () => new Date().toISOString();
 export const defaultSettings = () => ({ name: 'Oficina MotoBot', phone: '', address: '', welcome: 'Olá! Sou o MotoBot, assistente da oficina. Como posso ajudar?',
   opening: 480, closing: 1080, lunchStart: 720, lunchEnd: 780, workingDays: [1,2,3,4,5,6], businessHours: null, closedDates: [],
-  autoReply: false, replyScope: 'test', testPhone: '', demoWhatsApp: false, demoCustomerId: '', aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
+  autoReply: false, replyScope: 'test', testPhone: '', brand: null, aiEnabled: false, aiProvider: 'nvidia', aiModel: '', aiKey: '',
   business: { segment: 'oficina' },
   personality: 'Seja cordial, objetivo e profissional. Responda em português do Brasil.', reminderHours: 24, followupDays: 3, automations: false, stockCheckTimeoutMinutes: 30, stockHoldMinutes: 120 });
 
@@ -86,8 +87,8 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
   function hmac(purpose, value) { return createHmac('sha256', derived('hmac:'+purpose)).update(String(value)).digest('hex'); }
   function seal(purpose, payload) { const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',derived('seal:'+purpose),iv); cipher.setAAD(Buffer.from(purpose)); const data=Buffer.concat([cipher.update(JSON.stringify(payload),'utf8'),cipher.final()]); return Buffer.concat([iv,cipher.getAuthTag(),data]).toString('base64url'); }
   function unseal(purpose, token) { try { if(typeof token!=='string'||!/^[A-Za-z0-9_-]{40,600}$/.test(token))return null; const raw=Buffer.from(token,'base64url'); if(raw.length<29)return null; const decipher=createDecipheriv('aes-256-gcm',derived('seal:'+purpose),raw.subarray(0,12)); decipher.setAAD(Buffer.from(purpose)); decipher.setAuthTag(raw.subarray(12,28)); return JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)),decipher.final()]).toString('utf8')); } catch { return null; } }
-  function settings() { const row=one('SELECT value FROM settings WHERE key=?','workshop'); const value={...defaultSettings(), ...(row ? JSON.parse(row.value):{})}; value.aiKey=decrypt(value.aiKey); return value; }
-  function saveSettings(value) { const current=settings(); const next={...current,...value}; const stored={...next,aiKey:encrypt(next.aiKey)}; run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','workshop',JSON.stringify(stored)); return next; }
+  function settings() { const row=one('SELECT value FROM settings WHERE key=?','workshop'); const value=migrateSettings({...defaultSettings(), ...(row ? JSON.parse(row.value):{})}); value.aiKey=decrypt(value.aiKey); return value; }
+  function saveSettings(value) { const current=settings(); const next=migrateSettings({...current,...value}); const stored={...next,aiKey:encrypt(next.aiKey)}; run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','workshop',JSON.stringify(stored)); return next; }
   function publicSettings() { const {aiKey,...value}=settings(); return {...value,hasApiKey:!!aiKey,profile:resolveProfile(value.business)}; }
   function audit(actor,action,entity='') { run('INSERT INTO audit VALUES(?,?,?,?,?)',id(),actor,action,entity,now()); }
   if (!one('SELECT id FROM resources LIMIT 1')&&settings().business?.segment!=='drogaria') transaction(()=>{

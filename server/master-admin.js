@@ -5,11 +5,9 @@ import {z} from 'zod';
 import {effectiveRole,hashPassword,isKodex,kodexEmails} from './auth.js';
 import {backupDatabase} from './sqlite-backup.js';
 import {backupSecretFromEnv,sha256File,writeEncryptedPackage} from './backup-crypto.js';
-import {SEGMENT_IDS,businessSchema,resolveProfile} from './segments.js';
-import {PRESENTATION_LIMITS,parsePresentation} from './presentation-config.js';
-import {PRESET_IDS,presetContent,presetList} from './presentation-presets.js';
+import {SEGMENT_IDS,businessSchema} from './segments.js';
+import {parseBrand} from './brand.js';
 import {parseRetail} from './retail-config.js';
-import {drogariaNacionalState,seedDrogariaNacional} from './retail-seed.js';
 import {hoursPatch,hoursView} from './business-hours.js';
 import {enabled as lgpdEnabled,RETENTION_FIELDS,retentionView} from './lgpd.js';
 
@@ -20,13 +18,8 @@ import {enabled as lgpdEnabled,RETENTION_FIELDS,retentionView} from './lgpd.js';
 
 const USER_ROLES=['admin','manager','attendant','mechanic','stock'];
 const COMPANY_KEYS=['name','phone','address','opening','closing','lunchStart','lunchEnd','workingDays'];
-const MASTER_KEYS=['welcome','reminderHours','followupDays','automations','demoWhatsApp','demoCustomerId','business','stockCheckTimeoutMinutes','stockHoldMinutes','presentation','retail'];
-// Public presentation page (segment "drogaria"): edited only here. Audit codes (the panel needs a plain label for each: src/auditLabels.js).
-const PRESENTATION_AUDIT={saved:'presentation_saved',unpublished:'presentation_unpublished',preset:'presentation_preset_applied'};
-const NOT_DROGARIA='A apresentação pública é do segmento Drogaria. Defina o segmento da empresa como Drogaria antes de configurar a apresentação.';
+const MASTER_KEYS=['welcome','reminderHours','followupDays','automations','business','stockCheckTimeoutMinutes','stockHoldMinutes','brand','retail'];
 const RETAIL_NOT_DROGARIA='As regras de entrega, retirada, pagamento e receita são do segmento Drogaria. Defina o segmento da empresa como Drogaria antes de configurá-las.';
-const SEED_BODY='Corpo inválido: envie {} ou {"reapply":true} (reapply deve ser true ou false).';
-const presetSchema=z.object({preset:z.enum(PRESET_IDS)}).strict();
 // AI configuration is edited on the company's main bot (PATCH /workshops/:id/bots/:botId), never through the settings route.
 const AI_KEYS=['aiEnabled','aiProvider','aiKey','hasApiKey','aiModel','personality','autoReply','replyScope','testPhone'];
 
@@ -39,7 +32,7 @@ const businessInputSchema=z.object({segment:z.enum(SEGMENT_IDS).optional(),assis
 const settingFields={
   name:z.string().trim().min(2).max(120),phone:z.string().max(20),address:z.string().max(500),welcome:z.string().min(2).max(1500),
   opening:z.number().int().min(0).max(1410),closing:z.number().int().min(30).max(1440),lunchStart:z.number().int().min(0).max(1440),lunchEnd:z.number().int().min(0).max(1440),
-  workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7),demoWhatsApp:z.boolean(),demoCustomerId:z.string().max(100),
+  workingDays:z.array(z.number().int().min(0).max(6)).min(1).max(7),
   reminderHours:z.number().int().min(1).max(72),followupDays:z.number().int().min(1).max(30),automations:z.boolean(),business:businessInputSchema,
   // Minutes after which the human stock check raises an ALERT TO THE TEAM (urgent notice and audit record; the customer is not told) (per company, master panel only).
   stockCheckTimeoutMinutes:z.number().int().min(5).max(1440),
@@ -47,8 +40,8 @@ const settingFields={
   stockHoldMinutes:z.number().int().min(30).max(1440),
   // Per-weekday hours and closed dates: validated by business-hours.js (the same rules as the workshop screen).
   businessHours:z.unknown(),closedDates:z.unknown(),
-  // Public presentation page of a drogaria: validated by presentation-config.js (strict schema, contrast of the palette, logo file), null unpublishes it.
-  presentation:z.unknown(),
+  // The tenant's brand (name, tagline, logo, colours): validated by brand.js (strict schema, contrast of the palette, logo file), null removes it.
+  brand:z.unknown(),
   // Operational rules of a drogaria (delivery, pickup, payment, prescription): validated by retail-config.js (strict schema), null removes them. Master panel only.
   retail:z.unknown()
 };
@@ -56,7 +49,7 @@ const settingsPatchSchema=z.object(settingFields).partial().strict();
 // LGPD tools (flag LGPD_TOOLS): the retention keys exist only in the master panel and only while the flag is on; with it off they are unknown keys (400), as before.
 const settingsPatchSchemaLgpd=z.object({...settingFields,...RETENTION_FIELDS}).partial().strict();
 
-export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap,env=process.env,provision,plans,accessBlock}){
+export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,planLimits,wrap,env=process.env}){
   // Sensitive operations (create users, new passwords, access changes) share a per-user ceiling so a stolen session cannot be used to churn accounts.
   const perUser=(limit,error)=>rateLimit({windowMs:10*60000,limit,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'master-user:'+req.user.id,message:{error}});
   const limited=perUser(30,'Muitas alterações seguidas. Aguarde alguns minutos e tente novamente.');
@@ -185,12 +178,10 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   }));
 
   // ---------- Full configuration ----------
-  // Never the AI fields (they stay on the main bot). botScope is read-only context for the presentation mode.
+  // Never the AI fields (they stay on the main bot).
   function settingsView(runtime){
     const full=runtime.store.publicSettings();
-    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),...hoursView(full),...(lgpdEnabled(env)?retentionView(full):{}),
-      botScope:{autoReply:full.autoReply,replyScope:full.replyScope,testPhone:full.testPhone},
-      demoCustomers:runtime.store.all('SELECT id,name FROM customers WHERE is_demo=1 ORDER BY name')};
+    return {...Object.fromEntries([...COMPANY_KEYS,...MASTER_KEYS,'profile'].map(k=>[k,full[k]])),...hoursView(full),...(lgpdEnabled(env)?retentionView(full):{})};
   }
   master.get('/api/workshops/:id/settings',wrap(req=>settingsView(tenant(req))));
   master.patch('/api/workshops/:id/settings',wrap(req=>{
@@ -205,23 +196,12 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
       for(const k of ['assistantName','desiredImprovements'])if(typeof mix[k]==='string'&&!mix[k].trim())delete mix[k];
       merged.business=businessSchema.parse(mix);
     }
-    // The presentation page exists only for the "drogaria" segment (the segment of this very request counts); null removes it.
-    if(Object.hasOwn(patch,'presentation')&&patch.presentation!==null){
-      if(merged.business?.segment!=='drogaria')throw Error(NOT_DROGARIA);
-      merged.presentation=parsePresentation(patch.presentation);
-    }
+    // The brand themes the tenant's panel, whatever the segment; null removes it (back to the default theme).
+    if(Object.hasOwn(patch,'brand')&&patch.brand!==null)merged.brand=parseBrand(patch.brand);
     // The operational rules exist only for the "drogaria" segment too; null removes them (no rules = the behaviour that exists today).
     if(Object.hasOwn(patch,'retail')&&patch.retail!==null){
       if(merged.business?.segment!=='drogaria')throw Error(RETAIL_NOT_DROGARIA);
       merged.retail=parseRetail(patch.retail);
-    }
-    // Presentation mode only answers the test number: it needs the main bot to be limited to that number (read from the company, set on the bot)
-    // and a DEMO customer. Changing the bot scope while it is on is refused by the bot route (botkeys.js).
-    // Only checked when this very patch touches the presentation: editing the name of an older company that already has it on must not fail.
-    if(merged.demoWhatsApp&&(Object.hasOwn(patch,'demoWhatsApp')||Object.hasOwn(patch,'demoCustomerId'))){
-      if(current.replyScope!=='test'||!current.testPhone)throw Error('A apresentação exige que o bot principal responda somente ao número de teste: defina o alcance "somente teste" e o telefone de teste no bot principal.');
-      if(!merged.demoCustomerId)throw Error('Selecione o cliente DEMO da apresentação.');
-      if(!runtime.core.required('customers',merged.demoCustomerId).is_demo)throw Error('Selecione um cliente DEMO para a apresentação.');
     }
     const keys=Object.keys(patch);
     store.transaction(()=>{
@@ -229,38 +209,8 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
       // The company row in the master list shows the segment: keep it equal to the configured one.
       if(keys.includes('business')&&merged.business.segment)masterStore.run('UPDATE workshops SET segment=? WHERE id=?',merged.business.segment,req.params.id);
     });
-    const others=keys.filter(k=>k!=='presentation');
-    if(others.length||!keys.includes('presentation'))record(req,runtime,'settings_saved',others.join(','));
-    if(keys.includes('presentation'))record(req,runtime,patch.presentation===null?PRESENTATION_AUDIT.unpublished:PRESENTATION_AUDIT.saved,patch.presentation===null?'':'v1');
+    record(req,runtime,'settings_saved',keys.join(','));
     return settingsView(runtime);
-  }));
-
-  // ---------- Public presentation page (segment "drogaria") ----------
-  // The configuration, whether the page is published and the models the master can apply. Only the master panel edits it: the company's own PATCH /api/settings still answers "Esta configuração é feita no Painel mestre."
-  const presentationView=(runtime,id)=>{
-    const full=runtime.store.publicSettings(),segment=full.profile.segment,saved=full.presentation||null;
-    // 15/12/2026: a drogaria não tem mais página pública de apresentação (rota 404 em app.js): nada a editar nem a abrir no mestre. O dado gravado (marca/logo/cores do painel) continua devolvido e preservado.
-    return {segment,available:false,presentation:saved,published:false,url:null,presets:presetList(),limits:PRESENTATION_LIMITS};
-  };
-  master.get('/api/workshops/:id/presentation',wrap(req=>presentationView(tenant(req),req.params.id)));
-  // Applies a model: its content is validated like any other and copied into the company's settings.presentation (it replaces what was there; the segment and the rest are untouched).
-  master.post('/api/workshops/:id/presentation/preset',limited,wrap(req=>{
-    const runtime=tenant(req),p=presetSchema.parse(req.body),settings=runtime.store.settings();
-    if(resolveProfile(settings.business).segment!=='drogaria')throw Error(NOT_DROGARIA);
-    runtime.store.saveSettings({presentation:parsePresentation(presetContent(p.preset,{name:settings.name}))});
-    record(req,runtime,PRESENTATION_AUDIT.preset,p.preset);
-    return presentationView(runtime,req.params.id);
-  }));
-
-  // ---------- Drogaria Nacional demonstration (seed) ----------
-  // Creates (or reports) the company "Drogaria Nacional" through the same function as "Nova empresa" and fills it with the preset and the retail rules.
-  // Never automatic: only this route (master session, sensitive-operation ceiling) or the CLI call it. An existing company is not overwritten unless {"reapply":true}.
-  const seedPlatform={masterStore,getRuntime,provision,plans,accessBlock};
-  master.get('/api/demo/drogaria-nacional',readLimited,wrap(()=>drogariaNacionalState({platform:seedPlatform})));
-  master.post('/api/demo/drogaria-nacional',limited,wrap(req=>{
-    const input=req.body;
-    if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='reapply')||(Object.hasOwn(input,'reapply')&&typeof input.reapply!=='boolean'))throw Error(SEED_BODY);
-    return seedDrogariaNacional({platform:seedPlatform,actor:req.user.id,reapply:input.reapply===true});
   }));
 
   // ---------- Audit trail of the company ----------
