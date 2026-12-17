@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import rateLimit from 'express-rate-limit';
 import {z} from 'zod';
@@ -142,6 +143,53 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     return {ok:true};
   }));
 
+  // Exclusão definitiva de usuário (raiz): some da lista, sessões e links morrem, referências históricas
+  // perdem nome/e-mail (ator vira 'deleted-user'), chaves de API criadas pela pessoa são revogadas e uma
+  // eventual conta do Painel mestre com o mesmo e-mail também é removida. Proteções: confirmação digitando
+  // o e-mail, nunca a si mesmo, nunca o último Gerente responsável nem o último Administrador ativo.
+  // A auditoria do ato guarda só o hash do id excluído — nome/e-mail não ficam em tela nenhuma.
+  const deleteUserSchema=z.object({confirmEmail:z.string().trim().min(1).max(254)}).strict();
+  const scrubStore=(store,target)=>{
+    store.run('DELETE FROM sessions WHERE user_id=?',target.id);
+    store.run('DELETE FROM password_resets WHERE user_id=?',target.id);
+    try{store.run('DELETE FROM support_sessions WHERE actor_id=? OR lower(actor_email)=?',target.id,target.email.toLowerCase());}catch{}
+    const columns=table=>{try{return store.all(`PRAGMA table_info(${table})`).map(c=>c.name);}catch{return[];}};
+    for(const [table,column] of [['audit','actor'],['learning_reviews','reviewed_by'],['customer_memories','approved_by'],['workshop_knowledge','approved_by']])
+      if(columns(table).includes(column))store.run(`UPDATE ${table} SET ${column}='deleted-user' WHERE ${column}=?`,target.id);
+    if(columns('audit').includes('entity')){
+      store.run("UPDATE audit SET entity=replace(entity,?,'deleted-user') WHERE entity LIKE ?",target.email,'%'+target.email+'%');
+      if(target.name)store.run("UPDATE audit SET entity=replace(entity,?,'deleted-user') WHERE entity LIKE ?",target.name,'%'+target.name+'%');
+    }
+  };
+  master.delete('/api/workshops/:id/users/:userId',limited,wrap(req=>{
+    const runtime=tenant(req),store=runtime.store,p=deleteUserSchema.parse(req.body||{});
+    const target=targetUser(store,req.params.userId);
+    if(p.confirmEmail.toLowerCase()!==target.email.toLowerCase())throw Error('Para excluir definitivamente, digite o e-mail exato da pessoa.');
+    if(req.user.id===target.id||String(req.user.email||'').toLowerCase()===target.email.toLowerCase())throw Error('Você não pode excluir o seu próprio acesso.');
+    assertKeepsResponsible(store,target,{deactivating:true});
+    if(target.active&&target.role==='admin'&&!store.all("SELECT id FROM users WHERE active=1 AND role='admin' AND id<>?",target.id).length)
+      throw Error('Este é o último Administrador ativo da empresa. Cadastre outro Administrador antes de excluir.');
+    let masterAccountRemoved=false,keysRevoked=0;
+    store.transaction(()=>{scrubStore(store,target);store.run('DELETE FROM users WHERE id=?',target.id);});
+    // Chaves de API criadas pela pessoa nesta empresa: revogadas na hora, autoria sem nome.
+    try{
+      keysRevoked=masterStore.run("UPDATE bot_keys SET status='revoked',revoked_at=datetime('now'),revoked_by=? WHERE workshop_id=? AND created_by=? AND status='active'",req.user.id,req.params.id,target.id).changes;
+      masterStore.run("UPDATE bot_keys SET created_by='deleted-user' WHERE created_by=?",target.id);
+      masterStore.run("UPDATE bot_keys SET revoked_by='deleted-user' WHERE revoked_by=?",target.id);
+      masterStore.run("UPDATE bots SET created_by='deleted-user' WHERE created_by=?",target.id);
+    }catch{}
+    // Conta do Painel mestre com o mesmo e-mail (acesso KodeX): removida também, salvo se for a sua ou a última.
+    const masterUser=masterStore.one('SELECT id,name,email,role,active FROM users WHERE lower(email)=?',target.email.toLowerCase());
+    if(masterUser&&masterUser.id!==req.user.id){
+      const others=masterStore.all("SELECT id FROM users WHERE active=1 AND id<>?",masterUser.id).length;
+      if(others>0){masterStore.transaction(()=>{scrubStore(masterStore,masterUser);masterStore.run('DELETE FROM users WHERE id=?',masterUser.id);});masterAccountRemoved=true;}
+    }
+    try{masterStore.run("UPDATE audit SET actor='deleted-user' WHERE actor=?",target.id);
+      masterStore.run("UPDATE audit SET entity=replace(entity,?,'deleted-user') WHERE entity LIKE ?",target.email,'%'+target.email+'%');}catch{}
+    record(req,runtime,'user_deleted',createHash('sha256').update(target.id).digest('hex').slice(0,16));
+    return {ok:true,masterAccountRemoved,keysRevoked};
+  }));
+
   // ---------- Lara learning ----------
   master.get('/api/workshops/:id/memory',readLimited,wrap(req=>tenant(req).memory.listForStaff()));
   master.patch('/api/workshops/:id/memory/candidates/:itemId',wrap(req=>tenant(req).memory.reviewCandidate(req.params.itemId,decisionSchema.parse(req.body).status,req.user.id)));
@@ -216,6 +264,6 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
   // ---------- Audit trail of the company ----------
   master.get('/api/workshops/:id/audit',readLimited,wrap(req=>{
     const {store}=tenant(req),names=new Map([...masterStore.all('SELECT id,name FROM users').map(u=>[u.id,u.name+' (KodeX)']),...store.all('SELECT id,name FROM users').map(u=>[u.id,u.name])]);
-    return {audit:store.all('SELECT id,actor,action,entity,created_at FROM audit ORDER BY created_at DESC LIMIT 100').map(e=>({...e,actor_name:names.get(e.actor)||e.actor}))};
+    return {audit:store.all('SELECT id,actor,action,entity,created_at FROM audit ORDER BY created_at DESC LIMIT 100').map(e=>({...e,actor_name:names.get(e.actor)||(e.actor==='deleted-user'?'Usuário excluído':e.actor)}))};
   }));
 }

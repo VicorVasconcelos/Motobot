@@ -3,7 +3,7 @@ import {Bell,CheckCheck,X,MessageSquare,BellRing,Volume2,VolumeX} from 'lucide-r
 import {stamp} from './api';
 import {can} from './permissions';
 import {flowNotification,sortNotifications} from './stockCheck';
-import {handoffAlerts,shouldSystemNotify,shouldRepeatSound,systemTag,SOUND_REPEAT_MS,MAX_VISIBLE} from './handoffAlerts';
+import {handoffAlerts,shouldSystemNotify,shouldRepeatSound,shouldRequestPermission,alertUiState,systemTag,SOUND_REPEAT_MS,MAX_VISIBLE} from './handoffAlerts';
 
 // Notifications are derived from data the app already loads: no new table, and
 // read marks are kept per user in this browser. A changed state creates a new key,
@@ -44,23 +44,45 @@ export function beep(){
 }
 const permission=()=>('Notification' in window?Notification.permission:'unsupported');
 
-// Ativação com contexto: pede permissão do sistema e liga o som num clique só.
-// Nunca pede no carregamento da página.
-export function AlertActivation({userId}){
+// Relê a permissão real do navegador: ao montar, ao focar a janela e ao voltar
+// para a aba. Liberar a notificação manualmente nas configurações do navegador
+// faz o aviso de bloqueio sumir sem recarregar a página.
+function useNotificationPermission(){
   const [perm,setPerm]=useState(permission);
-  const [sound,setSound]=useState(()=>{try{return localStorage.getItem(soundKey(userId))==='1';}catch{return false;}});
+  useEffect(()=>{
+    const reread=()=>setPerm(permission());
+    reread();
+    window.addEventListener('focus',reread);
+    document.addEventListener('visibilitychange',reread);
+    return()=>{window.removeEventListener('focus',reread);document.removeEventListener('visibilitychange',reread);};
+  },[]);
+  return [perm,setPerm];
+}
+const soundOn=userId=>{try{return localStorage.getItem(soundKey(userId))==='1';}catch{return false;}};
+
+// Ativação com contexto: o clique chama Notification.requestPermission() como
+// primeira ação (gesto do usuário, exigência do navegador) e liga o som.
+// Nunca pede no carregamento da página: sem gesto o prompt não aparece.
+export function AlertActivation({userId,compact=false}){
+  const [perm,setPerm]=useNotificationPermission();
+  const [sound,setSound]=useState(()=>soundOn(userId));
+  const ui=alertUiState({permission:perm,sound});
   const setSoundPref=value=>{setSound(value);try{localStorage.setItem(soundKey(userId),value?'1':'0');}catch{}};
   async function activate(){
-    setSoundPref(true);beep();
-    if('Notification' in window&&Notification.permission==='default'){try{setPerm(await Notification.requestPermission());}catch{setPerm(permission());}}
-    else setPerm(permission());
+    // requestPermission primeiro, ainda dentro do gesto do clique.
+    let next=permission();
+    if(shouldRequestPermission(next)&&'Notification' in window){
+      try{next=await Notification.requestPermission();}catch{next=permission();}
+    }
+    setPerm(next);setSoundPref(true);beep();
   }
-  if(perm==='granted'&&sound)return <p className="notify-alerts-ok"><BellRing size={14}/> Alertas sonoros e do sistema ativados — cliente aguardando avisa mesmo com a janela minimizada. <button type="button" className="text-button" onClick={()=>setSoundPref(false)}><VolumeX size={14}/> Desligar som</button></p>;
+  if(ui.state==='activated')return compact?null:<p className="notify-alerts-ok"><BellRing size={14}/> Alertas sonoros e do sistema ativados — cliente aguardando avisa mesmo com a janela minimizada. <button type="button" className="text-button" onClick={()=>setSoundPref(false)}><VolumeX size={14}/> Desligar som</button></p>;
   return <div className="notify-alerts">
     <button type="button" className="button small" onClick={activate}><Volume2 size={15}/> Ativar alertas sonoros</button>
-    <small>{perm==='denied'?'A notificação do sistema está bloqueada neste navegador: libere nas configurações do site (cadeado na barra de endereço). O popup interno e o som continuam funcionando com a aba aberta.'
-      :perm==='unsupported'?'Este navegador não suporta notificação do sistema; o popup interno e o som funcionam com a aba aberta.'
-      :'Avisa com som e notificação do sistema quando um cliente for encaminhado para a equipe, mesmo com a janela minimizada.'}</small>
+    <small>{ui.state==='blocked'?'A notificação do sistema está bloqueada neste navegador: libere nas configurações do site (cadeado na barra de endereço) e volte para esta aba — o aviso some sozinho. O popup interno e o som continuam funcionando com a aba aberta.'
+      :ui.state==='unsupported'?'Este navegador não suporta notificação do sistema; o popup interno e o som funcionam com a aba aberta.'
+      :ui.state==='sound-off'?'A notificação do sistema está liberada; falta ligar o som dos alertas.'
+      :'Avisa com som e notificação do sistema quando um cliente for encaminhado para a equipe, mesmo com a janela minimizada. O navegador vai pedir sua autorização.'}</small>
     {sound&&<button type="button" className="text-button" onClick={()=>setSoundPref(false)}><VolumeX size={14}/> Desligar som</button>}
   </div>;
 }
@@ -116,9 +138,21 @@ export function HandoffAlerts({data,mode,openConversation}){
     },SOUND_REPEAT_MS);
     return()=>clearInterval(timer);
   },[hasAlerts,data.user.id]);
-  if(!alerts.length)return null;
+  const [perm]=useNotificationPermission();
+  const [chipOff,setChipOff]=useState(()=>{try{return sessionStorage.getItem('motobot:handoff-activation-off:'+data.user.id)==='1';}catch{return false;}});
+  const needsActivation=['admin','manager','attendant'].includes(data.user.role)&&alertUiState({permission:perm,sound:soundOn(data.user.id)}).state!=='activated'&&!chipOff;
+  if(!alerts.length&&!needsActivation)return null;
   const visible=alerts.slice(0,MAX_VISIBLE),extra=alerts.length-visible.length;
   return <div className="handoff-alerts" aria-live="polite">
+    {needsActivation&&<div className="handoff-alert handoff-activation" role="status">
+      <BellRing size={18} aria-hidden="true"/>
+      <div className="handoff-alert-body">
+        <b>Alertas de atendimento</b>
+        <span>Ative som e notificação para ser avisado quando um cliente for encaminhado, mesmo com a janela minimizada.</span>
+        <AlertActivation userId={data.user.id} compact/>
+      </div>
+      <button type="button" className="icon-button" aria-label="Dispensar ativação de alertas nesta sessão" onClick={()=>{setChipOff(true);try{sessionStorage.setItem('motobot:handoff-activation-off:'+data.user.id,'1');}catch{}}}><X size={16}/></button>
+    </div>}
     {visible.map(a=><div key={a.key} className="handoff-alert" role="alert">
       <MessageSquare size={18} aria-hidden="true"/>
       <div className="handoff-alert-body">

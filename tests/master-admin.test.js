@@ -506,3 +506,36 @@ test('creating users and setting passwords are rate limited per master user',asy
   assert.equal((await newUser(api,company,'gerente@oficina.test','manager')).status,429,'o teto vale também para criar usuários');
   assert.equal((await api(`/workshops/${company.id}/users`)).status,200,'a leitura não é limitada');
 });
+
+test('exclusão definitiva de usuário: some da lista, sessões morrem, proteções e auditoria sem nome',async t=>{
+  const {base,platform,api,masterId}=await boot(t,{kodexList:KODEX}),company=newCompany(platform,'Oficina Alfa'),id=company.id,runtime=platform.getRuntime(id);
+  await body(await newUser(api,company,'gerente@oficina.test','manager'));
+  const person=await body(await newUser(api,company,'saiu@oficina.test','attendant'));
+  const cookie=await tenantCookie(base,company,'saiu@oficina.test');
+  assert.equal((await tenantUser(base,company,cookie)).email,'saiu@oficina.test');
+  runtime.store.run('INSERT INTO password_resets VALUES(?,?,?)',hashToken(randomBytes(32).toString('hex')),person.id,new Date(Date.now()+60000).toISOString());
+  runtime.store.audit(person.id,'user_created',person.id);
+  // Proteções: e-mail de confirmação errado e excluir a si mesmo (mesmo e-mail do mestre).
+  assert.match(await errorOf(await api(`/workshops/${id}/users/${person.id}`,'DELETE',{confirmEmail:'outro@oficina.test'})),/digite o e-mail exato/);
+  const self=await body(await newUser(api,company,'master@kodex.test','attendant'));
+  assert.match(await errorOf(await api(`/workshops/${id}/users/${self.id}`,'DELETE',{confirmEmail:'master@kodex.test'})),/seu próprio acesso/);
+  await body(await api(`/workshops/${id}/users/${self.id}`,'PATCH',{active:false}));
+  // Último Gerente responsável não pode ser excluído.
+  const manager=(await body(await api(`/workshops/${id}/users`))).users.find(u=>u.email==='gerente@oficina.test');
+  assert.match(await errorOf(await api(`/workshops/${id}/users/${manager.id}`,'DELETE',{confirmEmail:'gerente@oficina.test'})),/única pessoa responsável/);
+  // Exclusão de verdade.
+  const result=await body(await api(`/workshops/${id}/users/${person.id}`,'DELETE',{confirmEmail:'saiu@oficina.test'}));
+  assert.equal(result.ok,true);
+  const listed=await body(await api(`/workshops/${id}/users`));
+  assert.ok(!listed.users.some(u=>u.email==='saiu@oficina.test'),'não aparece mais na lista');
+  assert.equal(runtime.store.one('SELECT COUNT(*) n FROM sessions WHERE user_id=?',person.id).n,0,'sessões revogadas');
+  assert.equal(runtime.store.one('SELECT COUNT(*) n FROM password_resets WHERE user_id=?',person.id).n,0);
+  assert.equal(await tenantUser(base,company,cookie),null,'cookie antigo não entra mais');
+  assert.equal((await tenantLogin(base,company,'saiu@oficina.test',PASSWORD)).status,401);
+  const audit=await body(await api(`/workshops/${id}/audit`));
+  const deletion=audit.audit.find(e=>e.action==='user_deleted');
+  assert.ok(deletion,'auditoria registra a exclusão');
+  assert.ok(!JSON.stringify(audit).includes('saiu@oficina.test'),'auditoria sem e-mail do excluído');
+  assert.ok(!JSON.stringify(audit).includes(person.name),'auditoria sem nome do excluído');
+  assert.ok(audit.audit.some(e=>e.actor_name==='Usuário excluído'),'histórico antigo sem nome');
+  assert.ok(masterId);});

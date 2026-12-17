@@ -178,7 +178,7 @@ export function createBookingHold({store,core,notify,transition,get,current,revi
   function continueWith(conversationId,state,text){
     const conversation=core.required('conversations',conversationId);
     if(wizardBusy(conversation))return `${text}\n\nQuando terminarmos o que estamos fazendo agora, envie RETOMAR para continuar este pedido.`;
-    run('UPDATE conversations SET human=0,handoff_at=NULL,handoff_reason=NULL,state_json=? WHERE id=?',JSON.stringify(state),conversationId);
+    run('UPDATE conversations SET human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL,state_json=? WHERE id=?',JSON.stringify(state),conversationId);
     return text;
   }
   function confirmHeld(flow,notes){
@@ -255,7 +255,7 @@ export function createBookingHold({store,core,notify,transition,get,current,revi
       const state=m.state||{},continuing=all("SELECT * FROM service_flows WHERE customer_id=? AND status='awaiting_booking' ORDER BY rowid DESC",conversation.customer_id).find(flow=>flow.service_id===state.serviceId&&flow.vehicle_id===state.vehicleId);
       if(continuing){
         transition(continuing,'closed');
-        run("UPDATE conversations SET state_json='{}',human=0,handoff_at=NULL,handoff_reason=NULL WHERE id=?",conversation.id);
+        run("UPDATE conversations SET state_json='{}',human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?",conversation.id);
         return {text:'Atendimento encerrado a seu pedido. Nenhum novo agendamento foi confirmado. Quando precisar, é só chamar.',engine:'fluxo aprovado'};
       }
       if(!pending.length)return null;
@@ -265,7 +265,7 @@ export function createBookingHold({store,core,notify,transition,get,current,revi
     if(pending.length>=2)return askWhich(conversation,pending);
     const target=pending[0]||withCode(latest),showedHold=live(target);
     transition(target,'closed');
-    run("UPDATE conversations SET state_json='{}',human=0,handoff_at=NULL,handoff_reason=NULL WHERE id=?",conversation.id);
+    run("UPDATE conversations SET state_json='{}',human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?",conversation.id);
     return {text:`Atendimento encerrado a seu pedido (${target.code}).${showedHold?' O horário reservado foi liberado.':''} Nenhum novo agendamento foi confirmado. Quando precisar, é só chamar.`,engine:'fluxo aprovado'};
   }
   function remarcar(conversation,pending,code){

@@ -32,7 +32,12 @@ import {HOLD_WAITING_TEXT,holdBadgeText,holdFlowLink,provisionalCount,provisiona
 const customerOptions=d=>d.customers.map(c=>Option(c.id,c.name+(c.unnamed?' · '+c.phone:'')+(c.is_demo?' · demonstração':'')));
 function App(){const [session,setSession]=useState(null),[data,setData]=useState(null),[page,setPage]=useState(()=>pageFromPath(location.pathname,APP_BASE)),[mode,setMode]=useState('real'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[fatal,setFatal]=useState(''),[draft,setDraft]=useState(null),[focusFlow,setFocusFlow]=useState(''),[focusConversation,setFocusConversation]=useState('');
   const load=useCallback(async()=>{try{const s=await api('/session');setSession(s);if(s.user)setData(labelNames(await api('/state')));else setData(null);setFatal('');}catch(e){setFatal(e.message);}},[]);
-  useEffect(()=>{load();const timer=setInterval(load,12000);return()=>clearInterval(timer);},[load]);useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),6000);return()=>clearTimeout(t);}},[toast]);
+  useEffect(()=>{load();const timer=setInterval(load,12000);
+  // Aba oculta/minimizada: o navegador estrangula timers, então o polling de 12s pode atrasar (minutos em aba oculta há muito tempo).
+  // Ao voltar o foco/visibilidade, busca na hora: popup e dados não esperam o próximo ciclo.
+  const onVisible=()=>{if(!document.hidden)load();};
+  document.addEventListener('visibilitychange',onVisible);window.addEventListener('focus',onVisible);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);window.removeEventListener('focus',onVisible);};},[load]);useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(''),6000);return()=>clearTimeout(t);}},[toast]);
   const act=async(fn,message='Salvo com sucesso')=>{try{const result=await fn();await load();if(message)setToast(message);return result;}catch(e){setToast({message:e.message,tone:'error'});throw e;}};
   const mutate=async(path,body,method)=>{const result=await api(path,body,method);await load();setModal(null);setToast('Salvo com sucesso');return result;};
   const segmentRef=useRef('');const go=useCallback((p,{replace=false}={})=>{const url=pathFor(p,APP_BASE,segmentRef.current);if(location.pathname!==url)history[replace?'replaceState':'pushState'](null,'',url);setPage(p);},[]);

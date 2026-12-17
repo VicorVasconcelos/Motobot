@@ -283,6 +283,12 @@ function UsersTab({id,ctx,segment='oficina'}){
   const resetPassword=u=>setModal({title:'Nova senha · '+u.name,body:<Form fields={[{key:'password',label:'Nova senha provisória',type:'password',autoComplete:'new-password',hint:'Mínimo de 12 caracteres. Informe-a à pessoa por um canal seguro.'}]} label="Salvar nova senha" onSubmit={v=>apply(()=>api(`${base}/${seg(u.id)}/password`,{password:v.password}),'Senha redefinida. A pessoa foi desconectada de todos os dispositivos.')}>
     <p className="muted">A pessoa é desconectada de todos os dispositivos e entra com a nova senha. A senha não fica registrada na atividade da empresa.</p>
   </Form>});
+  const remove=u=>setModal({title:'Excluir definitivamente · '+u.name,body:<Form fields={[{key:'confirmEmail',label:'Digite o e-mail da pessoa para confirmar',type:'email',autoComplete:'off',hint:u.email}]} label="Excluir definitivamente" onSubmit={v=>{
+    if(v.confirmEmail.trim().toLowerCase()!==u.email.toLowerCase())throw Error('Digite o e-mail exato da pessoa para confirmar a exclusão.');
+    return apply(()=>api(`${base}/${seg(u.id)}`,{confirmEmail:v.confirmEmail.trim()},'DELETE'),'Usuário excluído definitivamente');
+  }}>
+    <p><b>{u.name}</b> ({u.email}) será removido de vez: some da lista, sessões e links de senha são revogados, chaves de API criadas pela pessoa são revogadas e o histórico fica sem o nome dela. <b>Não dá para desfazer.</b></p>
+  </Form>});
   return <Panel title="Usuários da empresa" detail="Pessoas que entram no sistema da oficina. O Gerente é o dono ou o responsável da oficina." action={<Button small onClick={create}><Plus size={15}/> Novo usuário</Button>}>
     <Banner error={error} retry={reload}/>
     <p className={'seat-meter'+(full?' full':'')}><b>Vagas usadas: {seats.used}{seats.limit==null?' (plano sem limite de usuários)':` de ${seats.limit}`}</b>{full&&<span> · limite do plano atingido</span>}</p>
@@ -293,7 +299,7 @@ function UsersTab({id,ctx,segment='oficina'}){
       ['Perfil',u=><>{ROLE_LABELS[u.role]||u.role}{u.role==='admin'&&roleKey(u)==='manager'&&<small>Perfil antigo: age como Gerente</small>}</>],
       ['Situação',u=><Badge value={u.active?'active':'failed'}>{u.active?'Ativo':'Inativo'}</Badge>],
       ['Vaga do plano',u=>!u.counts_seat?'Equipe KodeX':u.active?'Ocupa vaga':'Libera a vaga (inativo)'],
-      ['Ações',u=><div className="row-actions"><Button small secondary onClick={()=>changeRole(u)} aria-label={'Alterar perfil de '+u.name}>Alterar perfil</Button><Button small secondary onClick={()=>toggle(u)} aria-label={(u.active?'Desativar ':'Reativar ')+u.name}>{u.active?'Desativar':'Reativar'}</Button><Button small secondary onClick={()=>resetPassword(u)} aria-label={'Definir nova senha de '+u.name}>Definir nova senha</Button></div>]
+      ['Ações',u=><div className="row-actions"><Button small secondary onClick={()=>changeRole(u)} aria-label={'Alterar perfil de '+u.name}>Alterar perfil</Button><Button small secondary onClick={()=>toggle(u)} aria-label={(u.active?'Desativar ':'Reativar ')+u.name}>{u.active?'Desativar':'Reativar'}</Button><Button small secondary onClick={()=>resetPassword(u)} aria-label={'Definir nova senha de '+u.name}>Definir nova senha</Button><Button small secondary onClick={()=>remove(u)} aria-label={'Excluir definitivamente '+u.name}>Excluir</Button></div>]
     ]}/>
   </Panel>;
 }
