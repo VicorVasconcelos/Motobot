@@ -377,6 +377,8 @@ export function createRetailConversation(store,core,ai,options={}){
   const clean=n.replace(/[!?.,;]+/g,' ').replace(/\s+/g,' ').trim();
   const confirmIntent=/^(sim|confirmar|confirmo|confirma|pode confirmar|quero confirmar|fechado|ok|isso|pode|quero)( obrigado| obrigada)?$/.test(clean);
   const yesIntent=/^(sim|pode|pode ser|quero|isso|ok|fechado|confirmar|confirmo)( obrigado| obrigada)?$/.test(clean);
+  // CONFIRMAR nunca aceita oferta/sugestão pendente: confirmar só confirma o pedido montado.
+  const offerYesIntent=yesIntent&&!/confirm/.test(clean);
   // A polite refusal ("não, obrigado") declines the offer on the table; it is never a product search.
   const declineIntent=/^(nao|agora nao|depois|nao obrigado|nao obrigada|obrigado nao|obrigada nao|nao valeu|nao quero|nao precisa|dispenso|sem interesse)$/.test(clean);
   const greetingIntent=/^(oi|ola|bom dia|boa tarde|boa noite|menu|opa|e ai)( lara)?( tudo bem)?$/.test(clean);
@@ -405,7 +407,7 @@ export function createRetailConversation(store,core,ai,options={}){
   // Oferta de complementar: SIM adiciona, NÃO recusa, qualquer outra mensagem ignora a oferta e segue.
   if(state.complementOffer&&hasCart){
    const offer=state.complementOffer;
-   if(yesIntent&&!goodMentions.length){
+   if(offerYesIntent&&!goodMentions.length){
     delete state.complementOffer;
     const product=products.find(p=>p.id===offer.id);
     if(product&&product.stock>0)return applyItems(c,state,[{product,quantity:{value:1,explicit:true}}],products,{mode:'add',head:'Adicionei! Resumo atualizado:'});
@@ -467,7 +469,7 @@ export function createRetailConversation(store,core,ai,options={}){
    if(hasCart)return reply(summary(state,'O total do seu pedido até aqui é este:'));
    return aiOrFallback(c,raw,state,products,()=>'De qual produto você quer saber o preço? Trabalhamos com medicamentos, vitaminas, higiene e cuidados pessoais.',false);
   }
-  if(state.pendingOffer&&yesIntent&&!goodMentions.length){
+  if(state.pendingOffer&&offerYesIntent&&!goodMentions.length){
    const offered=state.pendingOffer;delete state.pendingOffer;
    return applyItems(c,state,offered.map(i=>({product:products.find(p=>p.id===i.id)||i,quantity:{value:i.quantity,explicit:true}})),products,{mode:'add',head:hasCart?'Adicionei! Resumo atualizado:':'Encontrei:'});
   }
@@ -593,6 +595,7 @@ export function createRetailConversation(store,core,ai,options={}){
  // Merges the mentioned items into the cart (add or set quantities), then answers with the updated summary
  // and the next step. Delivery/pickup/payment informed in the same message are honoured right away (15, 18).
  function applyItems(c,state,mentions,products,{mode,deliveryIntent=false,pickupIntent=false,head}){
+  delete state.pendingOffer; // sugestão anterior morre ao montar/atualizar o pedido
   const hadCart=Array.isArray(state.items)&&state.items.length>0;
   if(!Array.isArray(state.items))state.items=[];
   const zeroStock=mentions.find(m=>m.product.stock<=0&&mode==='add'&&!state.items.some(i=>i.id===m.product.id));

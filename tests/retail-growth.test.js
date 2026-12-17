@@ -114,3 +114,16 @@ test('campanhas drogaria: módulo ligado, público só quem comprou/conversou co
  assert.match(preview.recipients[0].body,/SAIR/);
  const all=growth.saveCampaign({title:'Geral',body:'Olá {nome}!',segment:'consenting'});
  assert.deepEqual(growth.preview(all.id).recipients.map(r=>r.id),[buyer.customer_id],'lista fria fora mesmo com aceite');});
+
+test('anomalia: sugestão pendente anterior + agregação + CONFIRMAR nunca adiciona item',t=>{const f=fixture();t.after(()=>f.close());setComplements(f,'DIP-500',['TERM-DIG']);
+ const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
+ bot.respond(c,'quanto custa a dipirona?'); // deixa pendingOffer de dipirona
+ const offer=bot.respond(c,'quero uma dipirona pra retirar');
+ assert.match(offer.text,/costuma levar também Termômetro/);
+ const added=bot.respond(c,'sim');
+ assert.match(added.text,/Total dos produtos: R\$ 34,80/);
+ const confirmed=bot.respond(c,'confirmar');
+ assert.match(confirmed.text,/Pedido confirmado/,'primeiro CONFIRMAR confirma');
+ assert.match(confirmed.text,/Total R\$ 34,80/);
+ assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_order_items').n,2);
+ assert.equal(f.store.one("SELECT quantity FROM retail_order_items WHERE name LIKE 'Dipirona%'").quantity,1);});
