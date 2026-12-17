@@ -1052,7 +1052,7 @@ test('core.holds() includes resource_id on every hold, next to the resource name
   t.after(()=>{store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
   const customer=core.createCustomer({name:'Cliente Reserva',phone:'5511900009999'}),vehicle=core.createVehicle({customer_id:customer.id,model:'Honda CG 160',year:'2022',plate:''});
   const stamp=new Date().toISOString(),day=trialEnd(localClock().day,1),until=new Date(Date.now()+3600000).toISOString();
-  store.run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)','conv-holds',customer.id,'whatsapp',null,0,'{}',0,stamp);
+  store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)','conv-holds',customer.id,'whatsapp',null,0,'{}',0,stamp);
   const hold=(id,code,serviceId,serviceName,resourceId,start)=>store.run("INSERT INTO service_flows(id,conversation_id,customer_id,vehicle_id,service_id,status,service_name,service_price,created_at,updated_at,code,hold_day,hold_start,hold_end,hold_resource_id,hold_until,hold_state) VALUES(?,?,?,?,?,'stock_pending',?,?,?,?,?,?,?,?,?,?,'active')",id,'conv-holds',customer.id,vehicle.id,serviceId,serviceName,1000,stamp,stamp,code,day,start,start+60,resourceId,until);
   hold('f-oil','PD-AAAA0001','oil','Troca de óleo','mechanics',600);
   hold('f-wash','PD-AAAA0002','wash','Lavagem','wash',660);

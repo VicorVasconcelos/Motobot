@@ -1,4 +1,5 @@
 import {id,now} from './db.js';
+import {markHandoff} from './handoff.js';
 import {hoursAnswer,hoursContext,hoursQuestion} from './hours-reply.js';
 import {localClock} from './core.js';
 
@@ -417,14 +418,14 @@ export function createRetailConversation(store,core,ai,options={}){
    if(declineIntent){save(c,state);return reply(summary(state,'Tudo bem, sem o item complementar. Seu pedido:'));}
    save(c,state); // ignorou: fluxo normal abaixo, sem repetir a oferta neste pedido
   }
-  if(/\b(atendente|pessoa|humano)\b/.test(n)&&!goodMentions.length){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return reply('Vou chamar uma pessoa da equipe para continuar seu atendimento.');}
+  if(/\b(atendente|pessoa|humano)\b/.test(n)&&!goodMentions.length){markHandoff(store,c.id,state.handoffReason||'atendente');return reply('Vou chamar uma pessoa da equipe para continuar seu atendimento.');}
 
   // 13. Cancel: any pre-confirmation stage ends clean, with no code; a confirmed order is never faked as cancelled.
   if(cancelIntent){
    if(hasCart||state.stage||state.pendingOffer){save(c,{});return reply('Pedido cancelado. Nenhum código foi gerado e nada ficou reservado. Quer começar outro pedido? É só me dizer o produto.');}
    const order=codeMatch?one('SELECT * FROM retail_orders WHERE customer_id=? AND UPPER(code)=?',c.customer_id,codeMatch[0].toUpperCase())
     :one("SELECT * FROM retail_orders WHERE customer_id=? AND status NOT IN ('delivered','cancelled') ORDER BY created_at DESC,rowid DESC LIMIT 1",c.customer_id);
-   if(order){run('UPDATE conversations SET human=1,state_json=? WHERE id=?','{}',c.id);return reply(`Seu pedido ${order.code} já está confirmado (${retailStatusLabels[order.status]||order.status}), então eu não consigo cancelar por aqui e ele ainda NÃO foi cancelado. Vou chamar uma pessoa da equipe para tratar do cancelamento do pedido ${order.code} com você.`);}
+   if(order){markHandoff(store,c.id,'cancelamento');return reply(`Seu pedido ${order.code} já está confirmado (${retailStatusLabels[order.status]||order.status}), então eu não consigo cancelar por aqui e ele ainda NÃO foi cancelado. Vou chamar uma pessoa da equipe para tratar do cancelamento do pedido ${order.code} com você.`);}
    return reply('Não há pedido em andamento para cancelar. Quer fazer um pedido? É só me dizer o produto.');
   }
 
@@ -577,18 +578,19 @@ export function createRetailConversation(store,core,ai,options={}){
  }
  // 16. Out of context vs. a product we simply do not carry (with the closest alternative, when there is one).
  function unknownText(c,state,terms,products,n){
-  if(/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal|mal estar)\b/.test(n))
-   return 'Sinto muito que você esteja assim. Eu não posso indicar medicamento nem dose por aqui. Posso encaminhar seu atendimento para o farmacêutico, que pode indicar o melhor medicamento para você — é só enviar ATENDENTE. Se já souber o nome do produto que procura, me diga que eu verifico o preço e o estoque no catálogo.';
+  if(/\b(dor|febre|tosse|gripe|resfriado|enjoo|nausea|diarreia|alergia|coceira|inflamacao|infeccao|passando mal|mal estar)\b/.test(n)){state.handoffReason='sintoma';save(c,state);
+   return 'Sinto muito que você esteja assim. Eu não posso indicar medicamento nem dose por aqui. Posso encaminhar seu atendimento para o farmacêutico, que pode indicar o melhor medicamento para você — é só enviar ATENDENTE. Se já souber o nome do produto que procura, me diga que eu verifico o preço e o estoque no catálogo.';}
   if(OUT_OF_CONTEXT.test(n))
    return 'Aqui é uma drogaria: trabalhamos com medicamentos, vitaminas, higiene e cuidados pessoais, então isso eu não consigo vender por aqui. Quer algum produto da drogaria? É só me dizer qual.';
   const suggestion=products.find(p=>distinctiveWords(p).some(w=>terms.some(t=>t.length>=5&&(t.startsWith(w.slice(0,5))||w.startsWith(t.slice(0,5))))));
-  if(suggestion){state.pendingOffer=[{id:suggestion.id,name:suggestion.name,price:suggestion.price,quantity:1}];save(c,state);return `Não encontrei esse produto no catálogo aqui da loja. O mais próximo que temos é ${suggestion.name} — ${money(suggestion.price)}. Quer esse? Responda SIM para adicionar. Se for o produto exato que você procura, a equipe pode verificar na filial — envie ATENDENTE.`;}
+  if(suggestion){state.handoffReason='filial';state.pendingOffer=[{id:suggestion.id,name:suggestion.name,price:suggestion.price,quantity:1}];save(c,state);return `Não encontrei esse produto no catálogo aqui da loja. O mais próximo que temos é ${suggestion.name} — ${money(suggestion.price)}. Quer esse? Responda SIM para adicionar. Se for o produto exato que você procura, a equipe pode verificar na filial — envie ATENDENTE.`;}
+  state.handoffReason='filial';save(c,state);
   return 'Não encontrei esse produto no catálogo aqui da loja. A equipe pode verificar na filial para você — envie ATENDENTE para falar com a equipe, sem compromisso. Trabalhamos com medicamentos, vitaminas, higiene e cuidados pessoais; se quiser outro produto, é só me dizer.';
  }
  function deliveryFee(){const fee=rules().delivery?.fee;return fee?.example?0:Number(fee?.amount||0);}
  function mismatchText(mismatch,state,c){
   const p=mismatch.product;
-  state.pendingOffer=[{id:p.id,name:p.name,price:p.price,quantity:mismatch.quantity.value}];
+  state.handoffReason='filial';state.pendingOffer=[{id:p.id,name:p.name,price:p.price,quantity:mismatch.quantity.value}];
   save(c,state);
   return `Não encontrei esse produto no catálogo aqui da loja. Temos ${p.name} — ${money(p.price)}. Quer esse? Responda SIM para adicionar. Se for a especificação exata que você procura, a equipe pode verificar na filial — envie ATENDENTE.`;
  }
@@ -600,7 +602,7 @@ export function createRetailConversation(store,core,ai,options={}){
   if(!Array.isArray(state.items))state.items=[];
   const zeroStock=mentions.find(m=>m.product.stock<=0&&mode==='add'&&!state.items.some(i=>i.id===m.product.id));
   if(zeroStock&&!hadCart&&mentions.length===1){
-   return reply(`No momento não há ${zeroStock.product.name} disponível aqui na loja. A equipe pode verificar na filial para você, sem compromisso — envie ATENDENTE para falar com a equipe. Se quiser outro produto, é só me dizer.`);
+   state.handoffReason='filial';save(c,state);return reply(`No momento não há ${zeroStock.product.name} disponível aqui na loja. A equipe pode verificar na filial para você, sem compromisso — envie ATENDENTE para falar com a equipe. Se quiser outro produto, é só me dizer.`);
   }
   for(const m of mentions){
    const existing=state.items.find(i=>i.id===m.product.id);

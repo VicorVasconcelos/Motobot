@@ -49,7 +49,7 @@ test('bot and human attendances are counted from the messages of closed and open
   function conversation(phone,demo=false){
     const customer=core.createCustomer({name:'Cliente '+phone,phone,is_demo:demo});
     const id=`conversation-${phone}`;
-    store.run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)',id,customer.id,'whatsapp',null,0,'{}',0,hours(0));
+    store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',id,customer.id,'whatsapp',null,0,'{}',0,hours(0));
     return id;
   }
   const say=(conversationId,direction,engine,hoursAgo)=>store.run('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',`m${++n}`,conversationId,null,direction,'texto',null,engine,'sent',hours(hoursAgo));

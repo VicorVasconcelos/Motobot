@@ -1,0 +1,12 @@
+import {now} from './db.js';
+// Encaminhamento para humano: marca quando e por quê, uma vez por episódio.
+// Se a conversa já está com a equipe, não sobrescreve (dedupe do popup);
+// devolver ao bot limpa, então um novo encaminhamento dispara de novo.
+export const HANDOFF_REASONS={atendente:'Pediu um atendente',sintoma:'Sintoma — encaminhar ao farmacêutico',filial:'Verificar produto na filial',cancelamento:'Cancelamento de pedido confirmado',privacidade:'Privacidade — autorização retirada'};
+export function markHandoff(store,conversationId,reason='atendente'){
+  const r=store.run("UPDATE conversations SET human=1,state_json='{}',handoff_at=?,handoff_reason=? WHERE id=? AND human=0",now(),HANDOFF_REASONS[reason]?reason:'atendente',conversationId);
+  return r.changes>0;
+}
+export function clearHandoff(store,conversationId){
+  store.run('UPDATE conversations SET handoff_at=NULL,handoff_reason=NULL WHERE id=?',conversationId);
+}

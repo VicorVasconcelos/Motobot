@@ -69,6 +69,7 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
   db.exec(LGPD_SCHEMA);
   // Individual memories now require human approval; rows saved earlier are held for review.
   if(!db.prepare('PRAGMA table_info(customer_memories)').all().some(c=>c.name==='status')){db.exec("ALTER TABLE customer_memories ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'");db.exec('ALTER TABLE customer_memories ADD COLUMN approved_by TEXT');db.exec('ALTER TABLE customer_memories ADD COLUMN approved_at TEXT');}
+  for(const col of ['handoff_at','handoff_reason'])if(!db.prepare('PRAGMA table_info(conversations)').all().some(c=>c.name===col))db.exec(`ALTER TABLE conversations ADD COLUMN ${col} TEXT`);
   if(!db.prepare('PRAGMA table_info(products)').all().some(c=>c.name==='complements_json'))db.exec("ALTER TABLE products ADD COLUMN complements_json TEXT NOT NULL DEFAULT '[]'");
   if(!db.prepare('PRAGMA table_info(retail_orders)').all().some(c=>c.name==='rating')){db.exec('ALTER TABLE retail_orders ADD COLUMN rating INTEGER');db.exec('ALTER TABLE retail_orders ADD COLUMN rated_at TEXT');}
   db.exec("CREATE TABLE IF NOT EXISTS retail_followups (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES retail_orders(id), customer_id TEXT NOT NULL REFERENCES customers(id), due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', body TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT, error TEXT)");

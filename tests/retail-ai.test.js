@@ -15,7 +15,7 @@ function fixture(aiSettings={}){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'
   aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-ficticia-de-teste',...aiSettings,
   retail:{v:1,delivery:{enabled:false,areas:[],fee:{amount:500,currency:'BRL',example:false,label:'Taxa'},minimumOrder:{amount:0}},pickup:{enabled:true},payment:{methods:['pix_on_delivery','cash','card_on_delivery'],online:false},prescription:{policy:'pharmacist_only'}}});
  ensureRetailCatalog(store);return {dir,store,close(){this.store.db.close();fs.rmSync(dir,{recursive:true,force:true});}};}
-function conversation(store){const customer={id:id(),name:'Cliente',phone:'5511'+Math.floor(100000000+Math.random()*899999999),notes:'',is_demo:0,created_at:now()};store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',...Object.values(customer));const c={id:id(),customer_id:customer.id,channel:'demo',external_id:null,human:0,state_json:'{}',unread:0,updated_at:now()};store.run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));return c;}
+function conversation(store){const customer={id:id(),name:'Cliente',phone:'5511'+Math.floor(100000000+Math.random()*899999999),notes:'',is_demo:0,created_at:now()};store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',...Object.values(customer));const c={id:id(),customer_id:customer.id,channel:'demo',external_id:null,human:0,state_json:'{}',unread:0,updated_at:now()};store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));return c;}
 function mockAi(handler){const calls=[];return {calls,complete:async(messages,opts)=>{calls.push({messages,opts});return handler(messages,opts,calls.length);}};}
 const retail=(f,ai,options)=>createRetailConversation(f.store,createCore(f.store),ai,options);
 const FALLBACK=/Não encontrei esse produto no catálogo aqui da loja/;
@@ -175,7 +175,7 @@ test('bot.js: drogaria usa a mesma IA no compose, prefixa a apresentação uma v
  bot.message(c.id,'out',answer.text,{engine:answer.engine});
  // Conversa nova do mesmo cliente retornante: apresentação vem do retail e o bot.js não repete.
  const c2={id:id(),customer_id:customer.id,channel:'whatsapp',external_id:null,human:0,state_json:'{}',unread:0,updated_at:now()};
- f.store.run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)',...Object.values(c2));
+ f.store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',...Object.values(c2));
  const greeting=await bot.respond(c2.id,'oi');
  assert.equal(greeting.text,'Olá! Sou a Lara, atendente virtual da Drogaria Nacional. Quais produtos você procura?');
  assert.equal(greeting.text.match(/Sou a Lara/g).length,1);});

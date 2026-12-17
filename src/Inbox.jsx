@@ -3,7 +3,7 @@ import {Search,ArrowLeft,Send,MessageSquare,FlaskConical,Plus,UserRound,Radio} f
 import {api,stamp,date,time,API_BASE} from './api';
 import {Button,Empty,Field,Demo} from './components';
 import {can} from './permissions';
-export default function InboxPage({d,filter,act,mode,setMode,go}){
+export default function InboxPage({d,filter,act,mode,setMode,go,focusConversation,clearFocusConversation}){
   const [selected,setSelected]=useState(''),[messages,setMessages]=useState([]),[loadedFor,setLoadedFor]=useState(''),[text,setText]=useState(''),[busy,setBusy]=useState(false),[tab,setTab]=useState('whatsapp'),[search,setSearch]=useState(''),[error,setError]=useState(''),[demoCustomer,setDemoCustomer]=useState(d.customers.find(c=>c.is_demo)?.id||'');
   const selectedRef=useRef(selected);selectedRef.current=selected;
   const demoReason=d.customers.some(x=>x.is_demo)?'Selecione um cenário de demonstração para abrir o simulador.':'Ainda não há cenários de demonstração. Use “Preparar cenários” para criá-los.';
@@ -12,6 +12,9 @@ export default function InboxPage({d,filter,act,mode,setMode,go}){
   useEffect(()=>{let live=true;pinned.current=true;setMessages([]);setLoadedFor('');setText('');setError('');if(!selected)return;const load=async()=>{try{const r=await api('/conversations/'+selected+'/messages');if(live){setMessages(r.messages);setLoadedFor(selected);setError('');}}catch(e){if(live)setError(e.message);}};load();const interval=setInterval(load,5000);return()=>{live=false;clearInterval(interval);};},[selected]);
   useEffect(()=>{if(box.current&&pinned.current)box.current.scrollTop=box.current.scrollHeight;},[messages,c?.id]);
   useEffect(()=>{if(conversation&&!c)setSelected('');},[c?.id,conversation?.id]);
+  useEffect(()=>{if(!focusConversation)return;const target=d.conversations.find(x=>x.id===focusConversation);if(target){setTab(target.channel==='demo'?'demo':'whatsapp');if(target.is_demo&&mode==='real')setMode('all');setSelected(target.id);}clearFocusConversation?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[focusConversation]);
   async function simulate(){setBusy(true);setError('');try{const r=await act(()=>api('/simulator/open',{customer_id:demoCustomer}),'');setSelected(r.conversation_id);}catch(e){setError(e.message);}finally{setBusy(false);}}
   // The simulator never speaks on its own: the MENU (or any text) is sent only when the user chooses to.
   async function sendQuick(value){if(!c)return;setBusy(true);setError('');pinned.current=true;try{await act(()=>api('/simulator',{customer_id:c.customer_id,text:value}),'');if(selectedRef.current===c.id)await refresh();}catch(e){if(selectedRef.current===c.id)setError(e.message);}finally{setBusy(false);}}
