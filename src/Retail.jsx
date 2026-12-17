@@ -1,12 +1,15 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {
-  BadgeCheck, Bot, Boxes, CalendarClock, ClipboardList, Clock, Download, Headset, History,
+  BadgeCheck, Bot, Boxes, ClipboardList, Download, Headset, History,
   MapPin, Minus, PackageCheck, Phone, Pill, Plus, Receipt, Search, ShoppingBag, Store,
   TriangleAlert, Palette, Truck, Upload, Users
 } from 'lucide-react';
 import {api, brl, dayOf, stamp} from './api';
-import {formatPhone, hoursLines, scopedRetail} from './retailView';
+import {formatPhone, scopedRetail} from './retailView';
 import {Button, Demo, Empty, Field, Form, Panel} from './components';
+import BusinessHoursFields,{HoursProblems,HoursReadOnly} from './BusinessHours';
+import {hoursForm,hoursPayload,validateHours} from './companyForm';
+import {can} from './permissions';
 
 // Telas da drogaria (segmento retail). Todas recebem o contexto inteiro do main.jsx
 // ({d, go, mutate, setModal, act, ...}); cada tela usa só o que precisa.
@@ -703,15 +706,16 @@ export function RetailGrowth({page}) {
 }
 
 // ---------------------------------------------------------------- 14 · Empresa
-export function RetailCompany({d, mutate}) {
+export function RetailCompany({d, mutate, act}) {
+  const canEdit = can(d.user, 'companyEdit');
   const settings = d.settings || {}, operations = d.retailOperations || {}, brand = settings.brand || {};
   const [phone, setPhone] = useState(settings.phone || ''), [address, setAddress] = useState(settings.address || ''),
     [deliveryEnabled, setDeliveryEnabled] = useState(operations.deliveryEnabled === true),
     [pickupEnabled, setPickupEnabled] = useState(operations.pickupEnabled !== false),
     [fee, setFee] = useState(((operations.deliveryFeeAmount || 0) / 100).toFixed(2).replace('.', ',')),
     [areas, setAreas] = useState((operations.deliveryAreas || []).join(', ')),
-    [error, setError] = useState(''), [busy, setBusy] = useState('');
-  const lines = hoursLines(settings);
+    [error, setError] = useState(''), [busy, setBusy] = useState(''), [editingHours, setEditingHours] = useState(false),
+    [hours, setHours] = useState(null), [showHoursErrors, setShowHoursErrors] = useState(false);
 
   async function saveData(e) {
     e.preventDefault();
@@ -735,6 +739,17 @@ export function RetailCompany({d, mutate}) {
     } catch (err) { setError(err.message); } finally { setBusy(''); }
   }
 
+  async function saveHours(e) {
+    e.preventDefault();
+    const problems = validateHours(hours, {today: d.today});
+    if (problems.count) { setShowHoursErrors(true); return; }
+    setBusy('hours'); setError('');
+    try {
+      await act(() => api('/settings', hoursPayload(hours), 'PATCH'), 'Horário de funcionamento atualizado');
+      setEditingHours(false);
+    } catch (err) { setError(err.message); } finally { setBusy(''); }
+  }
+
   return (
     <>
       <Heading eyebrow="Identidade da loja" title="Empresa">
@@ -753,7 +768,7 @@ export function RetailCompany({d, mutate}) {
               <small><MapPin size={13} aria-hidden="true" /> {settings.address || 'Endereço não informado'}</small>
             </div>
           </div>
-          <form onSubmit={saveData} className="retail-form">
+          {canEdit ? <form onSubmit={saveData} className="retail-form">
             <Field label="WhatsApp comercial (DDI + DDD)" hint="Número que a Lara usa para atender os clientes.">
               <input value={phone} onChange={e => setPhone(e.target.value)} maxLength={20} inputMode="tel" autoComplete="tel" placeholder="5561999999999" />
             </Field>
@@ -761,22 +776,24 @@ export function RetailCompany({d, mutate}) {
               <input value={address} onChange={e => setAddress(e.target.value)} maxLength={500} autoComplete="street-address" placeholder="Rua, número, bairro, cidade" />
             </Field>
             <div className="form-actions"><Button className="retail-cta" type="submit" busy={busy === 'data'}>Salvar dados</Button></div>
-          </form>
+          </form> : <p className="retail-muted">Somente o gerente da loja altera estes dados.</p>}
         </Panel>
 
-        <Panel title="Horário de funcionamento" detail="Horários que a Lara informa aos clientes.">
-          {settings.openStatus?.text && <p className="retail-open-status"><Clock size={15} aria-hidden="true" /> {settings.openStatus.text}</p>}
-          {lines.length ? (
-            <dl className="retail-hours">
-              {lines.map(([day, text]) => <div key={day}><dt>{day}</dt><dd>{text}</dd></div>)}
-            </dl>
-          ) : settings.hoursText
-            ? <p className="retail-hours-text"><CalendarClock size={16} aria-hidden="true" /> {settings.hoursText}</p>
-            : <p className="retail-muted">Horário ainda não cadastrado. Fale com a equipe KodeX para ajustar os horários da loja.</p>}
+        <Panel title="Horário de funcionamento" detail={canEdit ? 'Abertura, fechamento, pausa de almoço e feriados. A Lara informa estes horários aos clientes.' : 'Somente o gerente da loja altera o horário. A Lara informa estes horários aos clientes.'} action={canEdit && !editingHours && <Button small secondary onClick={() => { setHours(hoursForm(settings, {today: d.today})); setShowHoursErrors(false); setEditingHours(true); }}>Editar horários e feriados</Button>}>
+          {editingHours && hours ? (
+            <form onSubmit={saveHours} noValidate aria-label="Horário de funcionamento">
+              <BusinessHoursFields value={hours} onChange={setHours} errors={showHoursErrors ? validateHours(hours, {today: d.today}) : null} today={d.today} />
+              <HoursProblems problems={showHoursErrors ? validateHours(hours, {today: d.today}) : null} />
+              <div className="form-actions">
+                <Button className="retail-cta" type="submit" busy={busy === 'hours'}>Salvar horário de funcionamento</Button>
+                <Button type="button" secondary disabled={busy === 'hours'} reason="Aguarde o salvamento terminar." onClick={() => setEditingHours(false)}>Cancelar</Button>
+              </div>
+            </form>
+          ) : <HoursReadOnly settings={settings} />}
         </Panel>
 
         <Panel title="Entrega e retirada" detail="Como o cliente recebe o pedido e quanto custa a entrega.">
-          <form onSubmit={saveRules} className="retail-form">
+          {canEdit ? <form onSubmit={saveRules} className="retail-form">
             <label className="toggle">
               <input type="checkbox" role="switch" checked={deliveryEnabled} onChange={e => setDeliveryEnabled(e.target.checked)} />
               <span><b>Entrega disponível</b><small>A Lara oferece entrega nos bairros atendidos.</small></span>
@@ -792,7 +809,7 @@ export function RetailCompany({d, mutate}) {
               <span><b>Retirada na loja disponível</b><small>O cliente pede pelo WhatsApp e retira no balcão.</small></span>
             </label>
             <div className="form-actions"><Button className="retail-cta" type="submit" busy={busy === 'rules'}>Salvar regras</Button></div>
-          </form>
+          </form> : <p className="retail-muted">Somente o gerente da loja altera a entrega e a retirada.</p>}
         </Panel>
 
         <Panel title="Marca da loja" detail="Logo e cores exibidas no painel da loja.">
