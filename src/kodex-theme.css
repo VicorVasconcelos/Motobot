@@ -586,8 +586,8 @@ summary{padding-block:4px;cursor:pointer}
 .retail-app .sidebar .group-toggle{color:rgba(255,255,255,.82)}
 .retail-app .sidebar .group-toggle.has-active{color:#fff}
 .retail-app .topbar{border-bottom:4px solid var(--tenant-accent)}
-.retail-app .button:not(.secondary){background:var(--tenant-primary);border-color:var(--tenant-primary);color:#fff}
-.retail-app .button:not(.secondary):hover{background:var(--tenant-focus);border-color:var(--tenant-focus)}
+.retail-app .button:not(.secondary):not(.outline){background:var(--tenant-primary);border-color:var(--tenant-primary);color:#fff}
+.retail-app .button:not(.secondary):not(.outline):hover{background:var(--tenant-focus);border-color:var(--tenant-focus)}
 .retail-app a{color:var(--tenant-focus)}
 .retail-app .status-dot.online{background:var(--tenant-accent)}
 .retail-app .page-footer{opacity:.75;font-size:12px}
@@ -655,3 +655,40 @@ summary{padding-block:4px;cursor:pointer}
 .retail-code{white-space:nowrap;overflow-wrap:normal;word-break:keep-all;flex:none}
 .retail-order-card>header{min-width:0}
 .retail-order-card>header small{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- Light theme on a dark brand sidebar (drogaria) ----------
+   The tenant sidebar keeps the brand colour in both themes, but the nav text
+   used --text-2, which flips dark in the light theme: dark grey-green on the
+   dark green sidebar was 1.4:1, nearly invisible. On the brand sidebar the
+   text stays light in the light theme too (white on #094606 is 11:1); the
+   dark theme is untouched. The outline button had the mirror bug: the light
+   rule gave it a white background while the tenant rule kept white text. */
+:root[data-theme="light"] .retail-app .sidebar nav button:not(.active),
+:root[data-theme="light"] .retail-app .sidebar nav a:not(.active),
+:root[data-theme="light"] .retail-app .sidebar .shortcut:not(.active),
+:root[data-theme="light"] .retail-app .sidebar .logout-row,
+:root[data-theme="light"] .retail-app .sidebar .master-entry,
+:root[data-theme="light"] .retail-app .sidebar .workspace-label,
+:root[data-theme="light"] .retail-app .sidebar .mobile-close{color:rgba(255,255,255,.94)}
+:root[data-theme="light"] .retail-app .sidebar .group-toggle{color:rgba(255,255,255,.88)}
+:root[data-theme="light"] .retail-app .sidebar .group-toggle.has-active{color:#fff}
+:root[data-theme="light"] .retail-app .sidebar nav button.active:hover,
+:root[data-theme="light"] .retail-app .sidebar .shortcut.active:hover{background:var(--tenant-accent);color:#111}
+:root[data-theme="light"] .retail-app .sidebar .workspace-label,
+:root[data-theme="light"] .retail-app .sidebar-bottom,
+:root[data-theme="light"] .retail-app .sidebar .master-entry{border-color:rgba(255,255,255,.35)}
+:root[data-theme="light"] .retail-app .button.secondary,
+:root[data-theme="light"] .retail-app .button.outline{background:#fff;border-color:var(--tenant-primary);color:var(--tenant-primary)}
+:root[data-theme="light"] .retail-app .button.secondary:hover:not(:disabled),
+:root[data-theme="light"] .retail-app .button.outline:hover:not(:disabled){background:rgba(9,70,6,.08);border-color:var(--tenant-primary);color:var(--tenant-primary)}
+/* Light-theme minors: disabled stays perceptible, badges/counts/icons read on white. */
+:root[data-theme="light"] .button:disabled{opacity:.75}
+:root[data-theme="light"] input::placeholder,:root[data-theme="light"] textarea::placeholder{color:#4B5763}
+:root[data-theme="light"] .demo-tag{background:var(--bg-hover);color:var(--text);border-color:var(--line-control)}
+:root[data-theme="light"] .retail-app .nav-count,
+:root[data-theme="light"] .retail-app .tab-count{background:var(--tenant-accent);color:#111}
+:root[data-theme="light"] .kanban-column>header>span{color:var(--text);border-color:var(--line-control);font-weight:700}
+:root[data-theme="light"] .retail-app .empty-art,
+:root[data-theme="light"] .retail-app .connection-placeholder,
+:root[data-theme="light"] .retail-app .attention-icon{color:var(--tenant-primary)}
+:root[data-theme="light"] .loading-retail .loading-logo{background:#FFF6D6;border:2px solid var(--tenant-accent);border-radius:24px;padding:10px;box-sizing:border-box}

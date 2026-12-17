@@ -155,3 +155,26 @@ test('o teste enxerga os valores antigos: borda de campo 1,5:1 (escuro) e 1,6:1 
   assert.ok(ratio('#68756E','#FFFFFF')>=TEXT,'texto auxiliar da página de consentimento continua passando');
   assert.equal(fixed(ratio('#000000','#FFFFFF')),21);
 });
+
+// ---------------------------------------------------------------- light theme on the dark brand sidebar (drogaria, 17/12)
+// The tenant sidebar keeps the brand colour (#094606) in both themes. In the light theme the nav text used
+// --text-2 (#47525D): 1.4:1 on the sidebar, nearly invisible. And the outline "Conectar" button got a white
+// background from the light rule with white text from the tenant rule. Both are pinned here.
+test('tema claro na sidebar de marca escura: texto do menu claro (AA) e botão outline legível',()=>{
+  // the measured pairs: old nav text fails, the light text on the brand sidebar and the brand colour on white pass
+  assert.ok(ratio('#47525D','#094606')<TEXT,'o texto antigo do menu era ilegível sobre a sidebar verde');
+  check('texto do menu (branco) sobre a sidebar da marca','#FFFFFF',['#094606'],TEXT);
+  check('botão outline/secondary da drogaria (cor da marca sobre branco)','#094606',['#FFFFFF'],TEXT);
+  check('placeholder do tema claro','#4B5763',['#FFFFFF'],TEXT);
+  settle();
+  // the light-theme rules that keep the sidebar text light exist and cover nav, shortcuts, logout and the status label
+  for(const selector of ['.retail-app .sidebar nav button:not(.active)','.retail-app .sidebar .shortcut:not(.active)','.retail-app .sidebar .logout-row','.retail-app .sidebar .workspace-label'])
+    assert.ok(css.includes(':root[data-theme="light"] '+selector),'falta regra do tema claro para '+selector);
+  assert.match(css,/:root\[data-theme="light"\] \.retail-app \.button\.outline\{background:#fff;border-color:var\(--tenant-primary\);color:var\(--tenant-primary\)\}/);
+  // the tenant primary-button rule must never swallow the outline variant again (white on white), in CSS or inline styles
+  for(const file of ['src/kodex-theme.css','src/AppShell.jsx','src/Auth.jsx']){
+    const source=read(file);
+    assert.ok(!/\.button:not\(\.secondary\)\{/.test(source),file+': regra de botão primário sem excluir .outline');
+    assert.ok(source.includes('.button:not(.secondary):not(.outline){'),file+': falta a regra com :not(.outline)');
+  }
+});
