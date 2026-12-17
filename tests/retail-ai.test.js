@@ -18,7 +18,7 @@ function fixture(aiSettings={}){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'
 function conversation(store){const customer={id:id(),name:'Cliente',phone:'5511'+Math.floor(100000000+Math.random()*899999999),notes:'',is_demo:0,created_at:now()};store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',...Object.values(customer));const c={id:id(),customer_id:customer.id,channel:'demo',external_id:null,human:0,state_json:'{}',unread:0,updated_at:now()};store.run('INSERT INTO conversations VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));return c;}
 function mockAi(handler){const calls=[];return {calls,complete:async(messages,opts)=>{calls.push({messages,opts});return handler(messages,opts,calls.length);}};}
 const retail=(f,ai,options)=>createRetailConversation(f.store,createCore(f.store),ai,options);
-const FALLBACK=/Não encontrei esse produto no catálogo cadastrado/;
+const FALLBACK=/Não encontrei esse produto no catálogo aqui da loja/;
 
 test('IA responde pergunta natural onde caía o fallback, com contexto só da loja e engine marcada',async t=>{const f=fixture();t.after(()=>f.close());
  const ai=mockAi(()=>'Aos domingos ficamos fechados. De segunda a sábado atendemos em horário comercial. Quer algum produto?');

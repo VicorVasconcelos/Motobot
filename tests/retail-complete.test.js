@@ -15,7 +15,7 @@ test('catálogo inicial editável e CSV brasileiro com linhas entre aspas',t=>{c
 
 test('Lara fecha pedido de dois produtos com erro de digitação, preço do catálogo e retirada',t=>{const f=fixture();t.after(()=>f.close());const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);const offer=bot.respond(c,'quero dipirina e protetor solar');assert.match(offer.text,/Dipirona/);assert.match(offer.text,/Protetor solar/);assert.match(offer.text,/R\$/);assert.doesNotMatch(offer.text,/oficina|moto|placa|bancada|óleo/i);assert.match(bot.respond(c,'retirada').text,/Pix/);const done=bot.respond(c,'confirmar');assert.match(done.text,/Pedido confirmado! Código DR-/);assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,1);assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_order_items').n,2);});
 
-test('produto sem saldo chama a equipe e não cria pedido',t=>{const f=fixture();t.after(()=>f.close());const product=f.store.one('SELECT * FROM products WHERE sku=?','DIP-500');f.store.run('UPDATE products SET stock=0 WHERE id=?',product.id);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store),answer=bot.respond(c,'quero dipirona');assert.match(answer.text,/não há.*disponível|não há unidades/i);assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1);});
+test('produto sem saldo oferece filial/atendente e não cria pedido',t=>{const f=fixture();t.after(()=>f.close());const product=f.store.one('SELECT * FROM products WHERE sku=?','DIP-500');f.store.run('UPDATE products SET stock=0 WHERE id=?',product.id);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store),answer=bot.respond(c,'quero dipirona');assert.match(answer.text,/não há.*disponível/i);assert.match(answer.text,/filial/);assert.match(answer.text,/ATENDENTE/);assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,0);assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0,'oferece ATENDENTE, não transfere sozinha');});
 
 test('entrega exige endereço e aplica somente a taxa configurada',t=>{const f=fixture();t.after(()=>f.close());f.store.saveSettings({retail:{v:1,delivery:{enabled:true,areas:[],fee:{amount:500,currency:'BRL',example:false,label:''},minimumOrder:{amount:0}},pickup:{enabled:true},payment:{methods:['pix_on_delivery'],online:false},prescription:{policy:'pharmacist_only'}}});const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);bot.respond(c,'dipirona');bot.respond(c,'entrega');assert.match(bot.respond(c,'Rua Um, 123, Centro').text,/taxa configurada de R\$\s5,00/);assert.match(bot.respond(c,'confirmo').text,/Pedido confirmado! Código DR-/);const order=f.store.one('SELECT * FROM retail_orders');assert.equal(order.fulfillment,'delivery');assert.equal(order.address,'Rua Um, 123, Centro');assert.equal(order.delivery_fee,500);});
 
@@ -125,13 +125,13 @@ test('16: desconto, fora de contexto e produto inexistente têm respostas difere
  const snack=bot.respond(c,'quero um lanche');
  assert.match(snack.text,/Aqui é uma drogaria/);assert.match(snack.text,/Dipirona 500 mg/,'pedido mantido');
  const unknown=bot.respond(c,'quero paracetamol');
- assert.match(unknown.text,/Não encontrei esse produto no catálogo cadastrado/);assert.match(unknown.text,/Dipirona 500 mg/,'pedido mantido');
+ assert.match(unknown.text,/Não encontrei esse produto no catálogo aqui da loja/);assert.match(unknown.text,/Dipirona 500 mg/,'pedido mantido');
  bot.respond(c,'retirada');assert.match(bot.respond(c,'confirmar').text,/Pedido confirmado/);
  assert.equal(f.store.one('SELECT COUNT(*) n FROM retail_orders').n,1);});
 
 test('16: produto inexistente com alternativa próxima oferece a alternativa sem inventar',t=>{const f=fixture();t.after(()=>f.close());retailSettings(f);const bot=createRetailConversation(f.store,createCore(f.store)),c=conversation(f.store);
  const answer=bot.respond(c,'quero vitamina D');
- assert.match(answer.text,/Não encontrei esse produto no catálogo cadastrado/);
+ assert.match(answer.text,/Não encontrei esse produto no catálogo aqui da loja/);
  assert.match(answer.text,/Vitamina C 1 g — R\$ 18,90/);
  assert.match(bot.respond(c,'sim').text,/1 × Vitamina C 1 g/);});
 

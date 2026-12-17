@@ -34,14 +34,16 @@ const schema=z.object({
     // Optional Pix key the Lara may show the customer; absent means "Pix on pickup/delivery", never an invented key.
     pixKey:label(140).optional()
   }).strict(),
-  prescription:z.object({policy:z.enum(PRESCRIPTION_POLICIES,'¤política de receita inválida: use pharmacist_only (medicamento com receita só com o farmacêutico)')}).strict()
+  prescription:z.object({policy:z.enum(PRESCRIPTION_POLICIES,'¤política de receita inválida: use pharmacist_only (medicamento com receita só com o farmacêutico)')}).strict(),
+  // Pós-venda de cuidado (opcional; ausente = ligado, 7 dias): uma mensagem após o pedido confirmado, sem vender.
+  postSale:z.object({enabled:flag,days:z.number('¤use 7 ou 14 dias').int('¤use 7 ou 14 dias').refine(v=>[7,14].includes(v),'¤use 7 ou 14 dias')}).strict().optional()
 }).strict();
 
 const LABELS={
   '':'Regras',v:'Versão',delivery:'Entrega','delivery.enabled':'Entrega ligada','delivery.areas':'Áreas de entrega','delivery.areas.name':'Nome da área','delivery.areas.fee':'Taxa da área',
   'delivery.fee':'Taxa de entrega','delivery.fee.amount':'Valor da taxa','delivery.fee.currency':'Moeda da taxa','delivery.fee.example':'Taxa de exemplo','delivery.fee.label':'Rótulo da taxa',
   'delivery.minimumOrder':'Pedido mínimo','delivery.minimumOrder.amount':'Valor do pedido mínimo',pickup:'Retirada','pickup.enabled':'Retirada ligada',
-  payment:'Pagamento','payment.methods':'Formas de pagamento','payment.online':'Pagamento online','payment.pixKey':'Chave Pix',prescription:'Receita','prescription.policy':'Política de receita'
+  payment:'Pagamento',postSale:'Pós-venda','postSale.enabled':'Pós-venda ligado','postSale.days':'Dias do pós-venda','payment.methods':'Formas de pagamento','payment.online':'Pagamento online','payment.pixKey':'Chave Pix',prescription:'Receita','prescription.policy':'Política de receita'
 };
 function describe(issue){
   const parts=(issue.path||[]).map(String),key=parts.filter(p=>!/^\d+$/.test(p)).join('.');

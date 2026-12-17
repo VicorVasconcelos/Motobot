@@ -27,7 +27,7 @@ export const SEGMENT_PROFILES={
 SEGMENT_PROFILES.drogaria={
   label:'Drogaria',assistant:{name:'Lara'},
   vocab:{customer:'Cliente',customers:'Clientes',asset:'',assets:'',customersAndAssets:'Clientes',agenda:'Pedidos',maintenance:'',service:'Produto',orders:'Produtos',quotes:'',stock:'Estoque de produtos',resource:'Entrega ou retirada',allResources:'Todos os pedidos',resourceExample:'Separação'},
-  navigation:{assets:false,maintenance:false,quotes:false,orders:true,stock:true,campaigns:false,insights:false},
+  navigation:{assets:false,maintenance:false,quotes:false,orders:true,stock:true,campaigns:true,insights:false},
   customerFields:[{key:'name',label:'Nome completo',required:true},{key:'phone',label:'WhatsApp (DDI + DDD)',required:true}]
 };
 export const SEGMENT_IDS=Object.keys(SEGMENT_PROFILES);

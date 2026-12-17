@@ -217,6 +217,7 @@ function OrderCard({order, mutate, onError}) {
         <span>Total{Number(order.delivery_fee) > 0 ? ` (inclui entrega de ${brl(order.delivery_fee)})` : ''}</span>
         <b>{brl(orderTotal(order))}</b>
       </p>
+      {order.rating ? <p className="retail-order-meta">Avaliação do cliente: <b>{order.rating} de 5</b></p> : null}
       <label className="retail-status-field">
         <span>Situação</span>
         <select aria-label={`Situação do pedido ${order.code}`} value={order.status} onChange={e => change(e.target.value)}>
@@ -331,6 +332,30 @@ function ImportProducts({mutate}) {
   );
 }
 
+function ProductForm({product, products, mutate}) {
+  const [complements, setComplements] = useState(product?.complements || []);
+  const options = products.filter(p => p.id !== product?.id);
+  const toggle = id => setComplements(current =>
+    current.includes(id) ? current.filter(x => x !== id) : current.length >= 3 ? current : [...current, id]);
+  return (
+    <Form initial={product || {}} fields={PRODUCT_FIELDS} label={product ? 'Salvar produto' : 'Cadastrar produto'}
+      onSubmit={v => mutate('/products', {...v, ...(product ? {id: product.id} : {}), complements})}>
+      <Field label="Costuma levar junto (até 3)" hint="A Lara oferece um destes itens, em estoque, quando o cliente pede só este produto.">
+        <div className="retail-complements">
+          {options.length ? options.map(p => (
+            <label key={p.id} className="toggle">
+              <input type="checkbox" checked={complements.includes(p.id)}
+                disabled={!complements.includes(p.id) && complements.length >= 3}
+                onChange={() => toggle(p.id)} />
+              <span><b>{p.name}</b><small>{brl(p.price)} · estoque {p.stock}</small></span>
+            </label>
+          )) : <p className="quiet-note">Cadastre outros produtos para montar os complementares.</p>}
+        </div>
+      </Field>
+    </Form>
+  );
+}
+
 export function RetailProducts({d, mutate, setModal}) {
   const [search, setSearch] = useState(''), [category, setCategory] = useState('');
   const products = d.products || [];
@@ -344,8 +369,7 @@ export function RetailProducts({d, mutate, setModal}) {
     (!term || norm(p.name).includes(term) || norm(p.sku).includes(term) || norm(p.category).includes(term)));
   const openForm = product => setModal({
     title: product ? 'Editar produto' : 'Novo produto',
-    body: <Form initial={product || {}} fields={PRODUCT_FIELDS} label={product ? 'Salvar produto' : 'Cadastrar produto'}
-      onSubmit={v => mutate('/products', product ? {...v, id: product.id} : v)} />
+    body: <ProductForm product={product} products={products} mutate={mutate} />
   });
   return (
     <>
@@ -420,7 +444,7 @@ function StockRow({product, mutate, onError}) {
     try {
       await mutate('/products', {
         id: product.id, name: product.name, sku: product.sku, category: product.category || '',
-        price: product.price, stock: next, minimum: product.minimum
+        price: product.price, stock: next, minimum: product.minimum, complements: product.complements || []
       });
     } catch (e) {
       onError(e.message);

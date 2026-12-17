@@ -62,6 +62,10 @@ export function RetailRulesPanel({id,ctx}){
         <Button type="button" small secondary disabled={form.areas.length>=50} onClick={()=>setForm(addArea)}>Adicionar área</Button>
         {warnings.length>0&&<p className="key-warning">{warnings.join(' ')}</p>}
       </fieldset>
+      <fieldset className="form-section"><legend>Pós-venda</legend>
+        <label className="toggle"><input type="checkbox" checked={form.postSaleEnabled!==false} onChange={e=>set('postSaleEnabled',e.target.checked)}/><span><b>Mensagem de cuidado após a compra</b><small>Uma mensagem por pedido confirmado, só no WhatsApp real, perguntando como foi o tratamento. Quem enviar SAIR não recebe.</small></span></label>
+        <Field label="Enviar depois de"><select value={form.postSaleDays||7} onChange={e=>set('postSaleDays',Number(e.target.value))}><option value={7}>7 dias</option><option value={14}>14 dias</option></select></Field>
+      </fieldset>
       {error&&<p role="alert" className="error"><AlertCircle size={18}/>{error}</p>}
       {problems.length>0&&<div role="alert" className="error"><AlertCircle size={18}/><div><b>Corrija antes de salvar:</b><ul className="retail-problems">{problems.map(line=><li key={line}>{line}</li>)}</ul></div></div>}
       <div className="form-actions"><Button type="submit" busy={busy} disabled={!!loadError}>Salvar regras da drogaria</Button></div>

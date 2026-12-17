@@ -7,7 +7,8 @@ export const EMPTY_RETAIL=Object.freeze({
   delivery:{enabled:false,areas:[],fee:{amount:600,currency:'BRL',example:true,label:'Exemplo: R$ 6,00'},minimumOrder:{amount:0}},
   pickup:{enabled:true},
   payment:{methods:['pix_on_delivery','cash','card_on_delivery'],online:false},
-  prescription:{policy:'pharmacist_only'}
+  prescription:{policy:'pharmacist_only'},
+  postSale:{enabled:true,days:7}
 });
 
 // ---------------------------------------------------------------- money: cents (integers, as the server stores) <-> "R$ 6,00"
@@ -46,7 +47,8 @@ export function summarizeRetail(retail){
     {key:'areas',label:'Áreas de entrega',value:areas.length?areas.map(a=>`${a.name} (${formatMoney(a.fee)})`).join('; '):'Nenhuma área cadastrada'},
     {key:'pickup',label:'Retirada na loja',value:onOff(pickup?.enabled)},
     {key:'payment',label:'Pagamento',value:(payment?.methods||[]).map(m=>METHOD_LABELS[m]||m).join(', ')+(payment?.online===false?' (pagamento online ainda não existe)':'')},
-    {key:'prescription',label:'Receita',value:PRESCRIPTION_LABELS[prescription?.policy]||'Política não reconhecida'}
+    {key:'prescription',label:'Receita',value:PRESCRIPTION_LABELS[prescription?.policy]||'Política não reconhecida'},
+    {key:'postSale',label:'Pós-venda',value:retail.postSale?.enabled===false?'Desligado':`Mensagem de cuidado ${[7,14].includes(retail.postSale?.days)?retail.postSale.days:7} dias após o pedido confirmado`}
   ];
 }
 
@@ -55,7 +57,8 @@ export function retailToForm(retail){
   const delivery=retail?.delivery||EMPTY_RETAIL.delivery,fee=delivery.fee||{};
   return {
     enabled:!!delivery.enabled,feeText:moneyInput(fee.amount??0),feeExample:fee.example!==false,minText:moneyInput(delivery.minimumOrder?.amount??0),
-    areas:(delivery.areas||[]).map((area,i)=>({id:'a'+(i+1),name:area.name,feeText:moneyInput(area.fee)}))
+    areas:(delivery.areas||[]).map((area,i)=>({id:'a'+(i+1),name:area.name,feeText:moneyInput(area.fee)})),
+    postSaleEnabled:retail?.postSale?.enabled!==false,postSaleDays:[7,14].includes(retail?.postSale?.days)?retail.postSale.days:7
   };
 }
 export function addArea(form){
@@ -91,7 +94,7 @@ export function buildRetail(form,base){
   const retail={
     ...base,v:1,
     delivery:{enabled:!!form.enabled,areas,fee:{amount,currency:'BRL',example,label},minimumOrder:{amount:minimum??0}},
-    pickup:base?.pickup,payment:base?.payment,prescription:base?.prescription
+    pickup:base?.pickup,payment:base?.payment,prescription:base?.prescription,postSale:{enabled:form.postSaleEnabled!==false,days:[7,14].includes(Number(form.postSaleDays))?Number(form.postSaleDays):7}
   };
   return {retail,errors};
 }
