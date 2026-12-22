@@ -9,11 +9,17 @@ import './confeitaria.css';
 // (settings.confeitaria). O cálculo abaixo espelha server/confeitaria.js;
 // quem fecha o pedido é sempre o servidor.
 
+// Mesmo nome da Lara e do cadastro: Kit Festa / Kit Completo.
+export const kitDisplayName=(kit,comDecoracao=false)=>
+  /^(combo|kit festa|kit completo)\b/i.test(kit.name||'')
+    ? `${comDecoracao?'Kit Completo':'Kit Festa'} ${kit.people} pessoas`
+    : comDecoracao&&!/decora/i.test(kit.name)?`${kit.name} com decoração`:kit.name;
+
 export function quoteLocal(config,sel){
   const kit=config.kits.find(k=>k.id===sel.kitId);
   if(!kit)return null;
   const comDecoracao=sel.comDecoracao&&kit.completePrice!=null;
-  const lines=[{label:comDecoracao?`${kit.name} com decoração`:kit.name,amount:comDecoracao?kit.completePrice:kit.price}];
+  const lines=[{label:kitDisplayName(kit,comDecoracao),amount:comDecoracao?kit.completePrice:kit.price}];
   const massa=config.massas.find(m=>m.id===sel.massaId);
   if(massa&&massa.extra>0)lines.push({label:`Massa de ${massa.name.toLocaleLowerCase('pt-BR')}`,amount:massa.extra});
   if(sel.recheio&&config.recheiosEspeciais.includes(sel.recheio)){
@@ -77,7 +83,7 @@ export function ConfeitariaOrders({d,mutate,canManage,mode='real'}){
     ['Kit',o=><>{o.kit_name}{o.theme&&<small>{o.theme}</small>}</>],
     ['Horário',o=>o.time||'—'],
     ['Entrega',o=>o.fulfillment==='entrega'?'Uber Entregas (cliente chama)':'Retirada'],
-    ['Total / pago',o=><>{brl(o.total)}<small>pago {brl(o.paid)} · saldo {brl(Math.max(0,o.total-o.paid))} antes da {o.fulfillment==='entrega'?'entrega':'retirada'}</small></>],
+    ['Total / pago',o=><>{brl(o.total)}<small>pago {brl(o.paid)} · sinal {brl(o.deposit)} · saldo após o sinal {brl(Math.max(0,o.total-o.deposit))} antes da {o.fulfillment==='entrega'?'entrega':'retirada'} · a receber {brl(Math.max(0,o.total-o.paid))}</small></>],
     ['Situação',o=>canManage
       ? <select aria-label={`Situação da encomenda ${o.code}`} value={o.status} onChange={e=>mutate(`/confeitaria-orders/${o.id}`,{status:e.target.value},'PATCH')}>
           {STATUS.map(([id,label])=><option key={id} value={id}>{label}</option>)}
@@ -186,7 +192,7 @@ export function ConfeitariaFinance({d,mode='real'}){
     <Panel title="Encomendas">
       <Table rows={orders} empty="Nenhuma encomenda nesta base ainda." columns={[
         ['Código',o=><b>{o.code} <Demo value={o.is_demo}/></b>],['Data',o=>date(o.day)],['Cliente',o=>o.customer],
-        ['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)],['Recebido',o=>brl(o.paid)],['Saldo',o=>brl(Math.max(0,o.total-o.paid))]
+        ['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)],['Recebido',o=>brl(o.paid)],['Saldo após o sinal',o=>brl(Math.max(0,o.total-o.deposit))],['A receber',o=>brl(Math.max(0,o.total-o.paid))]
       ]}/>
     </Panel>
   </>;
@@ -277,8 +283,8 @@ export function PublicCatalog(){
     ? `(${whatsapp.slice(2,4)}) ${whatsapp.slice(4,-4)}-${whatsapp.slice(-4)}`
     : whatsapp;
   const catalogItems=[
-    ...kits.map(k=>({id:'kit-'+k.id,kind:'kits',name:k.name,description:k.description,price:k.price,photo:k.photo})),
-    ...kits.filter(k=>k.completePrice!=null).map(k=>({id:'completo-'+k.id,kind:'completos',name:`${k.name} com decoração`,description:k.completeDescription||k.description,price:k.completePrice,photo:k.photo})),
+    ...kits.map(k=>({id:'kit-'+k.id,kind:'kits',name:kitDisplayName(k),description:k.description,price:k.price,photo:k.photo})),
+    ...kits.filter(k=>k.completePrice!=null).map(k=>({id:'completo-'+k.id,kind:'completos',name:kitDisplayName(k,true),description:k.completeDescription||k.description,price:k.completePrice,photo:k.photo})),
     ...data.decoracaoAvulsa.map(item=>({id:'decoracao-'+item.id,kind:'decoracao',name:item.name,description:item.description,price:item.price,photo:item.photo||''}))
   ];
   const visibleItems=filter==='tudo'?catalogItems:catalogItems.filter(item=>item.kind===filter);
@@ -309,12 +315,12 @@ export function PublicCatalog(){
       onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
       onTouchStart={()=>setPaused(true)} onTouchEnd={()=>setPaused(false)}>
       <div className="conf-slide" key={kit.id}>
-        {kit.photo&&<img src={kit.photo} alt={kit.name}/>}
-        <div className="conf-slide-card"><h2>{kit.name}</h2><p>{kit.description}</p><strong>{brl(kit.price)}</strong></div>
+        {kit.photo&&<img src={kit.photo} alt={kitDisplayName(kit)}/>}
+        <div className="conf-slide-card"><h2>{kitDisplayName(kit)}</h2><p>{kit.description}</p><strong>{brl(kit.price)}</strong></div>
       </div>
       <div className="conf-progress" aria-hidden="true"><span style={{width:`${progress*100}%`}}/></div>
       <div className="conf-dots">
-        {kits.map((k,i)=><button key={k.id} type="button" aria-label={`Ver ${k.name}`} aria-current={i===slide} className={i===slide?'active':''} onClick={()=>{elapsed.current=0;setProgress(0);setSlide(i);}}/>)}
+        {kits.map((k,i)=><button key={k.id} type="button" aria-label={`Ver ${kitDisplayName(k)}`} aria-current={i===slide} className={i===slide?'active':''} onClick={()=>{elapsed.current=0;setProgress(0);setSlide(i);}}/>)}
       </div>
       <button type="button" className="conf-arrow prev" aria-label="Kit anterior" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide-1+kits.length)%kits.length);}}>‹</button>
       <button type="button" className="conf-arrow next" aria-label="Próximo kit" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide+1)%kits.length);}}>›</button>
@@ -332,11 +338,11 @@ export function PublicCatalog(){
     <section className="conf-builder" id="montar" aria-labelledby="conf-montar-title">
       <p className="conf-eyebrow">Do seu jeito</p><h2 className="conf-section-title" id="conf-montar-title">Monte seu kit</h2><p className="conf-section-intro">Tipo de kit, tamanho da festa, massa, recheio e adicionais. O total e o sinal de {data.regras.sinalPercent}% atualizam na hora.</p>
       <div className="conf-builder-grid">
-      {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={quote.kit.name}/><span>{quote.kit.name}</span></div>}
+      {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={kitDisplayName(quote.kit,sel.comDecoracao)}/><span>{kitDisplayName(quote.kit,sel.comDecoracao)}</span></div>}
       <div className="conf-builder-controls">
       <fieldset className="conf-group"><legend>Tipo de kit</legend>
         <button type="button" aria-pressed={!sel.comDecoracao} className={!sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:false}))}>Kit Festa · bolo e doces</button>
-        <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true}))}>Kit Completo · com decoração</button>
+        <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true,adicionais:s.adicionais.filter(x=>x!=='topo')}))}>Kit Completo · com decoração</button>
       </fieldset>
       <fieldset className="conf-group"><legend>Para quantas pessoas</legend>
         {kits.map(k=><button key={k.id} type="button" aria-pressed={sel.kitId===k.id} className={sel.kitId===k.id?'active':''} onClick={()=>setSel(s=>({...s,kitId:k.id}))}>{k.people} pessoas</button>)}
@@ -351,8 +357,9 @@ export function PublicCatalog(){
         </select>
       </label>
       <fieldset className="conf-group"><legend>Adicionais</legend>
-        {data.adicionais.filter(a=>a.price!=null).map(a=>
-          <button key={a.id} type="button" aria-pressed={sel.adicionais.includes(a.id)} className={sel.adicionais.includes(a.id)?'active':''} onClick={()=>toggleExtra(a.id)}>{a.name} · {a.note?`${a.note} `:''}{brl(a.price)}</button>)}
+        {data.adicionais.filter(a=>a.price!=null).map(a=>sel.comDecoracao&&a.id==='topo'
+          ? <button key={a.id} type="button" disabled aria-pressed="true" className="active conf-included">{a.name} · incluso no Kit Completo</button>
+          : <button key={a.id} type="button" aria-pressed={sel.adicionais.includes(a.id)} className={sel.adicionais.includes(a.id)?'active':''} onClick={()=>toggleExtra(a.id)}>{a.name} · {a.note?`${a.note} `:''}{brl(a.price)}</button>)}
       </fieldset>
       <fieldset className="conf-group"><legend>Entrega ou retirada</legend>
         <button type="button" aria-pressed={sel.fulfillment==='retirada'} className={sel.fulfillment==='retirada'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'retirada'}))}>Retirada</button>

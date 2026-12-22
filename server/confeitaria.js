@@ -85,10 +85,10 @@ const KIT_PHOTOS={
 export const DENISE_CONFIG=Object.freeze({
   v:1,
   kits:[
-    {id:'kit-10',name:'Combo 10 pessoas',people:10,cakeKg:1.5,description:'Bolo de 1,5 kg, 10 brigadeiros e 10 cupcakes.',price:15000,completePrice:23000,completeDescription:'Bolo de 1,5 kg, topo de bolo personalizado, 10 doces, 10 cupcakes e decoração Mini Festa na Mesa (pegue e monte).',photo:KIT_PHOTOS[10],active:true},
-    {id:'kit-20',name:'Combo 20 pessoas',people:20,cakeKg:2,description:'Bolo de 2 kg, 25 brigadeiros, 25 beijinhos e 20 cupcakes.',price:25000,completePrice:34500,completeDescription:'Bolo de 2 kg, 20 cupcakes, 25 brigadeiros, 25 beijinhos, topo personalizado (tema, nome e idade) e decoração de mesa.',photo:KIT_PHOTOS[20],active:true},
-    {id:'kit-30',name:'Combo 30 pessoas',people:30,cakeKg:3,description:'Bolo de 3 kg, 40 brigadeiros, 40 beijinhos e 20 cupcakes.',price:35000,completePrice:45000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[30],active:true},
-    {id:'kit-40',name:'Combo 40 pessoas',people:40,cakeKg:4,description:'Bolo de 4 kg, 50 brigadeiros, 50 beijinhos e 20 cupcakes.',price:45000,completePrice:55000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[40],active:true}
+    {id:'kit-10',name:'Kit Festa 10 pessoas',people:10,cakeKg:1.5,description:'Bolo de 1,5 kg, 10 brigadeiros e 10 cupcakes.',price:15000,completePrice:23000,completeDescription:'Bolo de 1,5 kg, topo de bolo personalizado, 10 doces, 10 cupcakes e decoração Mini Festa na Mesa (pegue e monte).',photo:KIT_PHOTOS[10],active:true},
+    {id:'kit-20',name:'Kit Festa 20 pessoas',people:20,cakeKg:2,description:'Bolo de 2 kg, 25 brigadeiros, 25 beijinhos e 20 cupcakes.',price:25000,completePrice:34500,completeDescription:'Bolo de 2 kg, 20 cupcakes, 25 brigadeiros, 25 beijinhos, topo personalizado (tema, nome e idade) e decoração de mesa.',photo:KIT_PHOTOS[20],active:true},
+    {id:'kit-30',name:'Kit Festa 30 pessoas',people:30,cakeKg:3,description:'Bolo de 3 kg, 40 brigadeiros, 40 beijinhos e 20 cupcakes.',price:35000,completePrice:45000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[30],active:true},
+    {id:'kit-40',name:'Kit Festa 40 pessoas',people:40,cakeKg:4,description:'Bolo de 4 kg, 50 brigadeiros, 50 beijinhos e 20 cupcakes.',price:45000,completePrice:55000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[40],active:true}
   ],
   decoracaoAvulsa:[
     {id:'decoracao-mesa',name:'Decoração de mesa',description:'Mini Festa na Mesa, pegue e monte, todos os temas.',price:7000,note:'',active:true},
@@ -141,6 +141,12 @@ export const DENISE_HOURS=Object.freeze([
 export const money=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((cents||0)/100).replace(/\u00a0/g,' ');
 export const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
 
+// Nome único do kit em página, painel e Lara: Kit Festa / Kit Completo.
+export function kitDisplayName(kit,comDecoracao=false){
+  if(/^(combo|kit festa|kit completo)\b/i.test(kit.name||''))return `${comDecoracao?'Kit Completo':'Kit Festa'} ${kit.people} pessoas`;
+  return comDecoracao&&!/decora/i.test(kit.name)?`${kit.name} com decoração`:kit.name;
+}
+
 export const confeitariaTenant=store=>store.publicSettings().profile.segment==='confeitaria';
 
 export function confeitariaConfig(store){
@@ -151,12 +157,43 @@ export function confeitariaConfig(store){
 
 // Grava o cadastro inicial da Denise uma única vez (tenant novo ou recém-criado
 // no mestre com o slug dela). Nunca sobrescreve cadastro já editado.
+// Valores errados vistos em produção no tenant já criado (teste de 22/12/2026):
+// kits 30/40 a 360/460 e completos 30/40 a 495/615. Só esses valores exatos
+// voltam ao cadastro fechado com a Denise; qualquer outro preço é edição da
+// gerente e continua mandando.
+const WRONG_PRICES={'kit-30':{price:36000,completePrice:49500},'kit-40':{price:46000,completePrice:61500}};
+function reconcileDeniseConfig(config){
+  if(!config)return null;
+  let changed=false;
+  const kits=config.kits.map(kit=>{
+    let next=kit;
+    if(/^combo\b/i.test(kit.name)){next={...next,name:kitDisplayName(kit)};changed=true;}
+    const wrong=WRONG_PRICES[kit.id],closed=DENISE_CONFIG.kits.find(k=>k.id===kit.id);
+    if(wrong&&closed){
+      if(next.price===wrong.price){next={...next,price:closed.price};changed=true;}
+      if(next.completePrice===wrong.completePrice){next={...next,completePrice:closed.completePrice};changed=true;}
+    }
+    return next;
+  });
+  return changed?{...config,kits}:null;
+}
+// Horário genérico de provisionamento (seg a sáb 8h-18h, dom fechado) não é
+// edição da Denise: o tenant dela nasceu com ele e o seed não sobrescrevia.
+function isGenericHours(hours){
+  if(!Array.isArray(hours)||hours.length!==7)return false;
+  return hours.every(h=>h.day===0?!h.open:h.open&&h.opening===480&&h.closing===1080);
+}
+
 export function seedDeniseTenant(store){
   const current=store.settings();
   const patch={};
   if(!current.confeitaria)patch.confeitaria=structuredClone(DENISE_CONFIG);
+  else{
+    const fixed=reconcileDeniseConfig(confeitariaConfig(store));
+    if(fixed)patch.confeitaria=fixed;
+  }
   if(!current.brand)patch.brand=structuredClone(DENISE_BRAND);
-  if(!current.businessHours)patch.businessHours=structuredClone(DENISE_HOURS);
+  if(!current.businessHours||isGenericHours(current.businessHours))patch.businessHours=structuredClone(DENISE_HOURS);
   if(current.business?.segment!=='confeitaria')patch.business={...(current.business||{}),segment:'confeitaria'};
   if(!current.name||/oficina/i.test(current.name))patch.name='Denise Fonseca';
   if(!current.phone)patch.phone='5561993453397';
@@ -170,7 +207,7 @@ export function seedDeniseTenant(store){
 export function ensureConfeitaria(store){
   ensureConfeitariaSchema(store);
   if(!confeitariaTenant(store))return null;
-  if(!confeitariaConfig(store)&&/denise/i.test(store.settings().name||''))return seedDeniseTenant(store);
+  if(/denise/i.test(store.settings().name||''))return seedDeniseTenant(store);
   return confeitariaConfig(store);
 }
 
@@ -200,7 +237,7 @@ export function quoteConfeitaria(config,selection={}){
   const kit=config.kits.find(k=>k.id===selection.kitId&&k.active!==false);
   if(!kit)throw Error('Kit não encontrado no cadastro.');
   const comDecoracao=selection.comDecoracao===true&&kit.completePrice!=null;
-  const lines=[{label:comDecoracao?`${kit.name} com decoração`:kit.name,amount:comDecoracao?kit.completePrice:kit.price}];
+  const lines=[{label:kitDisplayName(kit,comDecoracao),amount:comDecoracao?kit.completePrice:kit.price}];
   const massa=config.massas.find(m=>m.id===selection.massaId&&m.active!==false);
   if(massa&&massa.extra>0)lines.push({label:`Massa de ${massa.name.toLocaleLowerCase('pt-BR')}`,amount:massa.extra});
   const recheio=String(selection.recheio||'').trim();
@@ -339,10 +376,10 @@ function parseDay(text,today){
 
 export function createConfeitariaConversation(store,core){
   ensureConfeitariaSchema(store);
-  const save=(c,state)=>store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify(state),c.id);
+  const save=(c,state)=>store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify({...state,laraGreeted:true}),c.id);
   const config=()=>confeitariaConfig(store)||structuredClone(DENISE_CONFIG);
   const activeKits=()=>config().kits.filter(k=>k.active!==false);
-  const kitList=()=>activeKits().map(k=>`• ${k.name} — ${money(k.price)}${k.completePrice!=null?` (com decoração ${money(k.completePrice)})`:''}`).join('\n');
+  const kitList=()=>activeKits().map(k=>`• ${kitDisplayName(k)} — ${money(k.price)}${k.completePrice!=null?` · ${kitDisplayName(k,true)} — ${money(k.completePrice)}`:''}`).join('\n');
   const saldoText=cfg=>cfg.regras.saldoAntesEntrega
     ? 'O restante pode ser pago até a data da festa, mas precisa estar pago antes da retirada ou da entrega.'
     : 'O restante é combinado com a Denise.';
@@ -354,6 +391,8 @@ export function createConfeitariaConversation(store,core){
   function askKit(state){
     return reply(`Temos estes kits 🎂\n${kitList()}\n\nPara quantas pessoas é a festa? Se quiser, já me diz se é com decoração.`);
   }
+  const intro=()=>`Olá! Eu sou a Lara, assistente da ${store.settings().name} Confeitaria Personalizada. 🎂 Que bom falar com você!`;
+  const optionsText='Posso montar sua encomenda por aqui, te passar os preços dos kits ou chamar a Denise. Para quantas pessoas é a festa?';
 
   function respond(c,rawText){
     const cfg=config(),text=String(rawText||'').trim();let n=fold(text);
@@ -362,10 +401,37 @@ export function createConfeitariaConversation(store,core){
     try{state=JSON.parse(fresh?.state_json||c.state_json||'{}');}catch{state={};}
     const flow=state.confeitaria||null;
     const today=localClock().day;
+    const first=!state.laraGreeted&&!flow;
+    const finish=result=>{
+      save(c,state.confeitaria?{confeitaria:state.confeitaria}:{});
+      return first&&!/^Olá! Eu sou a Lara/.test(result.text)?reply(`${intro()}\n\n${result.text}`):result;
+    };
+    // Saudação: primeira fala apresenta a Lara e conduz, sem despejar o
+    // catálogo; conversa retomada não repete a apresentação.
+    if(!flow&&/^(oi|ola|bom dia|boa tarde|boa noite|e ai|hey|opa)\b/.test(n)&&!/\b(kit|combo|preco|valor|encomendar|pedir|pessoas)\b/.test(n)){
+      save(c,{});
+      return reply(first?`${intro()}\n\n${optionsText}`:`Oi! 🎂 ${optionsText}`);
+    }
+    // Pergunta de preço responde o preço fechado e não avança o fluxo como
+    // se fosse escolha do cliente.
+    if(/\b(quanto custa|quanto sai|qual o preco|qual o valor|preco do|preco da|valor do|valor da)\b/.test(n)){
+      const people=n.match(/\b(10|20|30|40)\b/);
+      const kit=people?activeKits().find(k=>k.people===Number(people[1])):null;
+      if(kit){
+        const completo=/\b(completo|com decoracao|mini festa)\b/.test(n);
+        const price=completo&&kit.completePrice!=null?kit.completePrice:kit.price;
+        const other=completo?`${kitDisplayName(kit)} sai ${money(kit.price)}.`:(kit.completePrice!=null?`${kitDisplayName(kit,true)} sai ${money(kit.completePrice)}.`:'');
+        const answer=`O ${kitDisplayName(kit,completo)} custa ${money(price)}, preço fechado. ${completo?(kit.completeDescription||kit.description):kit.description} ${other}`.trim();
+        if(flow)return finish(reply(`${answer}\n\nSeguimos com a sua encomenda de onde paramos, tá?`));
+        save(c,{confeitaria:{step:'preco',sel:{kitId:kit.id,comDecoracao:completo}}});
+        return reply(`${first?intro()+'\n\n':''}${answer}\n\nQuer montar esse kit? Responda SIM que eu continuo daqui, ou me diz outro tamanho.`);
+      }
+      if(!flow)return finish(askKit(state));
+    }
 
     if(/\b(atendente|pessoa|humano)\b/.test(n)){
       markHandoff(store,c.id,'atendente');
-      return reply('Vou chamar a Denise para continuar seu atendimento por aqui. 💬');
+      return finish(reply('Vou chamar a Denise para continuar seu atendimento por aqui. 💬'));
     }
     if(flow&&/^(cancelar|cancela|desisti|desistir)$/.test(n.replace(/[!?.]/g,''))){
       save(c,{});
@@ -373,20 +439,20 @@ export function createConfeitariaConversation(store,core){
     }
     if(/\b(desconto|descontinho|promocao)\b/.test(n)){
       markHandoff(store,c.id,'atendente');
-      return reply('Sobre desconto, prefiro que a Denise mesma veja com você. Vou chamar ela para continuar por aqui. 💬');
+      return finish(reply('Sobre desconto, prefiro que a Denise mesma veja com você. Vou chamar ela para continuar por aqui. 💬'));
     }
     if(/\b(remarcar|reagendar|cancelar).*\b(encomenda|pedido|festa)\b/.test(n)||/\bminha encomenda\b/.test(n)){
       markHandoff(store,c.id,'atendente');
-      return reply(`Para remarcar, pedimos pelo menos ${cfg.regras.remarcarDias} dias de antecedência da data agendada. Vou chamar a Denise para tratar da sua encomenda com você. 💬`);
+      return finish(reply(`Para remarcar, pedimos pelo menos ${cfg.regras.remarcarDias} dias de antecedência da data agendada. Vou chamar a Denise para tratar da sua encomenda com você. 💬`));
     }
     if(!flow&&/\b(horario|funcionamento|abre|fecha|aberto)\b/.test(n)){
-      return reply(`Nosso atendimento é ${describe(scheduleOf(store.settings()))}. 🎂 Quer ver os kits?`);
+      return finish(reply(`Nosso atendimento é ${describe(scheduleOf(store.settings()))}. 🎂 Quer ver os kits?`));
     }
     if(!flow&&/\b(endereco|onde fica|retirada|retirar)\b/.test(n)){
-      return reply(`A retirada é na ${cfg.contato.enderecoRetirada}. Também dá para pedir entrega pelo Uber Entregas, chamado e pago por você, com ${money(cfg.regras.embalagemEntrega)} de embalagem. 🎂`);
+      return finish(reply(`A retirada é na ${cfg.contato.enderecoRetirada}. Também dá para pedir entrega pelo Uber Entregas, chamado e pago por você, com ${money(cfg.regras.embalagemEntrega)} de embalagem. 🎂`));
     }
     if(!flow&&/\b(preco|precos|valor|valores|cardapio|catalogo|kits|combo)\b/.test(n)&&!/\b(quero|encomendar|pedir)\b/.test(n)){
-      return askKit(state);
+      return finish(askKit(state));
     }
 
     // Início ou continuação do fluxo de encomenda.
@@ -405,14 +471,20 @@ export function createConfeitariaConversation(store,core){
     const entering=step;
     const next=(nextStep,message)=>{
       save(c,{confeitaria:{step:nextStep,sel}});
-      return reply(message);
+      return reply(first?`${intro()}\n\n${message}`:message);
     };
 
+    if(step==='preco'){
+      if(/^(sim|s|quero|pode|montar)\b/.test(n)){step='massa';n='';}
+      else if(/^(nao|n)\b/.test(n)){save(c,{});return reply('Sem problema! 🎂 Para quantas pessoas é a festa, então?');}
+      else if(sel.kitId&&n.match(/\b(10|20|30|40)\b/)){step='kit';}
+      else return next('preco','Quer montar esse kit? Responda SIM que eu continuo daqui, ou me diz outro tamanho.');
+    }
     if(step==='kit'){
-      if(!sel.kitId)return askKit(state);
+      if(!sel.kitId)return first?reply(`${intro()}\n\n${optionsText}`):askKit(state);
       const kit=activeKits().find(k=>k.id===sel.kitId);
       if(sel.comDecoracao===undefined&&kit.completePrice!=null){
-        return next('decoracao',`${kit.name}: ${kit.description}\nSem decoração: ${money(kit.price)} · Com decoração Mini Festa na Mesa: ${money(kit.completePrice)}\n\nQuer com decoração? Responda SIM ou NÃO.`);
+        return next('decoracao',`${kitDisplayName(kit)}: ${kit.description}\n${kitDisplayName(kit)}: ${money(kit.price)} · ${kitDisplayName(kit,true)} (Mini Festa na Mesa): ${money(kit.completePrice)}\n\nQuer o Kit Completo, com decoração? Responda SIM ou NÃO.`);
       }
       step='massa';if(entering==='kit')n='';
     }
@@ -448,7 +520,7 @@ export function createConfeitariaConversation(store,core){
         if(chosen.length)sel.adicionais=chosen.map(a=>a.id);
         else{
           const options=cfg.adicionais.filter(a=>a.active!==false)
-            .map(a=>a.price!=null?`${a.name} (${a.note?a.note+' ':''}${money(a.price)})`:`${a.name} (${a.note||'consultar'})`).join('\n• ');
+            .map(a=>sel.comDecoracao&&a.id==='topo'?`${a.name} (já incluso no Kit Completo)`:a.price!=null?`${a.name} (${a.note?a.note+' ':''}${money(a.price)})`:`${a.name} (${a.note||'consultar'})`).join('\n• ');
           return next('adicionais',`Quer algum adicional?\n• ${options}\n\nMe diz o nome do adicional ou responda NENHUM.`);
         }
       }
@@ -493,7 +565,7 @@ export function createConfeitariaConversation(store,core){
     if(step==='confirmar'){
       const quote=quoteConfeitaria(cfg,sel);
       const kit=quote.kit;
-      const head=`Confira sua encomenda 🎂\n${quote.comDecoracao?kit.name+' com decoração':kit.name} · massa ${cfg.massas.find(m=>m.id===sel.massaId)?.name||''} · recheio ${sel.recheio||''}${sel.tema?`\nTema: ${sel.tema}`:''}\nData: ${brDate(sel.day)} às ${sel.time} · ${sel.fulfillment==='entrega'?'Entrega pelo Uber Entregas (você chama e paga o transporte)':'Retirada na '+cfg.contato.enderecoRetirada}`;
+      const head=`Confira sua encomenda 🎂\n${kitDisplayName(kit,quote.comDecoracao)} · massa ${cfg.massas.find(m=>m.id===sel.massaId)?.name||''} · recheio ${sel.recheio||''}${sel.tema?`\nTema: ${sel.tema}`:''}\nData: ${brDate(sel.day)} às ${sel.time} · ${sel.fulfillment==='entrega'?'Entrega pelo Uber Entregas (você chama e paga o transporte)':'Retirada na '+cfg.contato.enderecoRetirada}`;
       if(!/^(confirmar|confirmo|sim|ok|pode confirmar)\b/.test(n)){
         return next('confirmar',`${head}\n${summary(cfg,sel,quote)}\n\nDigite CONFIRMAR para reservar ou CANCELAR para encerrar.`);
       }
@@ -513,7 +585,7 @@ export function createConfeitariaConversation(store,core){
 
     // Sem fluxo e sem intenção reconhecida: acolhe e oferece o caminho.
     save(c,{});
-    return reply(`Olá! Sou a Lara, atendente virtual da ${store.settings().name}. 🎂 Posso te mostrar os kits e montar sua encomenda por aqui. Para quantas pessoas é a festa? Se preferir falar com a Denise, envie ATENDENTE.`);
+    return reply(first?`${intro()}\n\n${optionsText} Se preferir falar com a Denise, envie ATENDENTE.`:`🎂 ${optionsText} Se preferir falar com a Denise, envie ATENDENTE.`);
   }
   return {respond};
 }

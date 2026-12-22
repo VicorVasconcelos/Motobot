@@ -325,3 +325,90 @@ test('página pública: design validado pela cliente',()=>{
   // Foto discreta continua travada.
   assert.match(css,/width:min\(220px,68vw\);max-width:220px/,'foto discreta desktop');
 });
+
+test('Lara se apresenta na primeira fala e não repete na retomada',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  const first=bot.respond(c,'Oi');
+  assert.match(first.text,/Eu sou a Lara, assistente da Denise Fonseca Confeitaria Personalizada/);
+  assert.match(first.text,/Para quantas pessoas/);
+  assert.doesNotMatch(first.text,/Kit Festa 10 pessoas —/,'não despeja o catálogo na saudação');
+  const again=bot.respond(c,'Oi');
+  assert.doesNotMatch(again.text,/Eu sou a Lara/,'retomada não repete a apresentação');
+  // Primeira fala vinda da página também apresenta, já conduzindo o pedido.
+  const c2=conversation(f.store);
+  const order=bot.respond(c2,'Olá! Quero encomendar o Kit Completo 20 pessoas (R$ 345).');
+  assert.match(order.text,/Eu sou a Lara/);
+  assert.match(order.text,/massa/i);
+});
+
+test('pergunta de preço responde o fechado sem avançar o fluxo',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  const answer=bot.respond(c,'Quanto custa o Kit Completo para 20 pessoas?');
+  assert.match(answer.text,/Kit Completo 20 pessoas custa R\$ 345,00/);
+  assert.match(answer.text,/Quer montar esse kit/);
+  assert.doesNotMatch(answer.text,/Qual massa/,'não pula para a massa como se fosse escolha');
+  const next=bot.respond(c,'sim');
+  assert.match(next.text,/massa/i,'só avança depois do sim');
+  // No meio do pedido, preço não troca a etapa.
+  const c2=conversation(f.store);
+  bot.respond(c2,'quero kit para 10 pessoas sem decoração');
+  const mid=bot.respond(c2,'quanto custa o Kit Completo para 40 pessoas?');
+  assert.match(mid.text,/R\$ 550,00/);
+  assert.match(bot.respond(c2,'branca').text,/recheio/i,'etapa preservada após a pergunta');
+});
+
+test('pedido em andamento sobrevive ao handoff e à devolução ao bot',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  bot.respond(c,'quero o Kit Completo para 20 pessoas');
+  bot.respond(c,'chocolate');bot.respond(c,'ninho');bot.respond(c,'nenhum');
+  bot.respond(c,'tema Carros, Matteo, 1 ano');
+  const day=futureDay(12);
+  bot.respond(c,brDate(day));bot.respond(c,'15:00');
+  const summary=bot.respond(c,'retirada');
+  assert.match(summary.text,/Total: R\$ 355,00/);
+  const handoff=bot.respond(c,'você faz um desconto?');
+  assert.match(handoff.text,/Denise/);
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1);
+  // Painel devolve ao bot (mesma atualização da rota de conversas).
+  f.store.run('UPDATE conversations SET human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?',c.id);
+  const resumed=bot.respond(c,'confirmar');
+  assert.match(resumed.text,/Encomenda registrada! Código DF-/,'retoma do confirmar, sem reiniciar o menu');
+  assert.equal(f.store.one('SELECT total FROM confeitaria_orders').total,35500);
+});
+
+test('preços fechados do cadastro e reconciliação dos valores errados de produção',t=>{
+  const f=fixture();t.after(()=>f.close());
+  assert.deepEqual(DENISE_CONFIG.kits.map(k=>[k.price,k.completePrice]),
+    [[15000,23000],[25000,34500],[35000,45000],[45000,55000]]);
+  // Tenant existente com os valores errados vistos em produção e horário genérico.
+  const wrong=structuredClone(confeitariaConfig(f.store));
+  wrong.kits[2].name='Combo 30 pessoas';wrong.kits[2].price=36000;wrong.kits[2].completePrice=49500;
+  wrong.kits[3].name='Combo 40 pessoas';wrong.kits[3].price=46000;wrong.kits[3].completePrice=61500;
+  wrong.kits[0].price=16000; // edição legítima da gerente: preserva
+  f.store.saveSettings({confeitaria:wrong,businessHours:[0,1,2,3,4,5,6].map(day=>({day,open:day!==0,opening:480,closing:1080,lunchStart:720,lunchEnd:780}))});
+  const config=ensureConfeitaria(f.store);
+  assert.equal(config.kits[2].price,35000);assert.equal(config.kits[2].completePrice,45000);
+  assert.equal(config.kits[3].price,45000);assert.equal(config.kits[3].completePrice,55000);
+  assert.equal(config.kits[2].name,'Kit Festa 30 pessoas','nome unificado com o catálogo');
+  assert.equal(config.kits[0].price,16000,'edição da gerente continua mandando');
+  const catalog=publicCatalog(f.store);
+  assert.match(catalog.hoursText,/Seg a sex, 10:00–18:00/,'horários do cadastro, não o genérico');
+  assert.match(catalog.hoursText,/sáb 08:00–14:00; dom 08:00–12:00/);
+});
+
+test('topo incluso no Kit Completo, saldo do painel e botão flutuante',()=>{
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
+  assert.match(jsx,/incluso no Kit Completo/,'topo aparece como incluso, sem cobrança');
+  assert.match(jsx,/disabled aria-pressed="true" className="active conf-included"/,'topo incluso não é marcável');
+  assert.match(jsx,/saldo após o sinal \{brl\(Math\.max\(0,o\.total-o\.deposit\)\)\}/,'painel mostra saldo após o sinal, igual à Lara');
+  assert.match(jsx,/Bora garantir a data da festa\?/,'banner validado');
+  assert.doesNotMatch(jsx,/Bora montar sua festa/);
+  assert.match(css,/\.conf-total\{padding-bottom:84px\}/,'flutuante não cobre o detalhamento no celular');
+  assert.match(css,/\.mobile-toggle\{flex:none;position:relative;z-index:2\}/,'hambúrguer sem sobrepor a logo');
+  assert.match(jsx,/kitDisplayName\(k,true\)/,'catálogo e Lara usam Kit Completo');
+  assert.doesNotMatch(jsx,/Combo/,'sem nomenclatura Combo na página');
+});

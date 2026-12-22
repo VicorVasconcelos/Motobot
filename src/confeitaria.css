@@ -575,3 +575,17 @@ fieldset.conf-group legend,.conf-group-label{color:var(--conf-primary-strong)}
   .conf-banner{border-radius:22px}
   .conf-banner .conf-cta{width:100%;text-align:center}
 }
+
+/* Botão flutuante não cobre o detalhamento do montador no celular. */
+.conf-group button.conf-included:disabled{opacity:.85;cursor:default}
+@media (max-width:640px){
+  .conf-total{padding-bottom:84px}
+  .conf-float{right:12px;bottom:12px;padding:12px 16px}
+  .conf-public{padding-bottom:96px}
+}
+/* Hambúrguer sem sobrepor a logo no celular (claro e escuro). */
+@media(max-width:560px){
+  .operations-app[data-segment="confeitaria"] .breadcrumb{gap:12px}
+  .operations-app[data-segment="confeitaria"] .mobile-toggle{flex:none;position:relative;z-index:2}
+  .operations-app[data-segment="confeitaria"] .tenant-header-logo{flex:none;margin-left:2px}
+}
