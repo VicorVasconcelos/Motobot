@@ -9,8 +9,9 @@ import {addDays,brDate} from '../server/business-hours.js';
 import {
   DENISE_CONFIG,quoteConfeitaria,seedDeniseTenant,ensureConfeitaria,
   confeitariaConfig,publicCatalog,createConfeitariaOrder,dayAvailability,
-  createConfeitariaConversation,confeitariaFinance
+  createConfeitariaConversation,confeitariaFinance,confeitariaOrders,ordersOnDay
 } from '../server/confeitaria.js';
+import {scopedConfeitaria,confeitariaFinanceOf,confeitariaPeriod,ordersInPeriod,groupOrdersByDay} from '../src/confeitariaView.js';
 
 function fixture(){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-confeitaria-'));
@@ -172,8 +173,8 @@ test('painel confeitaria: temas da marca sem vazamento de oficina/drogaria',()=>
   assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.nav-count,[^{]*\.notify-count\{background:var\(--conf-rose\)/,'badges rosa');
   assert.match(css,/input\[type=checkbox\][^{]*\{accent-color:var\(--conf-rose\)\}/,'checkbox rosa');
   assert.match(css,/\.button:not\(\.secondary\):not\(\.outline\):disabled\{[^}]*#6b463e/,'desabilitado legível no escuro');
-  assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.scope\{display:none\}/,'seletor não sobrepõe logo no celular');
-  assert.match(shell,/!\['drogaria','confeitaria'\]\.includes\(profile\?\.segment\)&&<div className=\{'scope-note/,'faixa de base fora da confeitaria');
+  assert.match(css,/\.scope\{display:block;flex:none\}/,'seletor Loja/Demonstração visível no celular sem sobrepor o logo');
+  assert.match(shell,/profile\?\.segment!=='drogaria'&&<div className=\{'scope-note/,'faixa de base visível na confeitaria');
   // Textos do segmento, sem oficina/drogaria.
   assert.match(auth,/data-segment=\{tenant\.profile\?\.segment/,'login sabe o segmento');
   assert.match(auth,/Encomendas\.<br\/>Kits\./,'login fala de confeitaria');
@@ -216,4 +217,65 @@ test('página pública completa: FAQ, opções, rodapé e foto discreta',t=>{
   assert.match(css,/\.conf-public>section,\.conf-public>footer\{scroll-margin-top:104px\}/,'âncoras abaixo do cabeçalho fixo');
   assert.match(css,/\.conf-slide img,\.conf-builder-photo img,\.conf-card img\{object-fit:contain/,'fotos inteiras, sem corte');
   assert.match(css,/\.conf-public \.conf-section-title\{[^}]*clamp\(1\.65rem/,'títulos de seção com destaque');
+});
+
+test('simulador fora da loja: financeiro, capacidade e seletor por base',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const config=confeitariaConfig(f.store),real=customer(f.store);
+  const demo={id:id(),name:'Cliente simulador',phone:'550000000099'};
+  f.store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',demo.id,demo.name,demo.phone,'',now());
+  const day=futureDay(10);
+  createConfeitariaOrder(f.store,{customerId:demo.id,selection:{kitId:'kit-20',massaId:'branca',recheio:'Ninho'},day});
+  // Loja real não vê a encomenda do simulador em nenhum indicador.
+  assert.equal(confeitariaFinance(f.store).encomendas,0,'financeiro padrão é só a loja');
+  assert.equal(confeitariaFinance(f.store).aReceber,0);
+  assert.equal(confeitariaFinance(f.store,'demo').encomendas,1);
+  assert.equal(confeitariaFinance(f.store,'demo').aReceber,25000);
+  assert.equal(confeitariaFinance(f.store,'all').encomendas,1);
+  assert.equal(ordersOnDay(f.store,day,false),0,'demo não ocupa capacidade da loja');
+  assert.equal(ordersOnDay(f.store,day,true),1);
+  assert.equal(dayAvailability(f.store,config,day,undefined,false).count,0);
+  // Seletor alterna listas e contadores de forma consistente.
+  const data={customers:f.store.all('SELECT * FROM customers'),confeitaria:{orders:confeitariaOrders(f.store)}};
+  assert.equal(scopedConfeitaria(data,'real').orders.length,0);
+  assert.equal(scopedConfeitaria(data,'real').customers.some(c=>c.id===demo.id),false);
+  assert.equal(scopedConfeitaria(data,'demo').orders.length,1);
+  assert.equal(scopedConfeitaria(data,'demo').customers[0].id,demo.id,'cliente simulador só na demonstração');
+  assert.equal(confeitariaFinanceOf(scopedConfeitaria(data,'real').orders).aReceber,0);
+  assert.equal(confeitariaFinanceOf(scopedConfeitaria(data,'demo').orders).aReceber,25000);
+  // Encomenda real entra só na loja e não lota a demonstração.
+  createConfeitariaOrder(f.store,{customerId:real.id,selection:{kitId:'kit-10',massaId:'branca',recheio:'Ninho'},day});
+  assert.equal(confeitariaFinance(f.store).encomendas,1);
+  assert.equal(confeitariaFinance(f.store).aReceber,15000);
+  assert.equal(ordersOnDay(f.store,day,false),1);
+  assert.equal(ordersOnDay(f.store,day,true),1,'bases contam capacidade separadas');
+  // UI usa o mode e o seletor fica visível no celular.
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
+  const shell=fs.readFileSync(new URL('../src/AppShell.jsx',import.meta.url),'utf8');
+  assert.match(jsx,/scopedConfeitaria\(d,mode\)/,'telas da confeitaria respeitam a base');
+  assert.match(jsx,/<Demo value=\{o\.is_demo\}\/>/,'encomenda demo identificada');
+  assert.doesNotMatch(css,/\.scope\{display:none\}/,'seletor visível no celular');
+  assert.match(shell,/profile\?\.segment!=='drogaria'&&<div className=\{'scope-note/,'faixa de base visível na confeitaria');
+});
+
+test('encomendas dia, semana e mês retornam os períodos certos',()=>{
+  // 2027-01-05 é terça; semana de segunda 04 a domingo 10.
+  assert.deepEqual(confeitariaPeriod('2027-01-05','day'),{from:'2027-01-05',to:'2027-01-05'});
+  assert.deepEqual(confeitariaPeriod('2027-01-05','week'),{from:'2027-01-04',to:'2027-01-10'});
+  assert.deepEqual(confeitariaPeriod('2027-01-05','month'),{from:'2027-01-01',to:'2027-01-31'});
+  assert.deepEqual(confeitariaPeriod('2027-02-10','month'),{from:'2027-02-01',to:'2027-02-28'});
+  const orders=[
+    {code:'A',day:'2027-01-04',status:'confirmada'},{code:'B',day:'2027-01-05',status:'aguardando_sinal'},
+    {code:'C',day:'2027-01-10',status:'confirmada'},{code:'D',day:'2027-01-11',status:'confirmada'},
+    {code:'E',day:'2027-01-31',status:'cancelada'},{code:'F',day:'2027-02-01',status:'confirmada'}
+  ];
+  assert.deepEqual(ordersInPeriod(orders,'2027-01-05','day').map(o=>o.code),['B']);
+  assert.deepEqual(ordersInPeriod(orders,'2027-01-05','week').map(o=>o.code),['A','B','C']);
+  assert.deepEqual(ordersInPeriod(orders,'2027-01-05','month').map(o=>o.code),['A','B','C','D','E']);
+  const groups=groupOrdersByDay(ordersInPeriod(orders,'2027-01-05','month'),15);
+  assert.deepEqual(groups.map(g=>g.day),['2027-01-04','2027-01-05','2027-01-10','2027-01-11','2027-01-31']);
+  assert.equal(groups.at(-1).active,0,'cancelada não conta na capacidade');
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  for(const label of ["['day','Dia']","['week','Semana']","['month','Mês']"])assert.ok(jsx.includes(label),`visão ${label}`);
 });

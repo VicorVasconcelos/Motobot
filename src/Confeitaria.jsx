@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {api,brl,date,APP_BASE} from './api';
-import {Button,Panel,Table,Empty,Field} from './components';
+import {Button,Panel,Table,Empty,Field,Demo} from './components';
+import {scopedConfeitaria,confeitariaFinanceOf,confeitariaPeriod,ordersInPeriod,groupOrdersByDay,addDays,addMonths} from './confeitariaView';
 import ContactImport from './ContactImport';
 import './confeitaria.css';
 
@@ -39,58 +40,68 @@ function Heading({title,children,action}){
   return <div className="page-heading"><div><span className="eyebrow">Confeitaria</span><h1>{title}</h1>{children&&<p>{children}</p>}</div>{action}</div>;
 }
 
-export function ConfeitariaOverview({d,go}){
-  const conf=d.confeitaria||{},finance=conf.finance||{},orders=conf.orders||[];
+export function ConfeitariaOverview({d,go,mode='real'}){
+  const {orders}=scopedConfeitaria(d,mode),finance=confeitariaFinanceOf(orders);
   const today=orders.filter(o=>o.day===d.today&&o.status!=='cancelada');
   const upcoming=orders.filter(o=>o.day>=d.today&&o.status!=='cancelada').slice(0,8);
   return <>
     <Heading title="Operação" action={go&&<Button onClick={()=>go('agenda')}>Abrir encomendas</Button>}>
-      Encomendas, agenda do dia e faturamento da confeitaria.
+      Encomendas, agenda do dia e faturamento da {mode==='demo'?'demonstração':'confeitaria'}.
     </Heading>
     <div className="retail-stats">
       {[['Encomendas hoje',today.length],['Aguardando sinal',finance.aguardandoSinal||0],['Recebido',brl(finance.recebido)],['A receber',brl(finance.aReceber)]].map(([label,value])=>
         <section className="retail-stat" key={label}><span className="retail-stat-text"><b>{value}</b><small>{label}</small></span></section>)}
     </div>
     <Panel title="Próximas encomendas">
-      <Table rows={upcoming} empty="Nenhuma encomenda próxima." columns={[
-        ['Código',o=><b>{o.code}</b>],['Cliente',o=>o.customer],['Kit',o=>o.kit_name],
+      <Table rows={upcoming} empty="Nenhuma encomenda próxima nesta base." columns={[
+        ['Código',o=><b>{o.code} <Demo value={o.is_demo}/></b>],['Cliente',o=>o.customer],['Kit',o=>o.kit_name],
         ['Data',o=>`${date(o.day)}${o.time?' às '+o.time:''}`],['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)]
       ]}/>
     </Panel>
   </>;
 }
 
-export function ConfeitariaOrders({d,mutate,canManage}){
-  const conf=d.confeitaria||{},orders=conf.orders||[],config=conf.config;
-  const [day,setDay]=useState(d.today);
-  const rows=orders.filter(o=>o.day===day);
+export function ConfeitariaOrders({d,mutate,canManage,mode='real'}){
+  const config=d.confeitaria?.config,{orders}=scopedConfeitaria(d,mode);
+  const [day,setDay]=useState(d.today),[range,setRange]=useState('day'),[status,setStatus]=useState(''),[search,setSearch]=useState('');
   const capacity=config?.regras?.capacidadeDia||0;
-  const active=rows.filter(o=>o.status!=='cancelada').length;
+  const {from,to}=confeitariaPeriod(day,range);
+  const period=ordersInPeriod(orders,day,range);
+  const rows=period.filter(o=>(!status||o.status===status)&&(o.code+o.customer+o.phone+o.kit_name).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')));
+  const groups=groupOrdersByDay(rows,capacity);
+  const step=dir=>setDay(range==='month'?addMonths(day,dir):addDays(day,dir*(range==='week'?7:1)));
+  const title=range==='day'?date(day):range==='week'?`${date(from)} a ${date(to)}`:new Date(from+'T12:00:00Z').toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
+  const columns=[
+    ['Código',o=><b>{o.code} <Demo value={o.is_demo}/></b>],
+    ['Cliente',o=><>{o.customer}<small>{o.phone}</small></>],
+    ['Kit',o=><>{o.kit_name}{o.theme&&<small>{o.theme}</small>}</>],
+    ['Horário',o=>o.time||'—'],
+    ['Entrega',o=>o.fulfillment==='entrega'?'Uber Entregas (cliente chama)':'Retirada'],
+    ['Total / pago',o=><>{brl(o.total)}<small>pago {brl(o.paid)} · saldo {brl(Math.max(0,o.total-o.paid))} antes da {o.fulfillment==='entrega'?'entrega':'retirada'}</small></>],
+    ['Situação',o=>canManage
+      ? <select aria-label={`Situação da encomenda ${o.code}`} value={o.status} onChange={e=>mutate(`/confeitaria-orders/${o.id}`,{status:e.target.value},'PATCH')}>
+          {STATUS.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+        </select>
+      : statusLabel(o.status)],
+    ['Pagamento',o=>canManage&&<span className="row-actions">
+        <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.deposit,status:o.status==='aguardando_sinal'?'confirmada':o.status},'PATCH')}>Sinal recebido</Button>
+        <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.total},'PATCH')}>Pago total</Button>
+      </span>]
+  ];
   return <>
-    <Heading title="Encomendas">Agenda por data, com capacidade de {capacity} encomendas por dia.</Heading>
-    <div className="toolbar">
-      <Field label="Data"><input type="date" value={day} onChange={e=>setDay(e.target.value)}/></Field>
-      <p className="muted">{active} de {capacity} encomendas{active>=capacity?' — agenda lotada':''}</p>
+    <Heading title="Encomendas">Encomendas do dia, da semana ou do mês, com capacidade de {capacity} por dia na base {mode==='demo'?'de demonstração':mode==='all'?'combinada (demonstração identificada)':'da loja'}.</Heading>
+    <div className="toolbar agenda-toolbar">
+      <Field label="Período"><div className="segmented" role="group" aria-label="Período das encomendas">{[['day','Dia'],['week','Semana'],['month','Mês']].map(([v,l])=><button type="button" key={v} aria-pressed={range===v} className={range===v?'active':''} onClick={()=>setRange(v)}>{l}</button>)}</div></Field>
+      <Field label="Data"><div className="date-stepper"><button type="button" className="icon-button" aria-label="Período anterior" onClick={()=>step(-1)}>‹</button><input type="date" value={day} onChange={e=>{if(e.target.value)setDay(e.target.value);}}/><button type="button" className="icon-button" aria-label="Próximo período" onClick={()=>step(1)}>›</button></div></Field>
+      <Field label="Situação"><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Todas</option>{STATUS.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Field>
+      <Field label="Buscar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Código, cliente ou kit"/></Field>
     </div>
-    <Panel title={`Encomendas de ${date(day)}`}>
-      <Table rows={rows} empty="Nenhuma encomenda nesta data." columns={[
-        ['Código',o=><b>{o.code}</b>],
-        ['Cliente',o=><>{o.customer}<small>{o.phone}</small></>],
-        ['Kit',o=><>{o.kit_name}{o.theme&&<small>{o.theme}</small>}</>],
-        ['Horário',o=>o.time||'—'],
-        ['Entrega',o=>o.fulfillment==='entrega'?'Uber Entregas (cliente chama)':'Retirada'],
-        ['Total / pago',o=><>{brl(o.total)}<small>pago {brl(o.paid)} · saldo {brl(Math.max(0,o.total-o.paid))} antes da {o.fulfillment==='entrega'?'entrega':'retirada'}</small></>],
-        ['Situação',o=>canManage
-          ? <select aria-label={`Situação da encomenda ${o.code}`} value={o.status} onChange={e=>mutate(`/confeitaria-orders/${o.id}`,{status:e.target.value},'PATCH')}>
-              {STATUS.map(([id,label])=><option key={id} value={id}>{label}</option>)}
-            </select>
-          : statusLabel(o.status)],
-        ['Pagamento',o=>canManage&&<span className="row-actions">
-            <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.deposit,status:o.status==='aguardando_sinal'?'confirmada':o.status},'PATCH')}>Sinal recebido</Button>
-            <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.total},'PATCH')}>Pago total</Button>
-          </span>]
-      ]}/>
-    </Panel>
+    <p className="muted">{title} · {rows.length} {rows.length===1?'encomenda':'encomendas'} nesta base</p>
+    {groups.length?groups.map(group=>
+      <Panel key={group.day} title={`Encomendas de ${date(group.day)}`} detail={`${group.active} de ${capacity} encomendas${group.full?' — agenda lotada':''}`}>
+        <Table rows={group.rows} columns={columns}/>
+      </Panel>)
+    :<Panel title={title}><Table rows={[]} empty="Nenhuma encomenda neste período nesta base." columns={columns}/></Panel>}
   </>;
 }
 
@@ -147,25 +158,25 @@ export function ConfeitariaCatalog({d,mutate,canManage}){
   </>;
 }
 
-export function ConfeitariaCustomers({d,canManage,load}){
+export function ConfeitariaCustomers({d,canManage,load,mode='real'}){
   const [search,setSearch]=useState('');
-  const rows=d.customers.filter(c=>!c.is_demo&&(c.name+c.phone).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')));
+  const rows=scopedConfeitaria(d,mode).customers.filter(c=>(c.name+c.phone).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')));
   return <>
-    <Heading title="Clientes" action={canManage&&<ContactImport onImported={load}/>}>
+    <Heading title="Clientes" action={canManage&&mode==='real'&&<ContactImport onImported={load}/>}>
       Base de clientes da confeitaria. Contato importado só entra em campanha depois de comprar, conversar ou autorizar.
     </Heading>
     <div className="toolbar"><Field label="Buscar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nome ou telefone"/></Field></div>
     <Panel title="Clientes cadastrados">
-      <Table rows={rows} empty="Nenhum cliente ainda." columns={[
-        ['Nome',c=><b>{c.name}</b>],['WhatsApp',c=>c.phone],
+      <Table rows={rows} empty="Nenhum cliente nesta base ainda." columns={[
+        ['Nome',c=><b>{c.name} <Demo value={c.is_demo}/></b>],['WhatsApp',c=>c.phone],
         ['Origem',c=>c.origin==='importado'?'Importado':'Cadastro']
       ]}/>
     </Panel>
   </>;
 }
 
-export function ConfeitariaFinance({d}){
-  const conf=d.confeitaria||{},finance=conf.finance||{},orders=(conf.orders||[]).filter(o=>o.status!=='cancelada');
+export function ConfeitariaFinance({d,mode='real'}){
+  const scoped=scopedConfeitaria(d,mode).orders,finance=confeitariaFinanceOf(scoped),orders=scoped.filter(o=>o.status!=='cancelada');
   return <>
     <Heading title="Faturamento">Sinais recebidos e saldos a receber das encomendas.</Heading>
     <div className="retail-stats">
@@ -173,8 +184,8 @@ export function ConfeitariaFinance({d}){
         <section className="retail-stat" key={label}><span className="retail-stat-text"><b>{value}</b><small>{label}</small></span></section>)}
     </div>
     <Panel title="Encomendas">
-      <Table rows={orders} empty="Nenhuma encomenda ainda." columns={[
-        ['Código',o=><b>{o.code}</b>],['Data',o=>date(o.day)],['Cliente',o=>o.customer],
+      <Table rows={orders} empty="Nenhuma encomenda nesta base ainda." columns={[
+        ['Código',o=><b>{o.code} <Demo value={o.is_demo}/></b>],['Data',o=>date(o.day)],['Cliente',o=>o.customer],
         ['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)],['Recebido',o=>brl(o.paid)],['Saldo',o=>brl(Math.max(0,o.total-o.paid))]
       ]}/>
     </Panel>

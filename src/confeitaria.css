@@ -233,7 +233,10 @@
 }
 @media(max-width:560px){
   .operations-app[data-segment="confeitaria"] .topbar{padding-left:12px;padding-right:12px;gap:8px}
-  .operations-app[data-segment="confeitaria"] .scope{display:none}
+  /* Seletor Loja/Demonstração sempre visível, também no celular. */
+  .operations-app[data-segment="confeitaria"] .scope{display:block;flex:none}
+  .operations-app[data-segment="confeitaria"] .scope select{max-width:118px}
+  .operations-app[data-segment="confeitaria"] .breadcrumb b{display:none}
 }
 
 /* Faixa de base e avisos na marca, sem verde-limão. */

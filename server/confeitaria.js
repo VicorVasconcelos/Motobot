@@ -222,15 +222,18 @@ export function quoteConfeitaria(config,selection={}){
   return {kit,comDecoracao,lines,total,deposit,balance:total-deposit};
 }
 
-export function ordersOnDay(store,day){
+// Capacidade é por base: encomenda de demonstração (simulador) nunca ocupa
+// a agenda da loja real, e a loja real nunca lota a agenda da demonstração.
+export function ordersOnDay(store,day,demo=false){
   ensureConfeitariaSchema(store);
-  return store.one("SELECT COUNT(*) n FROM confeitaria_orders WHERE day=? AND status<>'cancelada'",day).n;
+  return store.one(`SELECT COUNT(*) n FROM confeitaria_orders o JOIN customers c ON c.id=o.customer_id
+    WHERE o.day=? AND o.status<>'cancelada' AND c.is_demo=?`,day,demo?1:0).n;
 }
 
-export function dayAvailability(store,config,day,today=localClock().day){
+export function dayAvailability(store,config,day,today=localClock().day,demo=false){
   if(!isDay(day))return {ok:false,reason:'data_invalida'};
   if(dayDiff(today,day)<config.regras.antecedenciaDias)return {ok:false,reason:'antecedencia',minDay:addDays(today,config.regras.antecedenciaDias)};
-  const count=ordersOnDay(store,day);
+  const count=ordersOnDay(store,day,demo);
   if(count>=config.regras.capacidadeDia)return {ok:false,reason:'lotado',count};
   return {ok:true,count,remaining:config.regras.capacidadeDia-count};
 }
@@ -246,7 +249,8 @@ function orderCode(store){
 export function createConfeitariaOrder(store,{customerId,selection,day,time='',fulfillment='retirada',address='',theme='',origin='whatsapp',today}){
   const config=confeitariaConfig(store);
   if(!config)throw Error('Cadastro da confeitaria não configurado.');
-  const availability=dayAvailability(store,config,day,today);
+  const customer=store.one('SELECT is_demo FROM customers WHERE id=?',customerId);
+  const availability=dayAvailability(store,config,day,today,!!customer?.is_demo);
   if(!availability.ok){
     if(availability.reason==='antecedencia')throw Error(`Precisamos de pelo menos ${config.regras.antecedenciaDias} dias de antecedência. A primeira data possível é ${brDate(availability.minDay)}.`);
     if(availability.reason==='lotado')throw Error('A agenda desse dia já lotou. Pode ser outra data?');
@@ -274,8 +278,10 @@ export function confeitariaOrders(store){
     .map(o=>({...o,status_label:confeitariaStatusLabels[o.status],details:(()=>{try{return JSON.parse(o.details_json);}catch{return{};}})()}));
 }
 
-export function confeitariaFinance(store){
-  const orders=confeitariaOrders(store).filter(o=>o.status!=='cancelada');
+// Financeiro sempre de uma base só; o padrão é a loja real, então dado de
+// demonstração nunca soma em recebido/a receber da operação.
+export function confeitariaFinance(store,mode='real'){
+  const orders=confeitariaOrders(store).filter(o=>o.status!=='cancelada'&&(mode==='all'||!!o.is_demo===(mode==='demo')));
   return {
     encomendas:orders.length,
     total:orders.reduce((s,o)=>s+o.total,0),
@@ -457,7 +463,7 @@ export function createConfeitariaConversation(store,core){
       if(entering!=='data')return next('data',`Para qual data é a festa? Precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. Me passa no formato DD/MM/AAAA.`);
       const day=parseDay(text,today);
       if(!day)return next('data',`Para qual data é a festa? Precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. Me passa no formato DD/MM/AAAA.`);
-      const availability=dayAvailability(store,cfg,day,today);
+      const availability=dayAvailability(store,cfg,day,today,!!store.one('SELECT is_demo FROM customers WHERE id=?',c.customer_id)?.is_demo);
       if(!availability.ok){
         if(availability.reason==='antecedencia')return next('data',`Para ${brDate(day)} não dá tempo: precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. A primeira data possível é ${brDate(availability.minDay)}. Qual data você prefere?`);
         return next('data',`A agenda de ${brDate(day)} já lotou. 😔 Pode ser outra data? Me passa no formato DD/MM/AAAA.`);
