@@ -113,14 +113,21 @@ test('Lara fecha encomenda vinda da página, com sinal, Pix e saldo antes da ret
   const day=futureDay(12);
   answer=bot.respond(c,brDate(day));
   assert.match(answer.text,/horas/i);
-  answer=bot.respond(c,'15:00');
+  answer=bot.respond(c,'10:00');
   assert.match(answer.text,/retirar|Uber/i);
   answer=bot.respond(c,'retirada');
+  assert.match(answer.text,/seu nome/i,'coleta o nome antes do resumo');
+  answer=bot.respond(c,'Victor');
+  assert.match(answer.text,/Cliente: Victor/);
+  assert.match(answer.text,/Kit Completo 20 pessoas/,'resumo ecoa o tamanho escolhido');
+  assert.match(answer.text,/CONFIRMAR para reservar, CANCELAR para encerrar ou me diga o que mudar/);
   assert.match(answer.text,/Total: R\$ 395,00/);
   assert.match(answer.text,/antes da retirada ou da entrega/);
   answer=bot.respond(c,'confirmar');
-  assert.match(answer.text,/Encomenda registrada! Código DF-/);
-  assert.match(answer.text,/Pix 61993453397/);
+  assert.match(answer.text,/Encomenda registrada, Victor! Código DF-/);
+  assert.match(answer.text,/Retirada na Quadra 103 do Total Ville, Santa Maria\/DF/,'confirmação reafirma a retirada');
+  assert.equal((answer.text.match(/antes da retirada ou da entrega/g)||[]).length,1,'saldo sem frase duplicada');
+  assert.match(answer.text,/Pix 61993453397/,'Pix só depois da confirmação');
   const order=f.store.one('SELECT * FROM confeitaria_orders');
   assert.equal(order.status,'aguardando_sinal');
   assert.equal(order.total,39500);
@@ -141,11 +148,16 @@ test('Lara recusa data sem antecedência e agenda lotada, oferece outra data',t=
   assert.match(lotado.text,/lotou/);
 });
 
-test('Lara encaminha para a Denise com handoff e não inventa desconto',t=>{
+test('desconto recebe não claro, sem Pix e sem escalar; Denise só se o cliente aceitar',t=>{
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
-  const answer=bot.respond(c,'você faz um desconto pra mim?');
-  assert.match(answer.text,/Denise/);
+  const answer=bot.respond(c,'você faz um desconto pra mim? vou pagar no pix a vista');
+  assert.match(answer.text,/não consigo desconto/);
+  assert.match(answer.text,/preços dos kits são fechados/);
+  assert.doesNotMatch(answer.text,new RegExp(DENISE_CONFIG.regras.pixKey),'chave Pix não sai antes da confirmação');
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0,'sem escalação automática');
+  const accepted=bot.respond(c,'sim');
+  assert.match(accepted.text,/chamei a Denise/);
   const conv=f.store.one('SELECT human,handoff_reason FROM conversations WHERE id=?',c.id);
   assert.equal(conv.human,1);
   assert.ok(conv.handoff_reason);
@@ -370,16 +382,17 @@ test('pedido em andamento sobrevive ao handoff e à devolução ao bot',t=>{
   bot.respond(c,'tema Carros, Matteo, 1 ano');
   bot.respond(c,'chocolate');bot.respond(c,'ninho');bot.respond(c,'nenhum');
   const day=futureDay(12);
-  bot.respond(c,brDate(day));bot.respond(c,'15:00');
-  const summary=bot.respond(c,'retirada');
+  bot.respond(c,brDate(day));bot.respond(c,'10:00');
+  assert.match(bot.respond(c,'retirada').text,/seu nome/i);
+  const summary=bot.respond(c,'Maria');
   assert.match(summary.text,/Total: R\$ 355,00/);
-  const handoff=bot.respond(c,'você faz um desconto?');
+  const handoff=bot.respond(c,'prefiro falar com uma atendente de verdade');
   assert.match(handoff.text,/Denise/);
   assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1);
   // Painel devolve ao bot (mesma atualização da rota de conversas).
   f.store.run('UPDATE conversations SET human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?',c.id);
   const resumed=bot.respond(c,'confirmar');
-  assert.match(resumed.text,/Encomenda registrada! Código DF-/,'retoma do confirmar, sem reiniciar o menu');
+  assert.match(resumed.text,/Encomenda registrada, Maria! Código DF-/,'retoma do confirmar, sem reiniciar o menu');
   assert.equal(f.store.one('SELECT total FROM confeitaria_orders').total,35500);
 });
 
@@ -501,22 +514,24 @@ test('contexto da Denise: nome, tema e data não são perguntados de novo; escol
   assert.doesNotMatch(choosing.text,/Qual massa você prefere/,'pausa não repete a pergunta');
   assert.match(bot.respond(c,'branca').text,/recheio/i,'retoma de onde parou');
   bot.respond(c,'ninho');bot.respond(c,'nenhum');
-  assert.match(bot.respond(c,'15:00').text,/retirar|Uber/i,'data guardada não é pedida de novo');
+  assert.match(bot.respond(c,'10:00').text,/retirar|Uber/i,'data guardada não é pedida de novo');
 });
 
-test('produto fora do cadastro não ganha preço inventado e chama a Denise com contexto',t=>{
+test('produto fora do cadastro não ganha preço inventado e oferece chamar a Denise com contexto',t=>{
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store));
   for(const [message,pattern] of [
     ['Quanto custa o bento cake de 4 fatias?',/bolinho pequeno/],
-    ['Quanto custa o bento cake de 6 fatias?',/não está no cadastro/],
+    ['Quanto custa o bento cake de 6 fatias?',/não vou inventar valor/],
     ['Quero um bolo personalizado para 10 pessoas, quanto sai?',/não vou inventar valor/],
     ['Vocês vendem docinhos avulsos? Quanto é a unidade?',/Nos kits já entram/]
   ]){
     const c=conversation(f.store),answer=bot.respond(c,message);
     assert.match(answer.text,pattern,message);
-    assert.match(answer.text,/Vou chamar a Denise/,message);
+    assert.match(answer.text,/Quer que eu chame a Denise/,message);
     assert.doesNotMatch(answer.text,/R\$ (65|75|85|2,50)/,message);
+    assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0,message+' sem escalação automática');
+    assert.match(bot.respond(c,'sim').text,/chamei a Denise/,message);
     assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1,message);
   }
 });
@@ -526,13 +541,16 @@ test('troca de produto confirma descarte, resumo vem antes de endereço e endere
   const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
   bot.respond(c,'quero kit para 20 pessoas sem decoração');
   bot.respond(c,'tema Princesas');bot.respond(c,'branca');
-  assert.match(bot.respond(c,'quero trocar para docinhos').text,/descartar o anterior/);
-  assert.match(bot.respond(c,'não').text,/mantive o pedido anterior/);
+  assert.match(bot.respond(c,'quero trocar para docinhos').text,/Quer que eu chame a Denise/,'produto fora do cadastro oferece, não escala');
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0);
+  assert.match(bot.respond(c,'não').text,/seguimos por aqui/);
   assert.match(bot.respond(c,'ninho').text,/adicional/i,'pedido anterior não ressuscita nem se perde');
   bot.respond(c,'nenhum');
   const day=futureDay(12);
-  bot.respond(c,brDate(day));bot.respond(c,'15:00');
-  const summary=bot.respond(c,'entrega');
+  bot.respond(c,brDate(day));bot.respond(c,'10:00');
+  assert.match(bot.respond(c,'entrega').text,/seu nome/i);
+  const summary=bot.respond(c,'Ana');
+  assert.match(summary.text,/Kit Festa 20 pessoas/,'tamanho certo no resumo');
   assert.match(summary.text,/Total: R\$ 260,00/,'resumo antes do endereço');
   assert.doesNotMatch(summary.text,/endereço completo/);
   assert.match(bot.respond(c,'confirmar').text,/endereço completo/);
@@ -747,4 +765,89 @@ test('horários da confeitaria: gerente edita em Empresa e página/Lara refletem
   assert.match(jsx,/canManage&&!editingHours/,'botão de edição só para gerente');
   assert.match(jsx,/HoursReadOnly settings=\{d\.settings\}/,'atendente vê somente leitura');
   assert.doesNotMatch(jsx,/Horários de atendimento: \{d\.settings\.hoursText/,'sem horário só em texto corrido');
+});
+
+test('correções do teste do simulador: kit certo, horário/feriado, Pix, info, typo e data natural',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  // Data no dia 10 e horário 10:00 não podem trocar o kit escolhido.
+  let tenth=addDays(localClock().day,10);
+  while(!tenth.endsWith('-10'))tenth=addDays(tenth,1);
+  for(const people of [10,20,30]){
+    const c=conversation(f.store);
+    bot.respond(c,`quero encomenda um kit pra ${people} pessoas sem decoração`);
+    bot.respond(c,'tema dinossauro, é pra Alice q faz 5 anos');
+    bot.respond(c,'branca');bot.respond(c,'ninho');bot.respond(c,'nenhum');
+    bot.respond(c,brDate(tenth));bot.respond(c,'10:00');bot.respond(c,'retirada');
+    const summary=bot.respond(c,'Ana');
+    assert.match(summary.text,new RegExp(`Kit Festa ${people} pessoas`),`kit ${people} chega certo ao resumo`);
+    assert.match(summary.text,/Tema: Dinossauro · Aniversariante: Alice · 5 anos/,'tema normalizado');
+    assert.doesNotMatch(summary.text,/tema dinossauro, é pra Alice/);
+  }
+  // Troca de tamanho no meio e correção no resumo, confirmadas e aplicadas.
+  const c2=conversation(f.store);
+  bot.respond(c2,'quero encomendar um kit pra 30 pessoas sem decoração');
+  bot.respond(c2,'tema unicornio');
+  assert.match(bot.respond(c2,'voltei! mudei de ideia, melhor o kit pra 20 pessoas mesmo').text,/Troquei para o Kit Festa 20 pessoas, tá\?/);
+  bot.respond(c2,'branca');bot.respond(c2,'ninho');bot.respond(c2,'nenhum');
+  bot.respond(c2,brDate(futureDay(20)));bot.respond(c2,'10:00');bot.respond(c2,'retirada');
+  assert.match(bot.respond(c2,'Bia').text,/Kit Festa 20 pessoas/);
+  const corrected=bot.respond(c2,'pera, era kit pra 30 pessoas, não 20');
+  assert.match(corrected.text,/Atualizei para o Kit Festa 30 pessoas/);
+  assert.match(corrected.text,/Total: R\$ 350,00/);
+  // Informações combinadas e antecedência, sem chave Pix.
+  const c3=conversation(f.store);
+  const info=bot.respond(c3,'qual o horario de funcionamento? onde fica pra retirar, aceita pix e cartão? e com quanta antecedencia precisa pedir?');
+  assert.match(info.text,/10:00–18:00/);assert.match(info.text,/Quadra 103/);
+  assert.match(info.text,/sinal de 50%/);assert.match(info.text,/pelo menos 3 dias de antecedência/);
+  assert.doesNotMatch(info.text,new RegExp(DENISE_CONFIG.regras.pixKey));
+  assert.match(bot.respond(conversation(f.store),'precisa pedir com quanta antecedencia?').text,/3 dias de antecedência/);
+  // Bento + docinhos na mesma mensagem: responde os dois, oferece e não escala.
+  const c4=conversation(f.store);
+  const outside=bot.respond(c4,'e vcs fazem bento cake? e docinhos avulsos, tipo só 50 brigadeiros sem kit?');
+  assert.match(outside.text,/bolinho pequeno/);assert.match(outside.text,/Nos kits já entram brigadeiros/);
+  assert.match(outside.text,/Quer que eu chame a Denise/);
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c4.id).human,0);
+  assert.match(bot.respond(c4,'não').text,/seguimos por aqui/,'sem silêncio depois da oferta');
+  // Feriado/folga e horário fora do funcionamento recusados com alternativa.
+  const closedDay=futureDay(20);
+  f.store.saveSettings({closedDates:[{date:closedDay,reason:'Natal'}]});
+  const c5=conversation(f.store);
+  bot.respond(c5,'quero kit para 10 pessoas sem decoração');
+  bot.respond(c5,'tema Carros');bot.respond(c5,'branca');bot.respond(c5,'ninho');bot.respond(c5,'nenhum');
+  const holiday=bot.respond(c5,brDate(closedDay));
+  assert.match(holiday.text,/não abre \(Natal\)/);assert.match(holiday.text,/próxima data disponível/);
+  bot.respond(c5,brDate(futureDay(21)));
+  const late=bot.respond(c5,'20:00');
+  assert.match(late.text,/não está aberta/);assert.match(late.text,/nosso horário nesse dia é/);
+  f.store.saveSettings({closedDates:[]});
+  // Typo, data e hora naturais numa sexta-feira à tarde.
+  let friday=futureDay(10);
+  while(new Date(friday+'T12:00:00Z').getUTCDay()!==5)friday=addDays(friday,1);
+  const months=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+  const [fy,fm,fd]=friday.split('-').map(Number);
+  const c6=conversation(f.store);
+  bot.respond(c6,'quero kit pra 20 pessoas sem decoração');
+  bot.respond(c6,'tema sereia');
+  assert.match(bot.respond(c6,'chocolatte').text,/Você quis dizer massa de chocolate\?/);
+  assert.match(bot.respond(c6,'chocolat').text,/Você quis dizer recheio de chocolate\?/);
+  bot.respond(c6,'nenhum');
+  assert.match(bot.respond(c6,`vai ser dia ${fd} de ${months[fm-1]} de ${fy}`).text,/horas/i,'data natural aceita');
+  assert.match(bot.respond(c6,'umas 3 da tarde').text,/retirar|Uber/i,'hora natural aceita');
+  bot.respond(c6,'retirada');
+  const naturalSummary=bot.respond(c6,'Carol');
+  assert.match(naturalSummary.text,new RegExp(`${brDate(friday).replaceAll('/','\\/')} às 15:00`));
+  assert.match(naturalSummary.text,/Kit Festa 20 pessoas/);
+  // Apresentação só na primeira fala; pergunta temática natural vai para a IA.
+  f.store.saveSettings({aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-de-teste'});
+  let calls=0;
+  const aiBot=createConfeitariaConversation(f.store,createCore(f.store),{complete:async()=>{calls++;return 'Dá para combinar o tema na decoração da mesa e no topo do bolo. Para quantas pessoas é a festa?';}});
+  const c7=conversation(f.store);
+  const thematic=await aiBot.respond(c7,'oi, minha filha faz 5 anos e ama dinossauros, vcs têm alguma ideia pra deixar a festa dela bem tematica e combinando?');
+  assert.equal(calls,1,'pergunta natural inicial aciona a IA');
+  assert.equal(thematic.engine,'ia · claude-haiku-5-5');
+  assert.match(thematic.text,/Eu sou a Lara/);
+  const price=await aiBot.respond(c7,'por enqto só queria saber preço msm, quanto sai o kit pra 20 pessoas? não vou encomendar ainda não');
+  assert.doesNotMatch(price.text,/Eu sou a Lara/,'apresentação não repete na segunda mensagem');
+  assert.match(price.text,/Kit Festa 20 pessoas custa/);
 });
