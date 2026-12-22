@@ -45,7 +45,7 @@ function incoming(id,{body='Olá',phone='5511999999999',from,timestamp=Math.floo
   };
 }
 
-function world(t,{settings={autoReply:true,replyScope:'all'},chats=[],whatsappOptions={}}={}){
+function world(t,{settings={autoReply:true,replyScope:'all'},chats=[],whatsappOptions={},clientSetup=null}={}){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-'));
   const store=createStore(directory),core=createCore(store);
   store.saveSettings(settings);
@@ -64,7 +64,7 @@ function world(t,{settings={autoReply:true,replyScope:'all'},chats=[],whatsappOp
     },
     respond:async(_,text)=>({text:`Recebi sua mensagem: ${text}`,engine:'teste'})
   };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>{const client=new FakeClient(nextChats);if(nextInfo)client.info=nextInfo;clients.push(client);return client;},syncSnapshotMs:10,syncStableMs:40,syncMaxMs:2000,...whatsappOptions});
+  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>{const client=new FakeClient(nextChats);if(nextInfo)client.info=nextInfo;if(clientSetup)clientSetup(client);clients.push(client);return client;},syncSnapshotMs:10,syncStableMs:40,syncMaxMs:2000,...whatsappOptions});
   t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
   return {directory,store,core,clients,whatsapp,bot,setChats:value=>{nextChats=value;},setNextInfo:value=>{nextInfo=value;}};
 }
@@ -177,21 +177,18 @@ test('during the quarantine every chat is history: existing and late-appearing a
   assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
 });
 
-test('if the baseline snapshot fails, the bot never activates on its own and manual activation refuses too',async t=>{
-  const {store,clients,whatsapp}=world(t,{chats:new Error('sem leitura de conversas'),whatsappOptions:{syncMaxMs:200}});
+test('getChats failing or absent never blocks the light event-driven sync',async t=>{
+  let getChatsCalls=0;
+  const {clients,whatsapp}=world(t,{clientSetup:client=>{
+    client.getChats=async()=>{getChatsCalls++;throw Object.assign(Error('Protocol error (Runtime.callFunctionOn): Target closed'),{name:'r'});};
+  }});
   await whatsapp.start();
   const client=clients[0];
-  client.emit('message',incoming('unknown-during-sync',{body:'oi'}));
-  await waitStatus(whatsapp,'awaiting_activation');
+  client.emit('message',incoming('old-during-sync',{body:'oi'}));
+  await activateManually(whatsapp);
   await sleep(80);
-  assert.equal(client.sent.length,0,'sem linha de base, nada é respondido');
-  assert.ok(whatsapp.status().syncError,'aviso visível no painel');
-  assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_snapshot_failed'"));
-  await assert.rejects(()=>whatsapp.activate(),/Não foi possível ler as conversas/);
-  assert.equal(whatsapp.status().status,'awaiting_activation','ativação recusada sem leitura das conversas');
-  client.chats=[];
-  await whatsapp.activate();
-  assert.equal(whatsapp.status().status,'ready');
+  assert.equal(getChatsCalls,0,'sincronização leve não lê a lista de conversas');
+  assert.equal(client.sent.length,0,'mensagem do carregamento não é respondida');
   client.emit('message',incoming('genuine-after',{body:'Boa Tarde'}));
   assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Boa Tarde');
 });
@@ -452,4 +449,50 @@ test('structured stdout log carries counts and reasons only, never text or numbe
   const joined=lines.join('\n');
   assert.doesNotMatch(joined,/texto secreto/);
   assert.doesNotMatch(joined,new RegExp(phone));
+});
+
+test('60s of silence strategy: spaced loading keeps quarantine, silence releases to manual activation',async t=>{
+  // syncStableMs is 40 in the test world, standing in for the 60s of
+  // production; pauses shorter than that must keep the bot syncing.
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:120,syncSnapshotMs:10}});
+  await whatsapp.start();
+  const client=clients[0];
+  for(let index=0;index<5;index++){
+    client.emit('message',incoming('loading-'+index,{body:'mensagem antiga '+index,phone:'551193333001'+index}));
+    await sleep(60);
+    assert.equal(whatsapp.status().status,'syncing','pausa menor que o silêncio exigido mantém a quarentena');
+  }
+  assert.equal(client.sent.length,0,'zero respostas durante o carregamento');
+  await waitStatus(whatsapp,'awaiting_activation');
+  assert.equal(whatsapp.status().syncStats.quarantine,5,'descartes contados para a tela');
+  // A late old message before activation restarts the silence clock.
+  client.emit('message',incoming('loading-late',{body:'',type:'sticker',hasMedia:true,phone:'5511933330019'}));
+  await waitStatus(whatsapp,'syncing');
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(client.sent.length,0,'evento tardio sem texto também não recebe apresentação');
+  client.emit('message',incoming('genuine-quiet',{body:'Quero um kit festas',phone:'5511933330010'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
+  await sleep(60);
+  assert.equal(client.sent.length,1,'genuína respondida uma única vez');
+});
+
+test('large account loading slowly by events: zero replies, no heavy reads, manual activation after silence',async t=>{
+  let getChatsCalls=0,evaluateCalls=0;
+  const {store,clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:100,syncSnapshotMs:10},clientSetup:client=>{
+    client.getChats=async()=>{getChatsCalls++;throw Error('não pode chamar');};
+    client.pupPage={evaluate:async()=>{evaluateCalls++;throw Error('não pode chamar');}};
+  }});
+  await whatsapp.start();
+  const client=clients[0];
+  for(let index=0;index<30;index++){
+    client.emit('message',incoming('bulk-old-'+index,{body:index%3?'oi':'',type:index%3?'chat':'ptt',hasMedia:index%3===0,phone:'551193333'+String(index).padStart(4,'0')}));
+    if(index%6===5)await sleep(50);
+  }
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(getChatsCalls+evaluateCalls,0,'nenhuma leitura pesada da lista de conversas');
+  assert.equal(client.sent.length,0);
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0,'carregamento não virou cliente');
+  assert.ok(whatsapp.status().baselineChats>=30,'conversas do carregamento reconhecidas pelos eventos');
 });

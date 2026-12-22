@@ -237,7 +237,10 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
     // WhatsApp status truth: the screen polls the backend, surfaces poll
   // failures instead of silently going stale, accepts fresher app-state
   // status, and names every backend state explicitly.
-  for(const kept of ['setInterval(refresh,2000)','pollError','pode estar desatualizado','d.whatsapp?.updatedAt','WhatsApp desconectado','Falha na conexão','Aguardando leitura do QR code'])assert.ok(settings.includes(kept),'settings.jsx perdeu status vivo: '+kept);
+  for(const kept of ['delay=Math.min(delay*2,15000)','pollError','pode estar desatualizado','d.whatsapp?.updatedAt','WhatsApp desconectado','Falha na conexão','Aguardando leitura do QR','Sincronizando conversas','60 segundos sem chegar nenhuma mensagem antiga','mensagens antigas já ignoradas','conversas reconhecidas'])assert.ok(settings.includes(kept),'settings.jsx perdeu status vivo: '+kept);
+const apiSource=read('api.js'),mainSource=read('main.jsx');
+  assert.ok(apiSource.includes('Não foi possível falar com o servidor agora'),'api.js traduz falha de rede, sem Failed to fetch cru');
+  assert.ok(mainSource.includes('serverStartedAt')&&mainSource.includes('Recarregar página'),'aba antiga detecta deploy novo e pede recarregar');
 for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
   for(const file of ['Company.jsx','ServiceCatalog.jsx','settings.jsx'])assert.ok(!/recurso/i.test(read(file)),file+' usa a palavra recurso');
   const shell=read('AppShell.jsx');

@@ -4,7 +4,9 @@ export const API_BASE=APP_BASE+'/api';
 // still gets a readable sentence instead of a generic failure.
 export const failureMessage=(status,data)=>typeof data?.error==='string'&&data.error?data.error:status===429?'Muitas solicitações em pouco tempo. Aguarde alguns minutos e tente novamente.':'Não foi possível concluir.';
 export async function api(path,body,method=body===undefined?'GET':'POST'){
-  const response=await fetch(API_BASE+path,{method,credentials:'same-origin',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  let response;
+  try{response=await fetch(API_BASE+path,{method,credentials:'same-origin',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});}
+  catch{throw Error('Não foi possível falar com o servidor agora. Verifique a conexão e tente novamente.');}
   const data=await response.json().catch(()=>({error:response.status===429?undefined:'O servidor não respondeu. Tente novamente.'}));if(!response.ok)throw Error(failureMessage(response.status,data));return data;
 }
 // Name from a Content-Disposition header (filename*=UTF-8''… or filename="…"); the fallback when there is none.
@@ -18,7 +20,9 @@ export function fileNameFrom(header,fallback){
 // Downloads a file the server sends for a logged-in user. Unlike a bare <a download>, a refusal (403, 429, 5xx) is
 // read from the JSON the server answers with and thrown as an Error, instead of the browser saving the error as a file.
 export async function downloadFile(path,fallbackName){
-  const response=await fetch(API_BASE+path,{credentials:'same-origin'});
+  let response;
+  try{response=await fetch(API_BASE+path,{credentials:'same-origin'});}
+  catch{throw Error('Não foi possível falar com o servidor agora. Verifique a conexão e tente novamente.');}
   if(!response.ok){
     const data=await response.json().catch(()=>null);
     throw Error(failureMessage(response.status,data));
