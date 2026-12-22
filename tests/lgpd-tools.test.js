@@ -46,7 +46,7 @@ const incoming=(id,{body='Olá',phone=PHONE_A}={})=>({id:{_serialized:id},from:p
 async function bootApp(t,{flag=false,calendarRemove,clock,env={},purgeLimits}={}){
   const dir=tmp('motobot-lgpd-'),store=createStore(dir),auth=createAuth(store),client=new FakeClient(),ids={};
   for(const [label,email,role] of PROFILES)ids[label]=auth.createUser({name:'Pessoa '+label,email,password:PASSWORD,role},{allowKodex:email===KODEX}).id;
-  const runtime=createApp(store,{env:{...(flag?{LGPD_TOOLS:'1'}:{}),...env},clientFactory:()=>client,publicUrl:'https://motobot.example.test',syncQuietMs:20,syncMaxMs:100,calendarRemove,lgpdClock:clock,lgpdPurgeLimits:purgeLimits}),server=createServer(runtime.app);
+  const runtime=createApp(store,{env:{...(flag?{LGPD_TOOLS:'1'}:{}),...env},clientFactory:()=>client,publicUrl:'https://motobot.example.test',syncSnapshotMs:5,syncStableMs:15,syncMaxMs:500,calendarRemove,lgpdClock:clock,lgpdPurgeLimits:purgeLimits}),server=createServer(runtime.app);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   t.after(async()=>{await runtime.wa.stop();await new Promise(resolve=>server.close(resolve));store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
@@ -69,6 +69,8 @@ async function whatsappScenario(t,flag){
   const ctx=await bootApp(t,{flag});
   ctx.store.saveSettings({autoReply:true,replyScope:'test',testPhone:PHONE_A});
   await ctx.runtime.wa.start();
+  for(let i=0;i<200&&ctx.runtime.wa.status().status!=='awaiting_activation';i++)await new Promise(r=>setTimeout(r,5));
+  await ctx.runtime.wa.activate();
   const sent=[];
   for(const [id,body] of [['m1','Olá'],['m2','1'],['m3','oi'],['m4','REVOGAR AUTORIZAÇÃO']])sent.push((await say(ctx,id,body)).content.replace(/https?:\/\/\S+/g,'<link>'));
   return {ctx,sent};
@@ -263,6 +265,8 @@ test('no acceptance gate (flag on): a normal WhatsApp conversation creates the c
   const ctx=await bootApp(t,{flag:true});
   ctx.store.saveSettings({autoReply:true,replyScope:'all'});
   await ctx.runtime.wa.start();
+  for(let i=0;i<200&&ctx.runtime.wa.status().status!=='awaiting_activation';i++)await new Promise(r=>setTimeout(r,5));
+  await ctx.runtime.wa.activate();
   const first=await say(ctx,'a1','Olá',PHONE_A);
   assert.doesNotMatch(first.content,/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/);
   assert.ok(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_A),'cliente criado na primeira mensagem');

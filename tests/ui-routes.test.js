@@ -233,8 +233,12 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
   const settings=read('settings.jsx');
   for(const gone of ['BusinessPanel','LearningManager','SettingsTabs','/memory','/users','/backup','/demo','Modo demonstração','Pessoas e acessos','Aprendizado da Lara'])assert.ok(!settings.includes(gone),'settings.jsx ainda cita '+gone);
-  for(const kept of ['Abrir Painel mestre','Desconectar WhatsApp','/whatsapp/disconnect','ConfirmAction','/master/','Sincronizando conversas','/whatsapp/resume','Reativar atendimento','Atendimento pausado por segurança'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
-  for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
+  for(const kept of ['Abrir Painel mestre','Desconectar WhatsApp','/whatsapp/disconnect','ConfirmAction','/master/','Sincronizando conversas','/whatsapp/resume','Reativar atendimento','Atendimento pausado por segurança','/whatsapp/activate','Ativar atendimento','Aguardando ativação'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
+    // WhatsApp status truth: the screen polls the backend, surfaces poll
+  // failures instead of silently going stale, accepts fresher app-state
+  // status, and names every backend state explicitly.
+  for(const kept of ['setInterval(refresh,2000)','pollError','pode estar desatualizado','d.whatsapp?.updatedAt','WhatsApp desconectado','Falha na conexão','Aguardando leitura do QR code'])assert.ok(settings.includes(kept),'settings.jsx perdeu status vivo: '+kept);
+for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
   for(const file of ['Company.jsx','ServiceCatalog.jsx','settings.jsx'])assert.ok(!/recurso/i.test(read(file)),file+' usa a palavra recurso');
   const shell=read('AppShell.jsx');
   assert.ok(shell.includes("['company','Empresa'"),'o menu tem o item Empresa');

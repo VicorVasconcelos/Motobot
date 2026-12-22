@@ -74,9 +74,11 @@ async function say(w,c,text){
 }
 
 async function connect(t,w,bot=w.bot){
-  const client=new FakeClient(),whatsapp=createWhatsApp(w.store,w.core,bot,{clientFactory:()=>client,syncQuietMs:20,syncMaxMs:100});
+  const client=new FakeClient(),whatsapp=createWhatsApp(w.store,w.core,bot,{clientFactory:()=>client,syncSnapshotMs:5,syncStableMs:15,syncMaxMs:500});
   t.after(()=>whatsapp.stop());
   await whatsapp.start();
+  for(let i=0;i<200&&whatsapp.status().status!=='awaiting_activation';i++)await sleep(5);
+  await whatsapp.activate();
   return {client,whatsapp};
 }
 async function chat(client,text,{id,settle=40}={}){

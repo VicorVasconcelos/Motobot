@@ -58,6 +58,7 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
     CREATE TABLE IF NOT EXISTS whatsapp_chat_baseline (chat_id TEXT PRIMARY KEY, last_message_id TEXT, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS whatsapp_seen_messages (message_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, disposition TEXT NOT NULL, seen_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS whatsapp_seen_chat ON whatsapp_seen_messages(chat_id,seen_at);
+    CREATE TABLE IF NOT EXISTS whatsapp_sync_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customer_consents (customer_id TEXT PRIMARY KEY REFERENCES customers(id), status TEXT NOT NULL CHECK(status IN ('pending','accepted','declined','revoked')), terms_version TEXT NOT NULL, token_hash TEXT, token_cipher TEXT, expires_at TEXT, offered_at TEXT NOT NULL, accepted_at TEXT, memory_enabled INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customer_memories (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), fingerprint TEXT NOT NULL, fact TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(customer_id,fingerprint));
     CREATE TABLE IF NOT EXISTS knowledge_candidates (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), fingerprint TEXT NOT NULL, fact TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(customer_id,fingerprint));

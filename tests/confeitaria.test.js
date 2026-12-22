@@ -639,7 +639,7 @@ test('simulador desktop: identidade sem quebra, ações agrupadas e sem resíduo
   // Hierarchy: Nova conversa is the primary action in the header, same as the left panel.
   assert.match(inbox,/chat-actions[\s\S]*?<Button small disabled=\{busy\} onClick=\{\(\)=>\{setDemoCustomer\(c\.customer_id\);simulate\(true,c\.customer_id\);\}\}><MessageSquarePlus size=\{15\}\/> Nova conversa/);
   // Conectar does not compete on the Simulador tab; preparing a test client uses the button pattern.
-  assert.match(inbox,/tab==='whatsapp'&&!\[.ready.,.syncing.,.paused.\]\.includes\(d\.whatsapp\.status\)/);
+  assert.match(inbox,/tab==='whatsapp'&&!\[.ready.,.syncing.,.awaiting_activation.,.paused.\]\.includes\(d\.whatsapp\.status\)/);
   assert.match(inbox,/className="sim-prepare"[^>]*>.*Preparar cliente de teste/);
   // MENU quick action sits with the composer, not isolated inside the message list.
   assert.ok(inbox.indexOf('quick-actions')>inbox.indexOf('className="messages"'),'MENU fora da lista de mensagens');

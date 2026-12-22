@@ -49,13 +49,15 @@ const incoming=(id,{body='Olá',phone=PHONE}={})=>({id:{_serialized:id},from:pho
 async function boot(t,{settings={autoReply:true,replyScope:'all'},env={},directory,publicUrl='https://motobot.example.test'}={}){
   const dir=directory||tmp('motobot-approved-'),store=createStore(dir),client=new FakeClient();
   if(settings)store.saveSettings(settings);
-  const runtime=createApp(store,{env,clientFactory:()=>client,publicUrl,syncQuietMs:20,syncMaxMs:100}),server=createServer(runtime.app);
+  const runtime=createApp(store,{env,clientFactory:()=>client,publicUrl,syncSnapshotMs:5,syncStableMs:15,syncMaxMs:500}),server=createServer(runtime.app);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   const ctx={dir,store,runtime,client,base,closed:false};
   ctx.close=async()=>{if(ctx.closed)return;ctx.closed=true;await runtime.wa.stop();await new Promise(resolve=>server.close(resolve));store.db.close();};
   t.after(async()=>{await ctx.close();if(!directory)fs.rmSync(dir,{recursive:true,force:true});});
   await runtime.wa.start();
+  for(let i=0;i<200&&runtime.wa.status().status!=='awaiting_activation';i++)await new Promise(r=>setTimeout(r,5));
+  await runtime.wa.activate();
   return ctx;
 }
 const say=async(ctx,id,body,phone=PHONE)=>{

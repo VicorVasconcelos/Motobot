@@ -17,10 +17,11 @@ import {createWhatsApp} from '../server/whatsapp.js';
 // seen message ids), not timing, is what separates history from a genuine
 // new message here.
 class FakeClient extends EventEmitter{
-  sent=[];loggedOut=false;destroyed=false;
+  sent=[];loggedOut=false;destroyed=false;info={wid:{user:'5511000000000'},pushname:'Loja Teste'};lidMap={};
   constructor(chats=[]){super();this.chats=chats;}
   async initialize(){this.emit('ready');}
-  async getChats(){if(this.chats instanceof Error)throw this.chats;return this.chats;}
+  async getChats(){const chats=typeof this.chats==='function'?this.chats():this.chats;if(chats instanceof Error)throw chats;return chats;}
+  async getContactLidAndPhone(lids){return lids.filter(lid=>this.lidMap[lid]).map(lid=>({lid,pn:this.lidMap[lid]}));}
   async sendMessage(chatId,content,options){const message={chatId,content,options};this.sent.push(message);this.emit('sent',message);return {id:{_serialized:`outbound-${this.sent.length}`}};}
   async logout(){this.loggedOut=true;}
   async destroy(){this.destroyed=true;}
@@ -36,10 +37,10 @@ function existingChat(phone,historyIds,{unread=historyIds.length}={}){
 
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 // Timestamp is always "now": loaded history carries the loading time.
-function incoming(id,{body='Olá',phone='5511999999999',timestamp=Math.floor(Date.now()/1000)}={}){
+function incoming(id,{body='Olá',phone='5511999999999',from,timestamp=Math.floor(Date.now()/1000),type='chat',hasMedia=false,downloadMedia}={}){
   return {
-    id:{_serialized:id},from:`${phone}@c.us`,body,type:'chat',
-    timestamp,hasMedia:false,
+    id:{_serialized:id},from:from||`${phone}@c.us`,body,type,
+    timestamp,hasMedia,downloadMedia,
     getContact:async()=>({id:{server:'c.us',user:phone},number:phone,pushname:'Cliente Teste'})
   };
 }
@@ -48,7 +49,7 @@ function world(t,{settings={autoReply:true,replyScope:'all'},chats=[],whatsappOp
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-'));
   const store=createStore(directory),core=createCore(store);
   store.saveSettings(settings);
-  const clients=[];let nextChats=chats;
+  const clients=[];let nextChats=chats,nextInfo=null;
   const bot={
     conversation:(customerId,channel,externalId)=>{
       let c=store.one('SELECT * FROM conversations WHERE external_id=?',externalId);
@@ -63,14 +64,19 @@ function world(t,{settings={autoReply:true,replyScope:'all'},chats=[],whatsappOp
     },
     respond:async(_,text)=>({text:`Recebi sua mensagem: ${text}`,engine:'teste'})
   };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>{const client=new FakeClient(nextChats);clients.push(client);return client;},syncQuietMs:30,syncMaxMs:600,...whatsappOptions});
+  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>{const client=new FakeClient(nextChats);if(nextInfo)client.info=nextInfo;clients.push(client);return client;},syncSnapshotMs:10,syncStableMs:40,syncMaxMs:2000,...whatsappOptions});
   t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
-  return {directory,store,core,clients,whatsapp,bot,setChats:value=>{nextChats=value;}};
+  return {directory,store,core,clients,whatsapp,bot,setChats:value=>{nextChats=value;},setNextInfo:value=>{nextInfo=value;}};
 }
 async function nextSent(client,before=client.sent.length,timeout=3000){
   const end=Date.now()+timeout;
   while(Date.now()<end){if(client.sent.length>before)return client.sent[before];await sleep(5);}
   throw Error('nenhuma mensagem enviada a tempo');
+}
+async function activateManually(whatsapp){
+  await waitStatus(whatsapp,'awaiting_activation');
+  await whatsapp.activate();
+  assert.equal(whatsapp.status().status,'ready','ativação manual liga o atendimento');
 }
 async function waitStatus(whatsapp,status,timeout=3000){
   const end=Date.now()+timeout;
@@ -84,11 +90,14 @@ test('first normal message is attended at once: no ACEITAR/RECUSAR, no consent l
   const client=clients[0];
   assert.equal(whatsapp.status().status,'syncing','conectou e entrou em quarentena de sincronização');
 
-  // Sent during the quarantine, from a chat that did not exist at connect
-  // time: held, then answered as soon as the attendance activates.
+  // Sent during the quarantine: history, never answered, even from a chat
+  // that was not in the first snapshot. First activation is manual.
   client.emit('message',incoming('first-message',{body:'Boa Tarde'}));
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(client.sent.length,0,'mensagem da sincronização não é respondida');
+  client.emit('message',incoming('first-message-again',{body:'Boa Tarde'}));
   const reply=await nextSent(client);
-  assert.equal(whatsapp.status().status,'ready');
   assert.equal(reply.content,'Recebi sua mensagem: Boa Tarde');
   assert.doesNotMatch(reply.content,/ACEITAR|RECUSAR|consent|Autorização registrada/);
   const customer=store.one('SELECT * FROM customers WHERE phone=?','5511999999999');
@@ -108,7 +117,7 @@ test('customers recorded as pending, declined or accepted under the old gate are
     store.run('INSERT INTO customer_consents(customer_id,status,terms_version,offered_at,memory_enabled,updated_at) VALUES(?,?,?,?,1,?)',customer.id,status,'2026-12-13',new Date().toISOString(),new Date().toISOString());
   }
   await whatsapp.start();
-  await waitStatus(whatsapp,'ready');
+  await activateManually(whatsapp);
   const client=clients[0];
   for(const [index,status] of ['pending','declined','accepted'].entries()){
     const before=client.sent.length;
@@ -134,7 +143,7 @@ test('slow, spaced-out history loading never blasts: old ids with loading-time t
     if(index%2===0)client.emit('message',incoming(`history-${index}-b`,{body:'quero um kit',phone}));
     await sleep(70);
   }
-  await waitStatus(whatsapp,'ready');
+  await waitStatus(whatsapp,'awaiting_activation');
   for(const [index,phone] of phones.entries())client.emit('message',incoming(`history-${index}-b`,{body:'quero um kit',phone}));
   await sleep(150);
   assert.equal(client.sent.length,0,'zero mensagens para conversas antigas');
@@ -142,44 +151,47 @@ test('slow, spaced-out history loading never blasts: old ids with loading-time t
   assert.equal(store.one('SELECT COUNT(*) n FROM messages').n,0);
   assert.equal(store.one('SELECT COUNT(*) n FROM whatsapp_chat_baseline').n,6,'linha de base gravada por conversa');
   assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_baseline'"));
-  assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_activated'"));
+  assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_awaiting_activation'"));
 
   // A genuinely new message from one of those old conversations, after
-  // activation, is attended normally.
+  // manual activation, is attended normally.
+  await activateManually(whatsapp);
   client.emit('message',incoming('genuine-new',{body:'Quero um kit festas',phone:phones[0]}));
   assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
 });
 
-test('during the quarantine, an existing chat is recorded and never answered; a new chat is held and answered on activation',async t=>{
-  const existing='5511977770001',brandNew='5511977770002';
+test('during the quarantine every chat is history: existing and late-appearing alike, nothing is answered',async t=>{
+  const existing='5511977770001',late='5511977770002';
   const {store,clients,whatsapp}=world(t,{chats:[existingChat(existing,['old-1'])]});
   await whatsapp.start();
   const client=clients[0];
   client.emit('message',incoming('during-sync-existing',{body:'oi, tudo bem?',phone:existing}));
-  client.emit('message',incoming('during-sync-new',{body:'Boa Tarde',phone:brandNew}));
-  const reply=await nextSent(client);
-  assert.equal(reply.chatId,`${brandNew}@c.us`,'só a conversa nova foi respondida');
-  assert.equal(reply.content,'Recebi sua mensagem: Boa Tarde');
+  client.emit('message',incoming('during-sync-late',{body:'Boa Tarde',phone:late}));
+  await activateManually(whatsapp);
   await sleep(80);
-  assert.equal(client.sent.length,1);
-  assert.equal(whatsapp.status().syncHeldExisting,1,'contagem visível no painel');
-  assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_held_existing'"));
-  assert.equal(store.one('SELECT COUNT(*) n FROM customers WHERE phone=?',existing).n,0,'conversa existente não virou cliente pelo carregamento');
+  assert.equal(client.sent.length,0,'nenhuma conversa da sincronização foi respondida');
+  assert.equal(whatsapp.status().syncHeldExisting,2,'contagem visível no painel');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0,'carregamento não virou cliente');
 
-  const before=client.sent.length;
   client.emit('message',incoming('after-activation-existing',{body:'Quero um kit festas',phone:existing}));
-  assert.equal((await nextSent(client,before)).content,'Recebi sua mensagem: Quero um kit festas');
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
 });
 
-test('if the baseline snapshot fails, quarantine messages are treated as history and the bot still activates',async t=>{
-  const {store,clients,whatsapp}=world(t,{chats:new Error('sem leitura de conversas')});
+test('if the baseline snapshot fails, the bot never activates on its own and manual activation refuses too',async t=>{
+  const {store,clients,whatsapp}=world(t,{chats:new Error('sem leitura de conversas'),whatsappOptions:{syncMaxMs:200}});
   await whatsapp.start();
   const client=clients[0];
   client.emit('message',incoming('unknown-during-sync',{body:'oi'}));
-  await waitStatus(whatsapp,'ready');
+  await waitStatus(whatsapp,'awaiting_activation');
   await sleep(80);
-  assert.equal(client.sent.length,0,'sem linha de base, nada da quarentena é respondido');
+  assert.equal(client.sent.length,0,'sem linha de base, nada é respondido');
+  assert.ok(whatsapp.status().syncError,'aviso visível no painel');
   assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_snapshot_failed'"));
+  await assert.rejects(()=>whatsapp.activate(),/Não foi possível ler as conversas/);
+  assert.equal(whatsapp.status().status,'awaiting_activation','ativação recusada sem leitura das conversas');
+  client.chats=[];
+  await whatsapp.activate();
+  assert.equal(whatsapp.status().status,'ready');
   client.emit('message',incoming('genuine-after',{body:'Boa Tarde'}));
   assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Boa Tarde');
 });
@@ -187,6 +199,7 @@ test('if the baseline snapshot fails, quarantine messages are treated as history
 test('the same message delivered twice is answered once, in and after the quarantine',async t=>{
   const {clients,whatsapp}=world(t);
   await whatsapp.start();
+  await activateManually(whatsapp);
   const client=clients[0],message=incoming('duplicated',{body:'Olá'});
   client.emit('message',message);
   client.emit('message',message);
@@ -199,7 +212,7 @@ test('the same message delivered twice is answered once, in and after the quaran
 test('circuit breaker pauses the bot after too many distinct chats right after activation, and resume answers the held ones',async t=>{
   const {store,clients,whatsapp}=world(t,{whatsappOptions:{breakerLimit:3,breakerWindowMs:60000,breakerArmMs:60000}});
   await whatsapp.start();
-  await waitStatus(whatsapp,'ready');
+  await activateManually(whatsapp);
   const client=clients[0];
   for(let index=0;index<3;index++)client.emit('message',incoming('burst-'+index,{body:'oi',phone:'551196666000'+index}));
   await nextSent(client,2);
@@ -227,7 +240,7 @@ test('circuit breaker pauses the bot after too many distinct chats right after a
 test('test-only scope and automatic replies off send nothing and create nobody outside them',async t=>{
   const scoped=world(t,{settings:{autoReply:true,replyScope:'test',testPhone:'5511999999999'}});
   await scoped.whatsapp.start();
-  await waitStatus(scoped.whatsapp,'ready');
+  await activateManually(scoped.whatsapp);
   scoped.clients[0].emit('message',incoming('outside-scope',{phone:'5511888888888'}));
   await sleep(100);
   assert.equal(scoped.clients[0].sent.length,0);
@@ -237,7 +250,7 @@ test('test-only scope and automatic replies off send nothing and create nobody o
 
   const off=world(t,{settings:{autoReply:false,replyScope:'all'}});
   await off.whatsapp.start();
-  await waitStatus(off.whatsapp,'ready');
+  await activateManually(off.whatsapp);
   off.clients[0].emit('message',incoming('auto-reply-off'));
   await sleep(100);
   assert.equal(off.clients[0].sent.length,0);
@@ -250,7 +263,7 @@ test('disconnect unlinks the device, erases the saved session, keeps the data, a
   fs.mkdirSync(sessionDir,{recursive:true});
   fs.writeFileSync(path.join(sessionDir,'session.json'),'{}');
   await whatsapp.start();
-  await waitStatus(whatsapp,'ready');
+  await activateManually(whatsapp);
   const client=clients[0];
   client.emit('message',incoming('before-disconnect',{body:'Boa Tarde'}));
   await nextSent(client);
@@ -279,9 +292,164 @@ test('disconnect unlinks the device, erases the saved session, keeps the data, a
     reconnected.emit('message',incoming(`replay-${index}`,{body:'oi',phone}));
     await sleep(60);
   }
-  await waitStatus(whatsapp,'ready');
+  await waitStatus(whatsapp,'awaiting_activation');
   await sleep(100);
   assert.equal(reconnected.sent.length,0,'reconectar não dispara para conversas antigas');
+  await activateManually(whatsapp);
   reconnected.emit('message',incoming('after-reconnect',{body:'Quero um kit festas'}));
   assert.equal((await nextSent(reconnected)).content,'Recebi sua mensagem: Quero um kit festas');
+});
+
+test('print scenario: incomplete getChats, late old chat with a no-text message, spaced loading — zero replies',async t=>{
+  const early='5511944440001',late='5511944440002';
+  let calls=0;
+  // The chat list itself is still loading at 'ready': the late conversation
+  // only appears in later snapshots, minutes into the sync in production.
+  const chats=()=>{calls++;return calls<4?[existingChat(early,['early-old'])]:[existingChat(early,['early-old']),existingChat(late,['late-old'],{unread:0})];};
+  const {store,clients,whatsapp}=world(t,{chats});
+  await whatsapp.start();
+  const client=clients[0];
+  await waitStatus(whatsapp,'awaiting_activation');
+  // Loaded history from the late chat: no text, loading-time timestamp.
+  client.emit('message',incoming('late-no-text',{body:'',type:'sticker',hasMedia:true,phone:late}));
+  client.emit('message',incoming('late-reaction',{body:'',type:'reaction',phone:late}));
+  await sleep(60);
+  await activateManually(whatsapp);
+  await sleep(100);
+  assert.equal(client.sent.length,0,'conversa antiga tardia sem texto não recebe apresentação');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0);
+  assert.ok(whatsapp.status().syncStats.quarantine>=2,'descartes contados para diagnóstico');
+  // Genuine text from that same chat after activation is attended once.
+  client.emit('message',incoming('late-genuine',{body:'Quero um kit festas',phone:late}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
+  await sleep(60);
+  assert.equal(client.sent.length,1);
+});
+
+test('loading that resumes after stability sends the bot back to syncing before any activation',async t=>{
+  const phone='5511944440010';
+  const {clients,whatsapp}=world(t,{chats:[existingChat(phone,['old-1'])]});
+  await whatsapp.start();
+  const client=clients[0];
+  await waitStatus(whatsapp,'awaiting_activation');
+  // A pause longer than the old 20s quarantine, then more history loads.
+  client.emit('message',incoming('very-late-history',{body:'oi',phone:'5511944440011'}));
+  await waitStatus(whatsapp,'syncing');
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(client.sent.length,0);
+});
+
+test('the same contact as @lid in the event and @c.us in the snapshot is history, and vice versa',async t=>{
+  const phone='5511944440020',lid='123456789012345';
+  const {clients,whatsapp}=world(t,{chats:[existingChat(phone,['false_'+phone+'@c.us_CORE1'],{unread:0})]});
+  await whatsapp.start();
+  const client=clients[0];
+  client.lidMap[lid+'@lid']=phone+'@c.us';
+  // Same core message id, lid-qualified serialization, during sync.
+  client.emit('message',incoming('false_'+lid+'@lid_CORE1',{body:'oi',phone,from:lid+'@lid'}));
+  // A different old message from the same chat, also via lid.
+  client.emit('message',incoming('false_'+lid+'@lid_CORE0',{body:'oi de novo',phone,from:lid+'@lid'}));
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(client.sent.length,0,'identidade normalizada reconhece o histórico');
+  // After activation the same core id under the phone form is a duplicate.
+  client.emit('message',incoming('false_'+phone+'@c.us_CORE0',{body:'oi de novo',phone}));
+  await sleep(80);
+  assert.equal(client.sent.length,0);
+  client.emit('message',incoming('genuine-lid',{body:'Boa Tarde',phone,from:lid+'@lid'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Boa Tarde');
+});
+
+test('old message beyond the recent-history snapshot is still history while syncing',async t=>{
+  const phone='5511944440030';
+  const history=Array.from({length:80},(_,index)=>'old-'+index);
+  const {clients,whatsapp}=world(t,{chats:[existingChat(phone,history)]});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('old-0',{body:'primeira mensagem antiga',phone}));
+  client.emit('message',incoming('old-5',{body:'',type:'ptt',hasMedia:true,phone}));
+  await activateManually(whatsapp);
+  await sleep(80);
+  assert.equal(client.sent.length,0);
+});
+
+test('empty snapshot waits for manual activation instead of activating alone',async t=>{
+  const {clients,whatsapp}=world(t,{chats:[]});
+  await whatsapp.start();
+  await waitStatus(whatsapp,'awaiting_activation');
+  await sleep(80);
+  assert.equal(whatsapp.status().status,'awaiting_activation');
+  await whatsapp.activate();
+  assert.equal(whatsapp.status().status,'ready');
+  clients[0].emit('message',incoming('genuine-empty',{body:'Olá'}));
+  assert.equal((await nextSent(clients[0])).content,'Recebi sua mensagem: Olá');
+});
+
+test('system and no-text events never start attendance, even after activation; genuine media is handled',async t=>{
+  const {store,clients,whatsapp}=world(t);
+  await whatsapp.start();
+  await activateManually(whatsapp);
+  const client=clients[0];
+  for(const [index,type] of ['reaction','e2e_notification','protocol','revoked','gp2'].entries()){
+    client.emit('message',incoming('system-'+index,{body:'',type,phone:'551194444004'+index}));
+  }
+  client.emit('message',incoming('empty-chat',{body:'  ',type:'chat',phone:'5511944440050'}));
+  await sleep(120);
+  assert.equal(client.sent.length,0,'sistema/sem texto não recebe apresentação');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0,'nenhum cliente criado por evento de sistema');
+  assert.ok(whatsapp.status().syncStats.system>=5);
+  assert.ok(whatsapp.status().syncStats.noText>=1);
+  // Genuine voice note after activation: saved and acknowledged, no
+  // presentation dump and no empty-text bot reply.
+  const audio=Buffer.from('fake-audio').toString('base64');
+  client.emit('message',incoming('genuine-audio',{body:'',type:'ptt',hasMedia:true,phone:'5511944440060',downloadMedia:async()=>({mimetype:'audio/ogg; codecs=opus',data:audio,filename:'audio.ogg'})}));
+  const reply=await nextSent(client);
+  assert.match(reply.content,/Arquivo recebido/);
+});
+
+test('after one manual activation, reconnecting the same number activates automatically once stable; a different number waits again',async t=>{
+  const {clients,whatsapp,setNextInfo}=world(t,{chats:[existingChat('5511944440070',['old-1'])]});
+  await whatsapp.start();
+  await activateManually(whatsapp);
+  await whatsapp.stop();
+  await whatsapp.start();
+  const reconnected=clients[1];
+  reconnected.emit('message',incoming('old-1',{body:'oi',phone:'5511944440070'}));
+  await waitStatus(whatsapp,'ready');
+  await sleep(80);
+  assert.equal(reconnected.sent.length,0,'histórico silencioso na reconexão automática');
+  reconnected.emit('message',incoming('genuine-reconnect',{body:'Boa Tarde',phone:'5511944440070'}));
+  assert.equal((await nextSent(reconnected)).content,'Recebi sua mensagem: Boa Tarde');
+
+  await whatsapp.stop();
+  setNextInfo({wid:{user:'5511000009999'},pushname:'Outra Loja'});
+  await whatsapp.start();
+  await waitStatus(whatsapp,'awaiting_activation');
+  await sleep(80);
+  assert.equal(whatsapp.status().status,'awaiting_activation','número diferente exige ativação manual de novo');
+  await whatsapp.activate();
+  assert.equal(whatsapp.status().status,'ready');
+});
+
+test('structured stdout log carries counts and reasons only, never text or numbers',async t=>{
+  const lines=[];const original=console.log;
+  console.log=(...args)=>lines.push(args.join(' '));
+  t.after(()=>{console.log=original;});
+  const phone='5511944440080';
+  const {clients,whatsapp}=world(t,{chats:[existingChat(phone,['old-1'])]});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('old-1',{body:'texto secreto do histórico',phone}));
+  client.emit('message',incoming('old-reaction',{body:'',type:'reaction',phone}));
+  await activateManually(whatsapp);
+  console.log=original;
+  const events=lines.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(entry=>entry?.component==='whatsapp');
+  assert.ok(events.some(entry=>entry.event==='syncing_started'));
+  assert.ok(events.some(entry=>entry.event==='awaiting_activation'));
+  assert.ok(events.some(entry=>entry.event==='activated'&&entry.how==='manual'));
+  assert.ok(events.some(entry=>entry.event==='discard'));
+  const joined=lines.join('\n');
+  assert.doesNotMatch(joined,/texto secreto/);
+  assert.doesNotMatch(joined,new RegExp(phone));
 });

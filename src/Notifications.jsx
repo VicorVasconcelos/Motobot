@@ -18,6 +18,7 @@ export function buildNotifications(d){
   if(d.whatsapp&&d.whatsapp.status!=='ready'&&(!d.modules||d.modules.includes('whatsapp'))&&can(d.user,'whatsappConnect')){
     const waStatus=d.whatsapp.status;
     const notice=waStatus==='syncing'?{title:'WhatsApp sincronizando conversas',detail:'A Lara ainda não está respondendo. Aguarde terminar de carregar na tela de WhatsApp.'}
+      :waStatus==='awaiting_activation'?{title:'WhatsApp aguardando ativação',detail:'As conversas carregaram e a Lara ainda não está respondendo. Confira e ative o atendimento na tela de WhatsApp.',urgent:true}
       :waStatus==='paused'?{title:'Atendimento da Lara pausado',detail:'Pausa automática de segurança. Confira as conversas e reative na tela de WhatsApp.',urgent:true}
       :{title:'WhatsApp desconectado',detail:'Abra WhatsApp para ler o QR code e reconectar.'};
     items.push({key:`whatsapp:${waStatus}`,page:'connections',at:'',...notice});

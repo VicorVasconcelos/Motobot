@@ -172,7 +172,7 @@ th{background:var(--bg-chrome);color:var(--text-2)}
 .badge{color:var(--text-2)!important}
 .badge.b-confirmed,.badge.b-approved,.badge.b-completed,.badge.b-active,.badge.b-delivered,.badge.b-ready{color:var(--lime)!important}
 .badge.b-in_progress,.badge.b-testing,.badge.b-sent{color:var(--info)!important}
-.badge.b-analysis,.badge.b-waiting,.badge.b-waiting_parts,.badge.b-pending,.badge.b-qr,.badge.b-syncing{color:var(--warn)!important}
+.badge.b-analysis,.badge.b-waiting,.badge.b-waiting_parts,.badge.b-pending,.badge.b-qr,.badge.b-syncing,.badge.b-awaiting_activation{color:var(--warn)!important}
 .badge.b-rejected,.badge.b-failed,.badge.b-cancelled,.badge.b-expired,.badge.b-error,.badge.b-paused{color:var(--danger)!important}
 
 /* ---------- Sub-navigation ---------- */
