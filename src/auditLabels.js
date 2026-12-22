@@ -120,6 +120,8 @@ const LABELS={
   whatsapp_sync_awaiting_activation:'WhatsApp: sincronização estável aguardando ativação manual do atendimento',
   whatsapp_sync_resumed_loading:'WhatsApp: carregamento de conversas antigas retomado antes da ativação',
   whatsapp_sync_tick_failed:'WhatsApp: falha ao conferir a sincronização das conversas',
+  whatsapp_sync_long_loading:'WhatsApp: carregamento de conversas antigas demorando mais que o normal, atendimento ainda não ativado',
+  whatsapp_activate_forced:'WhatsApp: atendimento ativado manualmente mesmo com o carregamento longo, por decisão de quem conectou',
   whatsapp_paused_overflow:'WhatsApp: mensagens aguardando durante a pausa automática acima do limite',
   workshop_created:'Empresa criada',
   workshop_updated:'Empresa atualizada',

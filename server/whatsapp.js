@@ -73,8 +73,19 @@ export function attendableMessage(message){
 //     attestation (persisted per number), reconnects of the same number
 //     run the same light 60s quarantine and then resume on their own.
 //     Disconnecting (logout) or a different number requires the manual
-//     attestation again. A 10-minute cap hands over to a person with a
-//     warning instead of waiting forever; it never auto-activates.
+//     attestation again. A 10-minute cap NEVER releases the quarantine by
+//     itself (production 22/12: reason=max fired 19ms after an event and
+//     annulled the silence rule): past the cap the bot stays syncing with
+//     a long-loading warning, and only a person may explicitly force
+//     activation from the panel, accepting the risk in writing on screen.
+//     "Pronto para ativar" requires a real 60s without any sync event.
+//  2b. The silence deadline is computed from the clock (last event + 60s)
+//     and evaluated lazily on every status read, so a starved timer under
+//     Chromium/CPU load cannot delay the transition for minutes
+//     (production 22/12: quietMs=437872). Counters accumulate for the whole
+//     connection session: WhatsApp Web reloads itself while loading and
+//     whatsapp-web.js re-emits 'ready', which must neither zero the
+//     counters nor lose the persisted baseline/seen ids.
 //  3. Identity dedupe + circuit breaker. Seen message ids (core id,
 //     lid/phone normalized) are never answered twice, and shortly after
 //     activation replies to too many chats outside the known baseline
@@ -82,9 +93,9 @@ export function attendableMessage(message){
 export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20}={}){
   const serverStartedAt=now();
   let client=null,starting=false,stopping=false,epoch=0;
-  let state={status:'disconnected',qr:null,number:null,name:null,error:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,heldMessages:0,updatedAt:now()};
+  let state={status:'disconnected',qr:null,number:null,name:null,error:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,syncLong:false,heldMessages:0,updatedAt:now()};
   const queue=new Map();
-  let syncTimer=null,syncStartedAt=0,lastSyncEventAt=0;
+  let syncTimer=null,syncStartedAt=0,lastSyncEventAt=0,readyCount=0,lastClientState=null;
   let snapshotChats=new Set(),activationChats=new Set(),aliasByLid=new Map();
   let pausedHeld=[],pausedIds=new Set(),replyWindow=[],activatedAtMs=0,eventChain=Promise.resolve();
   const errorInfo=e=>JSON.stringify({stage:e?.motobotStage||'receive',name:e?.name||'Error',code:e?.code,at:e?.stack?.split('\n').find(x=>x.includes('/app/server/'))?.trim()}).slice(0,600);
@@ -153,58 +164,75 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   }
 
   function clearSyncTimer(){if(syncTimer){clearTimeout(syncTimer);syncTimer=null;}}
-  function scheduleSnapshot(delay=syncSnapshotMs){
+  // The timer is only a wake-up hint. The transition itself is decided by
+  // the clock in evaluateSync(), which also runs on every status read:
+  // under Chromium/CPU load a setTimeout can starve for minutes, and the
+  // panel polling must still see "Pronto para ativar" at last-event+60s.
+  function scheduleSyncCheck(){
     clearSyncTimer();
-    syncTimer=setTimeout(()=>{syncTick().catch(e=>store.audit('system','whatsapp_sync_tick_failed',errorInfo(e)));},delay);
+    if(state.status!=='syncing'||!client)return;
+    const at=Date.now();
+    const quietDeadline=lastSyncEventAt+syncStableMs;
+    const capDeadline=state.syncLong?Infinity:syncStartedAt+syncMaxMs;
+    const delay=Math.min(syncSnapshotMs,Math.max(50,Math.min(quietDeadline,capDeadline)-at));
+    syncTimer=setTimeout(()=>{try{evaluateSync();}catch(e){store.audit('system','whatsapp_sync_tick_failed',errorInfo(e));}finally{scheduleSyncCheck();}},delay);
     if(typeof syncTimer.unref==='function')syncTimer.unref();
   }
+  const SYNC_LONG_WARNING='O carregamento está demorando mais que o normal e mensagens antigas continuam chegando. A Lara continua sem responder ninguém. Aguarde 60 segundos sem chegar mensagem antiga ou, se você já conferiu no WhatsApp que o carregamento terminou, ative mesmo assim assumindo o risco de responder conversa antiga. Mantenha o WhatsApp aberto no celular até terminar de sincronizar.';
   // Light, event-driven sync check: no chat-list reading at all. The
   // quarantine ends only after syncStableMs (60s in production) with no
   // message event arriving; every loaded old message restarts that clock
-  // in handleMessage. The timer only wakes up to check the clock.
-  async function syncTick(){
-    if(state.status!=='syncing'||!client)return;
-    const at=Date.now(),quietFor=at-lastSyncEventAt;
+  // in handleMessage. The long-loading cap NEVER releases the quarantine:
+  // past it, the bot stays syncing with a visible warning and only an
+  // explicit human force-activation (panel, with the risk on screen) or a
+  // real silence period moves it on.
+  function evaluateSync(at=Date.now()){
+    if(state.status!=='syncing'||!client)return state;
+    const quietFor=at-lastSyncEventAt;
     if(quietFor>=syncStableMs){
-      await finishSync('quiet');
-      return;
+      finishSync('quiet',quietFor);
+      return state;
     }
-    if(at-syncStartedAt>=syncMaxMs){
-      // Loading never went quiet: hand over to a person with the reason
-      // visible. Never auto-activate on timeout.
-      update({status:'awaiting_activation',syncError:'As mensagens antigas ainda estão chegando há muito tempo. Confira no WhatsApp se o carregamento terminou e só então ative o atendimento; se ainda estiver carregando, a Lara pode responder conversa antiga.'});
-      store.audit('system','whatsapp_sync_awaiting_activation',JSON.stringify({reason:'max',chats:snapshotChats.size,stats:state.syncStats}));
-      logSync('awaiting_activation',{reason:'max',quietMs:quietFor});
-      return;
+    if(syncStartedAt&&at-syncStartedAt>=syncMaxMs&&!state.syncLong){
+      update({syncLong:true,syncError:SYNC_LONG_WARNING});
+      store.audit('system','whatsapp_sync_long_loading',JSON.stringify({chats:snapshotChats.size,stats:state.syncStats,quietMs:quietFor}));
+      logSync('sync_long_loading',{quietMs:quietFor,elapsedMs:at-syncStartedAt});
     }
-    scheduleSnapshot(Math.min(syncSnapshotMs,Math.max(250,syncStableMs-quietFor)));
+    return state;
   }
-  async function finishSync(reason){
+  function finishSync(reason,quietFor=Date.now()-lastSyncEventAt){
+    clearSyncTimer();
     store.audit('system','whatsapp_sync_baseline',JSON.stringify({chats:snapshotChats.size,stats:state.syncStats}));
     const complete=baselineCompleteFor(state.number);
     if(complete){
-      await activateInternal('auto');
+      activateInternal('auto');
       return;
     }
-    update({status:'awaiting_activation',baselineComplete:complete,syncError:null});
+    update({status:'awaiting_activation',baselineComplete:complete,syncError:null,syncLong:false});
     store.audit('system','whatsapp_sync_awaiting_activation',JSON.stringify({reason,chats:snapshotChats.size,stats:state.syncStats}));
-    logSync('awaiting_activation',{reason,quietMs:Date.now()-lastSyncEventAt});
+    logSync('awaiting_activation',{reason,quietMs:quietFor,timerLagMs:Math.max(0,quietFor-syncStableMs)});
   }
-  async function activateInternal(how){
+  function activateInternal(how){
     activationChats=new Set(snapshotChats);
     activatedAtMs=Date.now();replyWindow=[];
-    update({status:'ready',syncingSince:null,activatedAt:now(),pausedReason:null,syncError:null,baselineComplete:baselineCompleteFor(state.number),heldMessages:0});
+    update({status:'ready',syncingSince:null,activatedAt:now(),pausedReason:null,syncError:null,syncLong:false,baselineComplete:baselineCompleteFor(state.number),heldMessages:0});
     store.audit('system','whatsapp_sync_activated',JSON.stringify({how,chats:snapshotChats.size,stats:state.syncStats}));
-    logSync('activated',{how});
+    logSync('activated',{how,quietMs:lastSyncEventAt?Date.now()-lastSyncEventAt:null});
   }
   // Manual attestation from the panel: first activation for this number,
-  // or after the long-loading cap. Only from awaiting_activation, which
-  // the bot reaches after 60s of silence (or the cap, with a warning).
-  async function activate(){
-    if(!client||state.status!=='awaiting_activation')return state;
+  // only from awaiting_activation, which requires a real 60s of silence.
+  // The single exception is force=true after the long-loading cap, an
+  // explicit human decision with the risk shown on screen; the cap alone
+  // never activates anything.
+  async function activate(force=false){
+    if(!client)return state;
+    evaluateSync();
+    const forced=force===true&&state.status==='syncing'&&state.syncLong;
+    if(state.status!=='awaiting_activation'&&!forced)return state;
     clearSyncTimer();
     if(state.number){metaSet('baseline_complete','1');metaSet('baseline_complete_number',state.number);}
-    await activateInternal('manual');
+    if(forced)logSync('activate_forced_after_long_loading',{quietMs:Date.now()-lastSyncEventAt,elapsedMs:syncStartedAt?Date.now()-syncStartedAt:null});
+    activateInternal(forced?'manual_force':'manual');
     return state;
   }
 
@@ -265,7 +293,23 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     if(message.fromMe||message.id?.fromMe===true||(typeof message.id==='string'&&message.id.startsWith('true_'))||message.isStatus||message.broadcast||message.from?.endsWith('@g.us')||message.from?.includes('broadcast')||message.from==='status@broadcast')return;
     const key=messageKey(message);
     if(!key){store.audit('system','whatsapp_message_id_unresolved',JSON.stringify({type:typeof message.id,keys:message.id&&typeof message.id==='object'?Object.keys(message.id).slice(0,12):[]}));return;}
-    if(isSeenMessage(message)||pausedIds.has(key)){bumpStat('seen');logDiscard('seen');return;}
+    if(isSeenMessage(message)||pausedIds.has(key)){
+      bumpStat('seen');logDiscard('seen');
+      // A duplicate replayed by the loading page still proves loading is
+      // happening: during the quarantine it restarts the silence clock
+      // exactly like an unseen old message, it just is not counted again
+      // as held history.
+      if(state.status==='syncing'||state.status==='awaiting_activation'){
+        lastSyncEventAt=Date.now();
+        if(state.status==='awaiting_activation'){
+          update({status:'syncing',syncError:state.syncLong?SYNC_LONG_WARNING:null});
+          store.audit('system','whatsapp_sync_resumed_loading',JSON.stringify({chats:snapshotChats.size,stats:state.syncStats,duplicate:true}));
+          logSync('sync_resumed_loading',{duplicate:true});
+        }
+        scheduleSyncCheck();
+      }
+      return;
+    }
     await resolveAliases(client,[message.from]);
     const chatId=canonicalChatId(message.from);
     const attendable=attendableMessage(message);
@@ -283,11 +327,14 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       update({baselineChats:snapshotChats.size,syncHeldExisting:state.syncStats.quarantine});
       logDiscard(attendable.ok?'quarantine':attendable.reason);
       if(state.status==='awaiting_activation'){
-        update({status:'syncing',syncError:null});
+        // Late loading after stability: back to syncing, and only a new
+        // full silence period releases it again. The long-loading cap
+        // must not shortcut this (production 21:08:23 sequence).
+        update({status:'syncing',syncError:state.syncLong?SYNC_LONG_WARNING:null});
         store.audit('system','whatsapp_sync_resumed_loading',JSON.stringify({chats:snapshotChats.size,stats:state.syncStats}));
-        logSync('sync_resumed_loading');
-        scheduleSnapshot(0);
+        logSync('sync_resumed_loading',{quietMs:0});
       }
+      scheduleSyncCheck();
       return;
     }
     if(!attendable.ok){
@@ -306,30 +353,51 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   }
 
   // Demo customers live only in the simulator: nothing of theirs ever goes through the real WhatsApp, in either direction.
-  async function start(){if(process.env.ENABLE_WHATSAPP==='false'){update({error:'WhatsApp desativado pela variável ENABLE_WHATSAPP.'});return state;}if(starting||['ready','syncing','awaiting_activation','paused','qr'].includes(state.status))return state;starting=true;stopping=false;const current=++epoch;update({status:'starting',qr:null,error:null});
-    try{clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
-      client=factory({authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}});
+  async function start(){if(process.env.ENABLE_WHATSAPP==='false'){update({error:'WhatsApp desativado pela variável ENABLE_WHATSAPP.'});return state;}if(starting||['ready','syncing','awaiting_activation','paused','qr'].includes(state.status))return state;starting=true;stopping=false;const current=++epoch;
+    // A fresh connection session: counters and the sync clock reset HERE,
+    // once, never on a repeated 'ready' from the loading page. A leftover
+    // client from an auth failure / failed initialize is destroyed first,
+    // so one tenant never accumulates two Chromiums.
+    readyCount=0;syncStartedAt=0;lastSyncEventAt=0;lastClientState=null;
+    update({status:'starting',qr:null,error:null,syncError:null,syncLong:false,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0}});
+    try{if(client){const leftover=client;client=null;await leftover.destroy().catch(()=>{});logSync('client_leftover_destroyed');}
+      clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
+      client=factory({authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu','--disable-extensions','--mute-audio']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}});
+      logSync('client_starting');
       client.on('qr',async qr=>{if(current!==epoch)return;update({status:'qr',qr:await QRCode.toDataURL(qr,{width:320,margin:3,errorCorrectionLevel:'M'}),error:null});});
       client.on('authenticated',()=>{if(current===epoch)update({status:'authenticating',qr:null});});
+      client.on('change_state',value=>{if(current!==epoch)return;const label=String(value||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40);if(label&&label!==lastClientState){lastClientState=label;logSync('client_state',{state:label});}});
       client.on('ready',()=>{
         if(current!==epoch)return;
         // Every connection path lands here and every one goes through the
-        // sync quarantine: repeated snapshots, proven stability, and a
-        // manual first activation before attendance starts.
-        pruneSeen();loadAliases();
-        pausedHeld=[];pausedIds=new Set();replyWindow=[];
-        snapshotChats=new Set(store.all('SELECT chat_id FROM whatsapp_chat_baseline').map(row=>canonicalChatId(row.chat_id)).filter(Boolean));
-        syncStartedAt=Date.now();lastSyncEventAt=Date.now();
+        // sync quarantine: proven silence, and a manual first activation
+        // before attendance starts. WhatsApp Web reloads itself while a
+        // large account loads and whatsapp-web.js re-emits 'ready'
+        // (production 22/12: 17:51, 17:52, 17:58 BRT). A repeated 'ready'
+        // is the same session still loading: counters keep accumulating,
+        // the sync clock keeps its original start, the persisted baseline
+        // is merged in (never shrunk), and the silence clock restarts
+        // because a reload can replay history again. If attendance was
+        // already active, it re-enters the quarantine and resumes alone
+        // after the silence (same number, attestation persisted); a
+        // circuit-breaker pause stays paused.
+        const again=readyCount>0,previousStatus=state.status;
+        readyCount++;
+        if(!again){pruneSeen();loadAliases();pausedHeld=[];pausedIds=new Set();replyWindow=[];}
+        for(const row of store.all('SELECT chat_id FROM whatsapp_chat_baseline')){const chat=canonicalChatId(row.chat_id);if(chat)snapshotChats.add(chat);}
+        if(!syncStartedAt)syncStartedAt=Date.now();
+        lastSyncEventAt=Date.now();
         const number=client.info?.wid?.user||null;
-        update({status:'syncing',qr:null,number,name:client.info?.pushname||null,error:null,syncingSince:now(),activatedAt:null,pausedReason:null,baselineChats:snapshotChats.size,baselineComplete:baselineCompleteFor(number),serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,heldMessages:0});
+        const syncLong=Date.now()-syncStartedAt>=syncMaxMs;
+        update({status:previousStatus==='paused'?'paused':'syncing',qr:null,number,name:client.info?.pushname||null,error:null,syncingSince:state.syncingSince||now(),activatedAt:previousStatus==='paused'?state.activatedAt:null,pausedReason:previousStatus==='paused'?state.pausedReason:null,baselineChats:snapshotChats.size,baselineComplete:baselineCompleteFor(number),serverStartedAt,syncHeldExisting:state.syncStats.quarantine,syncError:syncLong?SYNC_LONG_WARNING:null,syncLong,heldMessages:previousStatus==='paused'?state.heldMessages:0});
         starting=false;
-        logSync('syncing_started',{baselineComplete:state.baselineComplete});
-        scheduleSnapshot(0);
+        logSync(again?'client_ready_again':'syncing_started',{readyCount,previousStatus,baselineComplete:state.baselineComplete});
+        scheduleSyncCheck();
       });
-      client.on('auth_failure',()=>{if(current===epoch){update({status:'error',qr:null,error:'Falha de autenticação. Gere outro QR code e tente novamente.'});starting=false;}});
-      client.on('disconnected',()=>{if(current===epoch){clearSyncTimer();logSync('disconnected');update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null});starting=false;if(!stopping){const old=client;client=null;old?.destroy().catch(()=>{});}}});
+      client.on('auth_failure',message=>{if(current!==epoch)return;logSync('client_auth_failure',{reason:String(message||'').replace(/[^A-Za-z0-9 _-]/g,'').slice(0,60)});update({status:'error',qr:null,error:'Falha de autenticação. Gere outro QR code e tente novamente.'});starting=false;const old=client;client=null;old?.destroy().catch(()=>{});});
+      client.on('disconnected',reason=>{if(current===epoch){clearSyncTimer();logSync('disconnected',{reason:String(reason||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40)});update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null,syncLong:false});starting=false;if(!stopping){const old=client;client=null;old?.destroy().catch(()=>{});}}});
       client.on('message',onMessage);
-      client.initialize().catch(async e=>{if(current===epoch){update({status:'error',qr:null,error:'Não foi possível iniciar o WhatsApp. Verifique a conexão e tente reconectar.'});starting=false;store.audit('system','whatsapp_start_failed',String(e.name||'Error'));try{await client?.destroy();}catch{}}});return state;
+      client.initialize().catch(async e=>{if(current===epoch){update({status:'error',qr:null,error:'Não foi possível iniciar o WhatsApp. Verifique a conexão e tente reconectar.'});starting=false;store.audit('system','whatsapp_start_failed',String(e.name||'Error'));logSync('client_start_failed',{error:String(e.name||'Error').slice(0,60)});const old=client;client=null;try{await old?.destroy();}catch{}}});return state;
     }catch(e){starting=false;update({status:'error',qr:null,error:'Não foi possível iniciar o navegador do WhatsApp. Verifique o Chromium no servidor.'});store.audit('system','whatsapp_init_failed',e.name||'Error');return state;}
   }
   // stop(true) is the panel's "Desconectar WhatsApp": it unlinks this device
@@ -338,7 +406,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // Conversations, customers and orders are untouched; the phone's own
   // WhatsApp keeps working, only this connected device is removed. stop()
   // without logout is internal (plan/block/restart) and keeps both.
-  async function stop(logout=false){stopping=true;epoch++;const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await old.destroy().catch(()=>{});}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');}update({status:'disconnected',qr:null,number:null,name:null,error:null,syncingSince:null,pausedReason:null,baselineComplete:false,heldMessages:0});return state;}
+  async function stop(logout=false){stopping=true;epoch++;const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await old.destroy().catch(()=>{});}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');}readyCount=0;syncStartedAt=0;update({status:'disconnected',qr:null,number:null,name:null,error:null,syncingSince:null,pausedReason:null,baselineComplete:false,syncLong:false,heldMessages:0});return state;}
   async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){
     const customer=core.required('customers',conversation.customer_id);
     if(conversation.channel==='demo'||customer.is_demo){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}
@@ -346,6 +414,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       if(!eligible(customer))return {skipped:true};
       // Automated sends only happen with the attendance active: during the
       // sync quarantine or a circuit-breaker pause they wait, never blast.
+      evaluateSync();
       if(state.status!=='ready'||!client)return {skipped:true,reason:state.status};
       const chat=canonicalChatId(conversation.external_id||customer.phone+'@c.us');
       if(breakerTrips(chat)){pauseBot('A Lara foi pausada automaticamente: muitos envios para conversas novas logo após conectar. Confira as conversas e reative o atendimento.');return {skipped:true,reason:'paused'};}
@@ -380,5 +449,13 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     receiveStage='bot';let response;try{response=await bot.respond(c.id,String(message.body||''));if(response&&typeof response.text!=='string')throw new TypeError('A resposta do atendimento não contém texto.');}catch(e){response={text:isUserFacing(e)?e.message:reportInternalError(store,bot.memory,c,e,{stage:'whatsapp_respond',text:String(message.body||'')}),engine:'fluxo · erro'};}if(response){receiveStage='send';await send(c,response.text,{automated:true,privacyNotice:response.engine==='privacidade'});}
     }catch(e){e.motobotStage=receiveStage;throw e;}
   }
-  return {status:()=>({...state,syncStats:{...state.syncStats},syncQuietMs:state.status==='syncing'?Math.max(0,Date.now()-lastSyncEventAt):null,syncQuietTargetMs:syncStableMs}),start,stop,send,resume,activate,eligible};
+  // Status reads are cheap (no database work unless the silence deadline
+  // just crossed and the state transitions once) and they apply the
+  // deadline lazily, so panel polling stays truthful even if the timer
+  // starved under load.
+  function status(){
+    evaluateSync();
+    return {...state,syncStats:{...state.syncStats},syncQuietMs:['syncing','awaiting_activation'].includes(state.status)&&lastSyncEventAt?Math.max(0,Date.now()-lastSyncEventAt):null,syncQuietTargetMs:syncStableMs,syncElapsedMs:syncStartedAt&&['syncing','awaiting_activation'].includes(state.status)?Math.max(0,Date.now()-syncStartedAt):null};
+  }
+  return {status,start,stop,send,resume,activate,eligible};
 }

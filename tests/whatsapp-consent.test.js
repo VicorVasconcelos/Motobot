@@ -496,3 +496,145 @@ test('large account loading slowly by events: zero replies, no heavy reads, manu
   assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0,'carregamento não virou cliente');
   assert.ok(whatsapp.status().baselineChats>=30,'conversas do carregamento reconhecidas pelos eventos');
 });
+
+test('production 22/12 sequence: cap with recent events never releases, late event after stability needs a new full silence',async t=>{
+  const lines=[];const original=console.log;
+  console.log=(...args)=>lines.push(args.join(' '));
+  t.after(()=>{console.log=original;});
+  // syncStableMs stands in for the 60s silence, syncMaxMs for the 10min cap.
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:140,syncSnapshotMs:10,syncMaxMs:180}});
+  await whatsapp.start();
+  const client=clients[0];
+  // Loading keeps arriving spaced out, past the cap: the bot must stay
+  // syncing with the long-loading warning, never "pronto" by timeout.
+  for(let index=0;index<6;index++){
+    client.emit('message',incoming('cap-loading-'+index,{body:'mensagem antiga',phone:'551192222001'+index}));
+    await sleep(55);
+    assert.equal(whatsapp.status().status,'syncing','teto não libera a quarentena com eventos recentes');
+  }
+  const long=whatsapp.status();
+  assert.equal(long.syncLong,true,'carregamento longo sinalizado');
+  assert.match(long.syncError,/continuam chegando/,'aviso verdadeiro: ainda carregando');
+  assert.doesNotMatch(long.syncError,/terminaram de carregar/,'nunca diz que terminou enquanto chega mensagem');
+  // Plain activate (no explicit force) does nothing while syncing.
+  await whatsapp.activate();
+  assert.equal(whatsapp.status().status,'syncing','ativação comum não fura a quarentena');
+  // The exact 21:08:23 failure: an event, then an immediate check must not
+  // bounce back to awaiting by cap with quietMs of a few ms.
+  client.emit('message',incoming('cap-loading-late',{body:'ainda carregando',phone:'5511922220019'}));
+  await sleep(20);
+  assert.equal(whatsapp.status().status,'syncing','evento recente + teto vencido continua sincronizando');
+  assert.equal(client.sent.length,0,'zero respostas durante todo o carregamento longo');
+  // Real silence releases to manual activation, warning cleared.
+  await waitStatus(whatsapp,'awaiting_activation');
+  assert.equal(whatsapp.status().syncError,null,'silêncio real limpa o aviso de carregamento longo');
+  assert.equal(whatsapp.status().syncLong,false);
+  // Late history after stability: back to syncing, new full silence needed.
+  client.emit('message',incoming('cap-very-late',{body:'histórico tardio',phone:'5511922220020'}));
+  await waitStatus(whatsapp,'syncing');
+  await sleep(70);
+  assert.equal(whatsapp.status().status,'syncing','metade do silêncio não libera de novo');
+  await activateManually(whatsapp);
+  await sleep(60);
+  assert.equal(client.sent.length,0,'nenhum histórico foi respondido');
+  client.emit('message',incoming('cap-genuine',{body:'Quero um kit festas',phone:'5511922220010'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
+  await sleep(60);
+  assert.equal(client.sent.length,1,'genuína respondida uma única vez');
+  console.log=original;
+  const events=lines.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(entry=>entry?.component==='whatsapp');
+  assert.ok(events.some(entry=>entry.event==='sync_long_loading'),'log do carregamento longo');
+  assert.ok(!events.some(entry=>entry.event==='awaiting_activation'&&entry.reason==='max'),'nenhum awaiting por teto');
+  assert.ok(events.filter(entry=>entry.event==='awaiting_activation').every(entry=>entry.quietMs>=140),'awaiting só com silêncio real completo');
+});
+
+test('explicit force activation after the long-loading cap is the only shortcut, and it is logged',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:5000,syncSnapshotMs:10,syncMaxMs:120}});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('force-loading',{body:'antiga'}));
+  await sleep(160);
+  assert.equal(whatsapp.status().status,'syncing');
+  assert.equal(whatsapp.status().syncLong,true);
+  await whatsapp.activate(true);
+  assert.equal(whatsapp.status().status,'ready','força explícita do painel ativa');
+  client.emit('message',incoming('force-genuine',{body:'Boa Tarde'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Boa Tarde');
+});
+
+test('starved timer: status read applies the silence deadline from the clock',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:50,syncSnapshotMs:10,syncMaxMs:60000}});
+  const realSetTimeout=globalThis.setTimeout;
+  // Simulate the production starvation: the sync timer never fires.
+  globalThis.setTimeout=()=>({unref(){},ref(){}});
+  try{
+    await whatsapp.start();
+    clients[0].emit('message',incoming('starved-old',{body:'antiga'}));
+  }finally{globalThis.setTimeout=realSetTimeout;}
+  await sleep(120);
+  const status=whatsapp.status();
+  assert.equal(status.status,'awaiting_activation','leitura de status aplica o deadline sem depender do timer');
+  assert.ok(status.syncQuietMs>=50,'silêncio real reportado');
+  assert.equal(clients[0].sent.length,0);
+  await whatsapp.activate();
+  clients[0].emit('message',incoming('starved-genuine',{body:'Boa Tarde'}));
+  assert.equal((await nextSent(clients[0])).content,'Recebi sua mensagem: Boa Tarde');
+});
+
+test('repeated ready from the reloading page keeps counters, baseline and seen ids; duplicate replay restarts silence',async t=>{
+  const {store,clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:160,syncSnapshotMs:10}});
+  await whatsapp.start();
+  const client=clients[0];
+  for(let index=0;index<3;index++)client.emit('message',incoming('reload-old-'+index,{body:'antiga',phone:'551192222003'+index}));
+  await sleep(30);
+  assert.equal(whatsapp.status().syncStats.quarantine,3);
+  client.emit('ready');
+  await sleep(20);
+  assert.equal(whatsapp.status().status,'syncing','ready repetido continua em quarentena');
+  assert.equal(whatsapp.status().syncStats.quarantine,3,'contador não zera no ready repetido');
+  for(let index=3;index<5;index++)client.emit('message',incoming('reload-old-'+index,{body:'antiga',phone:'551192222003'+index}));
+  await sleep(30);
+  client.emit('ready');
+  await sleep(20);
+  assert.equal(whatsapp.status().syncStats.quarantine,5,'contador acumula na sessão, nunca anda para trás');
+  assert.ok(whatsapp.status().baselineChats>=5,'linha de base preservada');
+  assert.ok(store.one('SELECT COUNT(*) n FROM whatsapp_seen_messages').n>=5,'vistos persistidos preservados');
+  await waitStatus(whatsapp,'awaiting_activation');
+  // Duplicate of an already-seen old message replayed after stability:
+  // loading resumed, back to syncing, not counted again as held history.
+  client.emit('message',incoming('reload-old-0',{body:'antiga',phone:'5511922220030'}));
+  await waitStatus(whatsapp,'syncing');
+  assert.equal(whatsapp.status().syncStats.quarantine,5,'duplicada não conta de novo');
+  assert.ok(whatsapp.status().syncStats.seen>=1,'duplicada contada como vista');
+  await activateManually(whatsapp);
+  await sleep(60);
+  assert.equal(client.sent.length,0,'zero respostas para o histórico recarregado');
+  client.emit('message',incoming('reload-genuine',{body:'Quero um kit festas',phone:'5511922220030'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
+  // A page reload while attendance is active re-enters the quarantine and
+  // resumes alone after the silence, holding anything replayed meanwhile.
+  client.emit('ready');
+  await sleep(20);
+  assert.equal(whatsapp.status().status,'syncing','reload com atendimento ativo volta para a quarentena');
+  client.emit('message',incoming('reload-replay-unseen',{body:'antiga tardia',phone:'5511922220040'}));
+  await waitStatus(whatsapp,'ready');
+  await sleep(60);
+  assert.equal(client.sent.length,1,'replay durante o reload não foi respondido');
+  client.emit('message',incoming('reload-genuine-2',{body:'Boa Tarde',phone:'5511922220040'}));
+  assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Boa Tarde');
+});
+
+test('auth failure destroys the client so a tenant never accumulates Chromiums',async t=>{
+  const {clients,whatsapp}=world(t);
+  await whatsapp.start();
+  const first=clients[0];
+  first.emit('auth_failure','session expired');
+  await sleep(20);
+  assert.equal(whatsapp.status().status,'error');
+  assert.equal(first.destroyed,true,'cliente da falha de autenticação destruído');
+  await whatsapp.start();
+  assert.equal(clients.length,2,'nova conexão cria um cliente novo');
+  await activateManually(whatsapp);
+  clients[1].emit('message',incoming('after-auth-failure',{body:'Boa Tarde'}));
+  assert.equal((await nextSent(clients[1])).content,'Recebi sua mensagem: Boa Tarde');
+});

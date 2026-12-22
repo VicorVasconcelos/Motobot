@@ -95,7 +95,7 @@ export function createApp(store,options={}){
   app.post('/api/whatsapp/restart',front,wrap(async req=>{await wa.stop();audit(req,'whatsapp_restart');return wa.start();}));
   app.post('/api/whatsapp/disconnect',front,wrap(async req=>{const status=await wa.stop(true);audit(req,'whatsapp_disconnect');return {ok:true,...status};}));
   app.post('/api/whatsapp/resume',front,wrap(async req=>{const status=wa.resume();audit(req,'whatsapp_resume');return {ok:true,...status};}));
-  app.post('/api/whatsapp/activate',front,wrap(async req=>{const status=await wa.activate();audit(req,'whatsapp_activate');return {ok:true,...status};}));
+  app.post('/api/whatsapp/activate',front,wrap(async req=>{const force=req.body?.force===true;const status=await wa.activate(force);audit(req,force?'whatsapp_activate_forced':'whatsapp_activate');return {ok:true,...status};}));
   app.post('/api/demo',front,wrap(req=>{if(confeitariaTenant()){let customer=one('SELECT * FROM customers WHERE phone=?','550000000099');if(!customer){customer={id:id(),name:'Cliente simulador',phone:'550000000099'};run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',customer.id,customer.name,customer.phone,'',now());}audit(req,'confeitaria_simulator_ready',customer.id);return {customer_id:customer.id};}if(retailTenant()){const customer=seedRetailSimulator(store);audit(req,'retail_simulator_ready',customer.id);return {customer_id:customer.id};}const value=core.prepareDemo();audit(req,'demo_loaded');return value;}));
   app.post('/api/customers',front,wrap(req=>core.createCustomer(req.body)));
   // Importação de contatos (CSV/vCard): gerente e KodeX; atendente não importa. Prévia não grava nada.

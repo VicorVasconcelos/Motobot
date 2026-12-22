@@ -3,9 +3,13 @@ export const API_BASE=APP_BASE+'/api';
 // The server's own message wins (it already says what to do, e.g. the 429 "Aguarde alguns minutos"). Without one, a 429
 // still gets a readable sentence instead of a generic failure.
 export const failureMessage=(status,data)=>typeof data?.error==='string'&&data.error?data.error:status===429?'Muitas solicitações em pouco tempo. Aguarde alguns minutos e tente novamente.':'Não foi possível concluir.';
-export async function api(path,body,method=body===undefined?'GET':'POST'){
+// Every request has a deadline: under heavy load a fetch without one can
+// hang for minutes and freeze a polling screen on stale state (production
+// 22/12/2026, WhatsApp sync). Polling callers pass a short timeout and
+// retry with backoff; the default stays generous for AI/import actions.
+export async function api(path,body,method=body===undefined?'GET':'POST',timeoutMs=60000){
   let response;
-  try{response=await fetch(API_BASE+path,{method,credentials:'same-origin',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});}
+  try{response=await fetch(API_BASE+path,{method,credentials:'same-origin',signal:AbortSignal.timeout(timeoutMs),headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});}
   catch{throw Error('Não foi possível falar com o servidor agora. Verifique a conexão e tente novamente.');}
   const data=await response.json().catch(()=>({error:response.status===429?undefined:'O servidor não respondeu. Tente novamente.'}));if(!response.ok)throw Error(failureMessage(response.status,data));return data;
 }
