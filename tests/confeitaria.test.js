@@ -192,19 +192,19 @@ test('página pública completa: FAQ, opções, rodapé e foto discreta',t=>{
   const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
   const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
   // Seções restauradas da página aprovada, lendo o cadastro único.
-  assert.match(jsx,/id="faq"[^>]*>[\s\S]*Perguntas frequentes/,'FAQ presente');
+  assert.match(jsx,/id="faq"[^>]*>[\s\S]*Perguntas frequentes[\s\S]*Antes de encomendar/,'FAQ presente');
   for(const question of ['antecedência preciso encomendar','sinal e o restante','formas de pagamento','Vocês entregam','recheios estão inclusos','remarcar ou cancelar','horário de atendimento']){
     assert.ok(jsx.includes(question),`pergunta do FAQ: ${question}`);
   }
-  assert.match(jsx,/id="opcoes"[\s\S]*Massas, recheios e adicionais/,'massas/recheios/adicionais fora do montador');
+  assert.match(jsx,/id="sabores"[\s\S]*Massas, recheios e adicionais/,'massas/recheios/adicionais fora do montador');
   assert.match(jsx,/sob consulta/,'adicional sem preço é sob consulta');
   assert.match(jsx,/id="como-encomendar"[\s\S]*conf-steps/,'como encomendar completo');
   assert.match(jsx,/conf-footer-grid/,'rodapé completo');
   assert.match(jsx,/instagram\.com\/\$\{instagramHandle\}/,'Instagram clicável no rodapé');
   assert.match(jsx,/Atendimento e retirada/,'horários e retirada no rodapé');
-  assert.match(jsx,/tecnologia KodeX/,'KodeX discreta no rodapé');
+  assert.match(jsx,/Tecnologia KodeX/,'KodeX discreta no rodapé');
   assert.match(jsx,/Kits em destaque/,'carrossel com título visível');
-  assert.match(jsx,/id="catalogo"[\s\S]*>Catálogo</,'catálogo com título visível');
+  assert.match(jsx,/id="catalogo"[\s\S]*Kits, decoração e preços fechados/,'catálogo com título validado');
   for(const label of ['Tipo de kit','Para quantas pessoas','Massa','Adicionais','Entrega ou retirada']){
     assert.ok(jsx.includes(`<legend>${label}</legend>`),`rótulo visível do montador: ${label}`);
   }
@@ -278,4 +278,50 @@ test('encomendas dia, semana e mês retornam os períodos certos',()=>{
   assert.equal(groups.at(-1).active,0,'cancelada não conta na capacidade');
   const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
   for(const label of ["['day','Dia']","['week','Semana']","['month','Mês']"])assert.ok(jsx.includes(label),`visão ${label}`);
+});
+
+
+test('página pública: design validado pela cliente',()=>{
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
+  // Topo e hero da validação.
+  for(const text of ['Monte seu kit','Catálogo','Sabores','Como encomendar','Pedir agora',
+    'Encomendas todos os dias · conforme a agenda','Sua festa completa,','sem você sair da mesa',
+    'Montar meu kit','Ver o catálogo','Kits em destaque']){
+    assert.ok(jsx.includes(text),`hero/topo validado: ${text}`);
+  }
+  assert.match(jsx,/className="conf-nav"/,'navegação por âncoras no topo');
+  assert.match(jsx,/href="#sabores"/,'âncora Sabores');
+  assert.match(jsx,/id="sabores"/,'seção Sabores');
+  // Faixa rosa com as quatro condições, lendo o cadastro.
+  assert.match(jsx,/className="conf-strip"/,'faixa rosa presente');
+  for(const text of ['de antecedência','para reservar a data','Entrega ou retirada','Todos os dias']){
+    assert.ok(jsx.includes(text),`faixa rosa: ${text}`);
+  }
+  // Catálogo Tudo mostra combos, completos e decorações avulsas do cadastro.
+  assert.match(jsx,/useState\('tudo'\)/,'catálogo abre em Tudo');
+  assert.match(jsx,/\['tudo','Tudo'\]/,'filtro Tudo');
+  assert.match(jsx,/catalogItems=\[/,'itens unificados do cadastro');
+  assert.match(jsx,/kind:'completos'/,'completos no Tudo');
+  assert.match(jsx,/kind:'decoracao'/,'decorações avulsas no Tudo');
+  assert.match(jsx,/conf-card-art/,'arte rosa onde não há foto');
+  // Banner e FAQ com título validado.
+  assert.match(jsx,/Bora garantir a data da festa\?/,'banner rosa');
+  assert.match(jsx,/Antes de encomendar/,'FAQ Antes de encomendar');
+  // Identidade validada: tokens, fontes, largura e cards.
+  for(const token of ['--conf-primary:#c2437a','--conf-primary-strong:#9c2f5f','--conf-bg:#fff9f4','--conf-green:#1faa55']){
+    assert.ok(css.includes(token),`token validado: ${token}`);
+  }
+  assert.match(css,/max-width:1140px/,'largura máxima validada');
+  assert.match(css,/font-family:"Playfair Display"/,'títulos Playfair Display');
+  assert.match(css,/font-family:"Nunito"/,'corpo Nunito');
+  assert.match(jsx,/Playfair\+Display/,'fonte Playfair carrega na página');
+  assert.match(jsx,/family=Nunito/,'fonte Nunito carrega na página');
+  assert.match(css,/\.conf-hero\{display:grid;grid-template-columns:minmax\(0,1\.02fr\)/,'hero em duas colunas');
+  assert.match(css,/\.conf-slide img\{[^}]*aspect-ratio:1\/1/,'carrossel quadrado');
+  assert.match(css,/\.conf-strip\{[^}]*linear-gradient\(135deg,var\(--conf-primary\)/,'faixa rosa cheia');
+  assert.match(css,/\.conf-banner\{[^}]*linear-gradient\(135deg,var\(--conf-primary\)/,'banner rosa');
+  assert.match(css,/border-radius:26px/,'cards e faixas arredondados');
+  // Foto discreta continua travada.
+  assert.match(css,/width:min\(220px,68vw\);max-width:220px/,'foto discreta desktop');
 });

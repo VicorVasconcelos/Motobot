@@ -218,7 +218,7 @@ export function ConfeitariaCompany({d,mutate,canManage}){
 export function PublicCatalog(){
   const [data,setData]=useState(null),[error,setError]=useState('');
   const [slide,setSlide]=useState(0),[paused,setPaused]=useState(false),[progress,setProgress]=useState(0);
-  const [filter,setFilter]=useState('kits');
+  const [filter,setFilter]=useState('tudo');
   const [sel,setSel]=useState({kitId:'',comDecoracao:false,massaId:'',recheio:'',adicionais:[],fulfillment:'retirada'});
   const started=useRef(null),elapsed=useRef(0),deniseRef=useRef(null);
   const [deniseVisible,setDeniseVisible]=useState(false);
@@ -226,6 +226,13 @@ export function PublicCatalog(){
     setData(catalog);
     setSel(s=>({...s,kitId:catalog.kits[0]?.id||'',massaId:catalog.massas[0]?.id||'',recheio:catalog.recheiosInclusos[0]||''}));
     document.title=`${catalog.name} — Confeitaria Personalizada`;
+    if(!document.querySelector('link[data-conf-fonts]')){
+      const pre=document.createElement('link');pre.rel='preconnect';pre.href='https://fonts.googleapis.com';document.head.append(pre);
+      const pre2=document.createElement('link');pre2.rel='preconnect';pre2.href='https://fonts.gstatic.com';pre2.crossOrigin='anonymous';document.head.append(pre2);
+      const fonts=document.createElement('link');fonts.rel='stylesheet';fonts.dataset.confFonts='true';
+      fonts.href='https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600;1,700&display=swap';
+      document.head.append(fonts);
+    }
     if(catalog.brand?.logo?.src){
       let link=document.querySelector('link[rel="icon"]');
       if(!link){link=document.createElement('link');link.rel='icon';document.head.append(link);}
@@ -269,21 +276,35 @@ export function PublicCatalog(){
   const whatsappLabel=whatsapp.length>=12
     ? `(${whatsapp.slice(2,4)}) ${whatsapp.slice(4,-4)}-${whatsapp.slice(-4)}`
     : whatsapp;
+  const catalogItems=[
+    ...kits.map(k=>({id:'kit-'+k.id,kind:'kits',name:k.name,description:k.description,price:k.price,photo:k.photo})),
+    ...kits.filter(k=>k.completePrice!=null).map(k=>({id:'completo-'+k.id,kind:'completos',name:`${k.name} com decoração`,description:k.completeDescription||k.description,price:k.completePrice,photo:k.photo})),
+    ...data.decoracaoAvulsa.map(item=>({id:'decoracao-'+item.id,kind:'decoracao',name:item.name,description:item.description,price:item.price,photo:item.photo||''}))
+  ];
+  const visibleItems=filter==='tudo'?catalogItems:catalogItems.filter(item=>item.kind===filter);
   return <main className="conf-public">
     <header className="conf-header">
       {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
       <div className="conf-header-text"><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+      <nav className="conf-nav" aria-label="Navegação da página">
+        <a href="#montar">Monte seu kit</a><a href="#catalogo">Catálogo</a><a href="#sabores">Sabores</a><a href="#como-encomendar">Como encomendar</a>
+      </nav>
       <a className="conf-cta" href={orderLink} target="_blank" rel="noreferrer">Pedir agora</a>
     </header>
 
     <section className="conf-hero" id="inicio">
-      <h1>Kits de festa <em>em um toque</em></h1>
-      <p>Selecione o tipo de kit, o tamanho da festa, a massa e os adicionais. O valor e o sinal atualizam na hora — e a mensagem já chega prontinha no WhatsApp.</p>
-      <p className="conf-rules">Antecedência mínima de {data.regras.antecedenciaDias} dias · Retirada na {data.contato.enderecoRetirada} · {data.hoursText}</p>
-    </section>
-
-    {kit&&<section className="conf-featured" id="destaques" aria-labelledby="conf-destaques-title">
-      <h2 className="conf-section-title" id="conf-destaques-title">Kits em destaque</h2>
+      <div className="conf-hero-copy">
+        <p className="conf-badge">Encomendas todos os dias · conforme a agenda</p>
+        <h1>Sua festa completa, <em>sem você sair da mesa</em></h1>
+        <p className="conf-hero-text">Kits de festa com bolo, doces e decoração Mini Festa na Mesa, montados do seu jeito. Escolha o tamanho, a massa e o recheio: o valor e o sinal atualizam na hora e a mensagem já chega prontinha no WhatsApp.</p>
+        <div className="conf-hero-actions">
+          <a className="conf-cta big conf-hero-primary" href="#montar">Montar meu kit</a>
+          <a className="conf-button-secondary" href="#catalogo">Ver o catálogo</a>
+        </div>
+        <p className="conf-rules">Antecedência mínima de {data.regras.antecedenciaDias} dias · Retirada na {data.contato.enderecoRetirada}</p>
+      </div>
+      {kit&&<div className="conf-featured" id="destaques">
+      <h2 className="conf-visually-hidden" id="conf-destaques-title">Kits em destaque</h2>
       <div className="conf-carousel"
       onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
       onTouchStart={()=>setPaused(true)} onTouchEnd={()=>setPaused(false)}>
@@ -298,10 +319,18 @@ export function PublicCatalog(){
       <button type="button" className="conf-arrow prev" aria-label="Kit anterior" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide-1+kits.length)%kits.length);}}>‹</button>
       <button type="button" className="conf-arrow next" aria-label="Próximo kit" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide+1)%kits.length);}}>›</button>
       </div>
-    </section>}
+      </div>}
+    </section>
+
+    <section className="conf-strip" aria-label="Condições da encomenda">
+      <div><strong>{data.regras.antecedenciaDias} dias</strong><span>de antecedência</span></div>
+      <div><strong>Sinal de {data.regras.sinalPercent}%</strong><span>para reservar a data</span></div>
+      <div><strong>Entrega ou retirada</strong><span>Uber Entregas ou {data.contato.enderecoRetirada}</span></div>
+      <div><strong>Todos os dias</strong><span>{data.hoursText}</span></div>
+    </section>
 
     <section className="conf-builder" id="montar" aria-labelledby="conf-montar-title">
-      <h2 className="conf-section-title" id="conf-montar-title">Monte seu kit</h2>
+      <p className="conf-eyebrow">Do seu jeito</p><h2 className="conf-section-title" id="conf-montar-title">Monte seu kit</h2><p className="conf-section-intro">Tipo de kit, tamanho da festa, massa, recheio e adicionais. O total e o sinal de {data.regras.sinalPercent}% atualizam na hora.</p>
       <div className="conf-builder-grid">
       {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={quote.kit.name}/><span>{quote.kit.name}</span></div>}
       <div className="conf-builder-controls">
@@ -341,32 +370,23 @@ export function PublicCatalog(){
     </section>
 
     <section className="conf-catalog" id="catalogo" aria-labelledby="conf-catalogo-title">
-      <h2 className="conf-section-title" id="conf-catalogo-title">Catálogo</h2>
+      <p className="conf-eyebrow">Catálogo</p><h2 className="conf-section-title" id="conf-catalogo-title">Kits, decoração e preços fechados</h2>
       <p className="conf-section-intro">Kits Festa, kits completos com decoração Mini Festa na Mesa e decoração avulsa, com os valores do cadastro.</p>
       <div className="conf-group" role="group" aria-label="Filtrar catálogo">
-        {[['kits','Kits Festa'],['completos','Com decoração'],['decoracao','Decoração avulsa']].map(([id,label])=>
+        {[['tudo','Tudo'],['kits','Kits Festa'],['completos','Com decoração'],['decoracao','Decoração avulsa']].map(([id,label])=>
           <button key={id} type="button" aria-pressed={filter===id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}
       </div>
       <div className="conf-grid">
-        {filter==='kits'&&kits.map(k=><article key={k.id} className="conf-card">
-          {k.photo&&<img src={k.photo} alt={k.name}/>}
-          <h3>{k.name}</h3><p>{k.description}</p><strong>{brl(k.price)}</strong>
-          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${k.name} (${brl(k.price)}). Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
-        </article>)}
-        {filter==='completos'&&kits.filter(k=>k.completePrice!=null).map(k=><article key={k.id} className="conf-card">
-          {k.photo&&<img src={k.photo} alt={k.name}/>}
-          <h3>{k.name} com decoração</h3><p>{k.completeDescription||k.description}</p><strong>{brl(k.completePrice)}</strong>
-          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${k.name} com decoração (${brl(k.completePrice)}). Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
-        </article>)}
-        {filter==='decoracao'&&data.decoracaoAvulsa.map(item=><article key={item.id} className="conf-card">
+        {visibleItems.map(item=><article key={item.id} className="conf-card">
+          {item.photo?<img src={item.photo} alt={item.name}/>:<div className="conf-card-art" aria-hidden="true"><span>{item.kind==='decoracao'?'Mini Festa na Mesa':'Denise Fonseca'}</span></div>}
           <h3>{item.name}</h3><p>{item.description}</p><strong>{item.price!=null?brl(item.price):'Consultar'}</strong>
-          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero a ${item.name}${item.price!=null?` (${brl(item.price)})`:''}. Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar ${item.name}${item.price!=null?` (${brl(item.price)})`:''}. Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
         </article>)}
       </div>
     </section>
 
-    <section className="conf-options" id="opcoes" aria-labelledby="conf-opcoes-title">
-      <h2 className="conf-section-title" id="conf-opcoes-title">Massas, recheios e adicionais</h2>
+    <section className="conf-options" id="sabores" aria-labelledby="conf-opcoes-title">
+      <p className="conf-eyebrow">Sabores</p><h2 className="conf-section-title" id="conf-opcoes-title">Massas, recheios e adicionais</h2>
       <div className="conf-options-grid">
         <article className="conf-option-card">
           <h3>Massas</h3>
@@ -390,7 +410,7 @@ export function PublicCatalog(){
     </section>
 
     <section className="conf-how" id="como-encomendar" aria-labelledby="conf-como-title">
-      <h2 className="conf-section-title" id="conf-como-title">Como encomendar</h2>
+      <p className="conf-eyebrow">Passo a passo</p><h2 className="conf-section-title" id="conf-como-title">Como encomendar</h2>
       <ol className="conf-steps">
         <li><b>Escolha o kit</b><span>Monte o kit nesta página ou chame no WhatsApp com o tamanho da festa.</span></li>
         <li><b>Reserve a data</b><span>Antecedência mínima de {data.regras.antecedenciaDias} dias, conforme a agenda. São até {data.regras.capacidadeDia} encomendas por dia.</span></li>
@@ -405,7 +425,7 @@ export function PublicCatalog(){
     </section>
 
     <section className="conf-faq" id="faq" aria-labelledby="conf-faq-title">
-      <h2 className="conf-section-title" id="conf-faq-title">Perguntas frequentes</h2>
+      <p className="conf-eyebrow">Perguntas frequentes</p><h2 className="conf-section-title" id="conf-faq-title">Antes de encomendar</h2>
       <div className="conf-faq-list">
         <details>
           <summary>Com quanta antecedência preciso encomendar?</summary>
@@ -438,6 +458,11 @@ export function PublicCatalog(){
       </div>
     </section>
 
+    <section className="conf-banner">
+      <div><h2>Bora garantir a data da festa?</h2><p>Antecedência mínima de {data.regras.antecedenciaDias} dias e até {data.regras.capacidadeDia} encomendas por dia. Chame no WhatsApp e reserve com o sinal de {data.regras.sinalPercent}%.</p></div>
+      <a className="conf-cta big" href={orderLink} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+    </section>
+
     {data.fotoDenise&&<figure ref={deniseRef} className={`conf-denise${deniseVisible?' is-visible':''}`}>
       <span className="conf-denise-photo"><img src={data.fotoDenise} alt="Denise" width="220" height="336" loading="lazy"/></span>
       <figcaption>Denise</figcaption>
@@ -454,9 +479,9 @@ export function PublicCatalog(){
           <a href="#destaques">Kits em destaque</a>
           <a href="#montar">Monte seu kit</a>
           <a href="#catalogo">Catálogo</a>
-          <a href="#opcoes">Massas, recheios e adicionais</a>
+          <a href="#sabores">Sabores</a>
           <a href="#como-encomendar">Como encomendar</a>
-          <a href="#faq">Perguntas frequentes</a>
+          <a href="#faq">Antes de encomendar</a>
         </nav>
         <div className="conf-footer-info">
           <h3>Atendimento e retirada</h3>
@@ -469,7 +494,7 @@ export function PublicCatalog(){
           {instagramHandle&&<p><a href={`https://www.instagram.com/${instagramHandle}/`} target="_blank" rel="noreferrer">Instagram @{instagramHandle}</a></p>}
         </div>
       </div>
-      <small className="conf-footer-tech">tecnologia KodeX</small>
+      <small className="conf-footer-tech">Tecnologia KodeX</small>
     </footer>
     <a className="conf-float" href={orderLink} target="_blank" rel="noreferrer" aria-label="Pedir pelo WhatsApp">WhatsApp</a>
   </main>;

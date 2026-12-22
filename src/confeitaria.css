@@ -459,3 +459,119 @@ fieldset.conf-group legend,.conf-group-label{
   .conf-public>figure.conf-denise{opacity:1;transform:none;transition:none}
   .conf-public>figure.conf-denise img{animation:none}
 }
+
+/* ---------- Página pública: design validado pela cliente em 21/12/2026 ----------
+   Porte fiel da prévia aprovada, lendo o cadastro único atualizado. */
+.conf-public{--conf-primary:#c2437a;--conf-primary-strong:#9c2f5f;--conf-ink:#4a2c2a;
+  --conf-bg:#fff9f4;--conf-soft:#fdf0f5;--conf-green:#1faa55;--conf-line:#f3d9e4;
+  --conf-shadow:0 18px 44px rgba(194,67,122,.14);
+  font-family:"Nunito",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  background:var(--conf-bg);color:var(--conf-ink);padding:0 20px 28px}
+.conf-public>header,.conf-public>section,.conf-public>footer{max-width:1140px}
+.conf-public h1,.conf-public h2,.conf-public h3,.conf-header-text strong,.conf-footer-brand strong{
+  font-family:"Playfair Display",Georgia,"Times New Roman",serif;color:var(--conf-ink)}
+.conf-header{padding:14px 0;background:color-mix(in srgb,#fff9f4 88%,transparent);
+  border-bottom:1px solid rgba(243,217,228,.8)}
+.conf-header-text strong{font-size:1.28rem}
+.conf-header-text small{color:var(--conf-primary)}
+.conf-nav{display:flex;gap:22px;margin-left:auto;align-items:center}
+.conf-nav a{color:var(--conf-ink);font-weight:800;text-decoration:none;font-size:.98rem}
+.conf-nav a:hover{color:var(--conf-primary-strong);text-decoration:underline}
+.conf-header .conf-cta{margin-left:8px}
+.conf-cta{background:var(--conf-green)}
+.conf-hero{display:grid;grid-template-columns:minmax(0,1.02fr) minmax(0,.98fr);
+  gap:clamp(28px,5vw,64px);align-items:center;padding:clamp(34px,6vw,72px) 0 44px}
+.conf-badge{display:inline-block;margin:0 0 18px;padding:8px 14px;border-radius:999px;
+  background:var(--conf-soft);border:1px solid var(--conf-line);color:var(--conf-primary-strong);
+  font-weight:900;font-size:.92rem}
+.conf-hero h1{font-size:clamp(2.6rem,5.2vw,4.4rem);line-height:1.04;margin:0 0 20px;font-weight:800}
+.conf-hero h1 em{color:var(--conf-primary);font-style:italic}
+.conf-hero-text{font-size:1.14rem;line-height:1.65;color:#6e4a44;margin:0 0 26px;max-width:560px}
+.conf-hero-actions{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:22px}
+.conf-hero-primary{display:inline-block;margin:0;padding:15px 24px}
+.conf-button-secondary{display:inline-block;padding:14px 22px;border-radius:999px;background:#fff;
+  border:1.5px solid var(--conf-line);color:var(--conf-primary-strong);font-weight:900;text-decoration:none}
+.conf-rules{color:var(--conf-primary-strong);line-height:1.55}
+.conf-visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.conf-featured{margin:0;min-width:0}
+.conf-carousel{margin:0;border-radius:26px;box-shadow:var(--conf-shadow);background:#fff}
+.conf-slide img{width:100%;height:auto;aspect-ratio:1/1;object-fit:contain;background:var(--conf-soft)}
+.conf-slide-card{left:18px;right:18px;bottom:24px;max-width:none;border-radius:20px;padding:16px 18px}
+.conf-slide-card h2{font-size:1.45rem}
+.conf-slide-card strong{color:var(--conf-primary-strong)}
+.conf-progress span{background:var(--conf-primary)}
+.conf-dots{top:16px;right:16px}
+.conf-dots button.active{background:var(--conf-primary)}
+.conf-arrow{color:var(--conf-primary-strong)}
+.conf-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  background:linear-gradient(135deg,var(--conf-primary) 0%,var(--conf-primary-strong) 100%);
+  color:#fff;border-radius:26px;padding:26px 10px;margin:6px auto 54px;box-shadow:var(--conf-shadow)}
+.conf-strip>div{padding:4px 22px;border-left:1px solid rgba(255,255,255,.35);display:grid;gap:5px;align-content:start}
+.conf-strip>div:first-child{border-left:0}
+.conf-strip strong{font-family:"Playfair Display",Georgia,serif;font-size:1.35rem;line-height:1.15}
+.conf-strip span{line-height:1.45;opacity:.94}
+.conf-eyebrow{margin:0 0 8px;color:var(--conf-primary);font-weight:900;letter-spacing:.14em;
+  text-transform:uppercase;font-size:.82rem}
+.conf-public .conf-section-title{color:var(--conf-ink);font-weight:800}
+.conf-builder,.conf-catalog,.conf-options,.conf-how,.conf-faq{margin:54px auto}
+.conf-builder{background:#fff;border:1px solid var(--conf-line);border-radius:26px;
+  padding:clamp(22px,4vw,40px);box-shadow:var(--conf-shadow)}
+.conf-builder-photo{border-radius:22px}
+.conf-builder-photo span{color:var(--conf-primary-strong)}
+.conf-group button{border-color:var(--conf-line);font-family:inherit}
+.conf-group button.active{background:var(--conf-primary);border-color:var(--conf-primary)}
+fieldset.conf-group legend,.conf-group-label{color:var(--conf-primary-strong)}
+.conf-field select{border-color:var(--conf-line);font-family:inherit}
+.conf-total{border-color:var(--conf-line);border-radius:20px;background:var(--conf-bg)}
+.conf-total-main{color:var(--conf-primary-strong)}
+.conf-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.conf-card{border-color:var(--conf-line);border-radius:22px;padding:16px;box-shadow:0 10px 28px rgba(194,67,122,.08)}
+.conf-card img{border-radius:16px}
+.conf-card-art{aspect-ratio:6/5;border-radius:16px;display:grid;place-items:center;text-align:center;padding:20px;
+  background:linear-gradient(145deg,#fdf0f5 0%,#f7cad9 55%,#e07aa5 100%);color:#fff}
+.conf-card-art span{font-family:"Playfair Display",Georgia,serif;font-size:1.5rem;font-weight:800;line-height:1.2;
+  text-shadow:0 2px 14px rgba(156,47,95,.35)}
+.conf-card h3{font-size:1.22rem}
+.conf-card strong{color:var(--conf-primary-strong)}
+.conf-option-card,.conf-steps li,.conf-faq details{border-color:var(--conf-line);border-radius:22px;
+  box-shadow:0 10px 28px rgba(194,67,122,.07)}
+.conf-option-card h3,.conf-option-card li b{color:var(--conf-primary-strong)}
+.conf-steps li::before{background:var(--conf-primary)}
+.conf-faq summary{font-family:"Playfair Display",Georgia,serif;font-size:1.12rem}
+.conf-banner{display:flex;align-items:center;justify-content:space-between;gap:28px;
+  background:linear-gradient(135deg,var(--conf-primary) 0%,var(--conf-primary-strong) 100%);
+  color:#fff;border-radius:26px;padding:clamp(26px,4vw,42px);margin:54px auto;box-shadow:var(--conf-shadow)}
+.conf-banner h2{color:#fff;font-size:clamp(1.8rem,3.4vw,2.6rem);margin:0 0 10px}
+.conf-banner p{margin:0;line-height:1.6;max-width:680px}
+.conf-banner .conf-cta{flex:none;margin:0;padding:16px 24px}
+.conf-public>footer.conf-footer{max-width:1140px;border-top-color:var(--conf-line)}
+.conf-footer h3{color:var(--conf-primary-strong)}
+@media (min-width:900px){
+  .conf-builder-grid{grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr)}
+  .conf-builder-photo{top:104px}
+}
+@media (max-width:1020px){
+  .conf-nav{display:none}
+  .conf-header .conf-cta{margin-left:auto}
+}
+@media (max-width:899px){
+  .conf-hero{grid-template-columns:1fr;padding-top:34px}
+  .conf-strip{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 0}
+  .conf-strip>div:nth-child(3){border-left:0}
+  .conf-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .conf-banner{align-items:flex-start;flex-direction:column}
+}
+@media (max-width:560px){
+  .conf-public{padding:0 14px 24px}
+  .conf-hero h1{font-size:2.45rem}
+  .conf-hero-actions{align-items:stretch}
+  .conf-hero-primary,.conf-button-secondary{text-align:center;flex:1 1 100%}
+  .conf-slide-card{left:12px;right:12px;bottom:18px}
+  .conf-strip{grid-template-columns:1fr;padding:22px 6px}
+  .conf-strip>div{border-left:0;border-top:1px solid rgba(255,255,255,.35);padding:16px 20px}
+  .conf-strip>div:first-child{border-top:0}
+  .conf-grid{grid-template-columns:1fr}
+  .conf-builder{padding:20px 16px;border-radius:22px}
+  .conf-banner{border-radius:22px}
+  .conf-banner .conf-cta{width:100%;text-align:center}
+}
