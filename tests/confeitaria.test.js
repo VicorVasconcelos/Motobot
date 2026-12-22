@@ -623,3 +623,66 @@ test('simulador desktop: identidade sem quebra, ações agrupadas e sem resíduo
   // Mobile stays intact: identity floor and actions below it, full width.
   assert.match(css,/@media\(max-width:767px\)\{[\s\S]*?\.chat-identity\{flex:1 1 150px;min-width:150px\}[\s\S]*?\.chat-actions\{flex:1 1 100%/);
 });
+
+test('IA da confeitaria: só pergunta natural fora do fluxo consome API, igual à drogaria',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  f.store.saveSettings({aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-de-teste'});
+  let calls=0;const seen=[];
+  const ai={complete:async messages=>{calls++;seen.push(messages);return 'Trabalhamos com kits de festa montados do seu jeito. Para quantas pessoas é a festa?';}};
+  const bot=createConfeitariaConversation(f.store,createCore(f.store),ai);
+  // Pergunta natural fora do fluxo: chama a IA, marca ia · modelo, contexto fechado sem chave/Pix.
+  const c1=conversation(f.store);
+  const natural=await bot.respond(c1,'Vocês fazem festa temática para criança? Como funciona o trabalho de vocês?');
+  assert.equal(calls,1,'pergunta natural chama a IA');
+  assert.equal(natural.engine,'ia · claude-haiku-5-5');
+  assert.match(natural.text,/Eu sou a Lara/,'primeira fala continua apresentando');
+  const system=seen[0][0].content;
+  assert.match(system,/Kit Festa 20 pessoas/,'contexto fechado do cadastro');
+  assert.doesNotMatch(system,/chave-de-teste/,'chave nunca vai no contexto');
+  assert.doesNotMatch(system,new RegExp(DENISE_CONFIG.regras.pixKey),'chave Pix fora do contexto da IA');
+  // Fluxo, preço e handoff não chamam a IA.
+  const c2=conversation(f.store);
+  assert.equal((await bot.respond(c2,'Quanto custa o Kit Completo para 20 pessoas?')).engine,'confeitaria');
+  assert.equal((await bot.respond(c2,'sim')).engine,'confeitaria');
+  assert.equal((await bot.respond(c2,'tema Carros')).engine,'confeitaria');
+  const c3=conversation(f.store);
+  assert.equal((await bot.respond(c3,'você faz um desconto?')).engine,'confeitaria');
+  const c4=conversation(f.store);
+  assert.equal((await bot.respond(c4,'ATENDENTE')).engine,'confeitaria');
+  const c5=conversation(f.store);
+  assert.equal((await bot.respond(c5,'Oi')).engine,'confeitaria','apresentação não consome API');
+  assert.equal(calls,1,'fluxo/preço/handoff/apresentação não chamam a IA');
+});
+
+test('IA da confeitaria: preço inventado é barrado, falha e sem chave caem no determinístico',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  f.store.saveSettings({aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-de-teste'});
+  // Preço inventado nas duas tentativas: retry corretivo e fallback determinístico.
+  let calls=0;
+  const inventing={complete:async()=>{calls++;return 'Temos um kit especial por R$ 999,00 para você!';}};
+  const bot1=createConfeitariaConversation(f.store,createCore(f.store),inventing);
+  const rejected=await bot1.respond(conversation(f.store),'Me conta como vocês trabalham com festas infantis?');
+  assert.equal(calls,2,'rejeição tenta uma correção');
+  assert.equal(rejected.engine,'confeitaria','preço inventado não chega ao cliente');
+  assert.doesNotMatch(rejected.text,/999/);
+  // Correção válida no retry é aceita com marca de IA.
+  let n=0;
+  const correcting={complete:async()=>++n===1?'Sai por R$ 999,00!':'O Kit Festa 10 pessoas sai R$ 150,00. Para quantas pessoas é a festa?'};
+  const bot2=createConfeitariaConversation(f.store,createCore(f.store),correcting);
+  const fixed=await bot2.respond(conversation(f.store),'Me conta como vocês trabalham com festas infantis?');
+  assert.equal(fixed.engine,'ia · claude-haiku-5-5');
+  assert.match(fixed.text,/R\$ 150,00/);
+  // Falha do provedor: fallback determinístico, sem erro técnico.
+  const failing={complete:async()=>{throw Object.assign(new Error('boom'),{status:500});}};
+  const bot3=createConfeitariaConversation(f.store,createCore(f.store),failing);
+  const fallback=await bot3.respond(conversation(f.store),'Me conta como vocês trabalham com festas infantis?');
+  assert.equal(fallback.engine,'confeitaria');
+  assert.match(fallback.text,/Para quantas pessoas/);
+  // Sem chave ou IA desligada: comportamento atual intacto, IA nem é chamada.
+  f.store.saveSettings({aiEnabled:false});
+  let offCalls=0;
+  const bot4=createConfeitariaConversation(f.store,createCore(f.store),{complete:async()=>{offCalls++;return 'oi';}});
+  const off=await bot4.respond(conversation(f.store),'Me conta como vocês trabalham com festas infantis?');
+  assert.equal(offCalls,0,'IA desligada não chama');
+  assert.equal(off.engine,'confeitaria');
+});
