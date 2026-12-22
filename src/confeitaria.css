@@ -1,6 +1,6 @@
 /* Confeitaria: painel de edição e página pública no tema rosa/creme/marrom. */
 .conf-edit-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
-.conf-edit{border:1px solid var(--border,#e5d5dc);border-radius:14px;padding:14px;display:grid;gap:10px}
+.conf-edit{border:1px solid var(--line-surface,#e5d5dc);background:var(--bg-surface,transparent);border-radius:14px;padding:14px;display:grid;gap:10px}
 .conf-edit legend{font-weight:700;padding:0 6px}
 
 .conf-public{--conf-primary:#a4133c;--conf-ink:#4a2c2a;--conf-bg:#fff9f4;--conf-soft:#fdf0f5;--conf-green:#1faa55;
@@ -107,3 +107,263 @@
 @media (max-width:560px){
   .conf-public{padding:0 12px 28px}
 }
+
+
+/* ---------- Painel do tenant confeitaria: rosa suave / creme / marrom ----------
+   Escopo fechado no segmento: oficina e drogaria não mudam. Os tokens do
+   tema global (--lime verde-limão, --navy azul-marinho, fundos cinza) são
+   remapeados aqui dentro, nos dois temas, para a marca aparecer no sistema
+   inteiro sem vazar cor de outro segmento. */
+.operations-app[data-segment="confeitaria"],.auth[data-segment="confeitaria"],.loading[data-segment="confeitaria"]{
+  --conf-rose:#b83a68;--conf-rose-strong:#a12f5a;--conf-rose-soft:#f7cad9;--conf-cream:#fff6ee;
+  --conf-brown:#4a2c2a;--conf-brown-deep:#2e1d1b;
+  --tenant-primary:var(--conf-rose)!important;--tenant-accent:var(--conf-rose-soft)!important;
+  --tenant-focus:#ffb9d2!important;
+  --bg-base:#241817;--bg-chrome:#2e1d1b;--line-chrome:#543832;--bg-surface:#33221f;
+  --line-surface:#543832;--bg-input:#241817;--line-input:#6b463e;--line-control:#c99a8d;
+  --focus-ring:#ffb9d2;--bg-hover:#422b27;
+  --lime:#f2a7c3;--lime-hover:#ffb9d2;--on-lime:#3a1d24;--lime-glow:0 0 14px rgba(184,58,104,.35);
+  --navy-1:#2e1d1b;--navy-2:#4a2c2a;--navy-3:#5a3630;--navy:#2e1d1b;
+  --text:#fff3e8;--text-2:#e8cfc4;--info:#f2a7c3;--hold-bg:#3a2a22;
+  --ink:var(--text);--muted:var(--text-2);--line:var(--line-surface);--accent:var(--lime);
+  --accent-hover:var(--lime-hover);--selected:var(--bg-hover);--paper:var(--bg-surface);--success:var(--lime);
+  background:var(--bg-base);color:var(--text);color-scheme:dark;
+}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"],
+:root[data-theme="light"] .auth[data-segment="confeitaria"],
+:root[data-theme="light"] .loading[data-segment="confeitaria"]{
+  --conf-rose:#b03060;--conf-rose-strong:#962653;
+  --tenant-primary:var(--conf-rose)!important;--tenant-focus:#8e244d!important;
+  --bg-base:#fff6ee;--bg-chrome:#fffdf9;--line-chrome:#ead9ce;--bg-surface:#fffdf9;
+  --line-surface:#ead9ce;--bg-input:#ffffff;--line-input:#dcc3b4;--line-control:#9a6a5e;
+  --focus-ring:#8e244d;--bg-hover:#fbe9ef;
+  --lime:#b03060;--lime-hover:#962653;--on-lime:#ffffff;--lime-glow:0 0 0 rgba(0,0,0,0);
+  --navy-1:#4a2c2a;--navy-2:#5a3630;--navy-3:#6b463e;--navy:#4a2c2a;
+  --text:#4a2c2a;--text-2:#6e4a44;--info:#8e244d;--hold-bg:#fdf0e2;
+  color-scheme:light;
+}
+.operations-app[data-segment="confeitaria"] ::selection{background:rgba(184,58,104,.4);color:#fff}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] ::selection{background:rgba(247,202,217,.8);color:#4a2c2a}
+.operations-app[data-segment="confeitaria"] a,.auth[data-segment="confeitaria"] a{color:var(--tenant-focus)}
+.operations-app[data-segment="confeitaria"] input[type=checkbox],
+.operations-app[data-segment="confeitaria"] input[type=radio],
+.auth[data-segment="confeitaria"] input[type=checkbox]{accent-color:var(--conf-rose)}
+.operations-app[data-segment="confeitaria"] input::placeholder,
+.operations-app[data-segment="confeitaria"] textarea::placeholder{color:#d8b8ac}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] input::placeholder,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] textarea::placeholder{color:#7a5751}
+
+/* Sidebar: marrom no escuro, creme/rosa pálido no claro; nunca magenta chapado. */
+.operations-app[data-segment="confeitaria"] .sidebar{
+  background:linear-gradient(180deg,#38231f 0%,var(--conf-brown-deep) 100%);
+  border-right:1px solid var(--line-chrome);color:#fff3e8}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar{
+  background:linear-gradient(180deg,#fffdf9 0%,#fdf0f5 100%);color:var(--conf-brown)}
+.operations-app[data-segment="confeitaria"] .sidebar nav button:not(.active),
+.operations-app[data-segment="confeitaria"] .sidebar .shortcut:not(.active),
+.operations-app[data-segment="confeitaria"] .sidebar .logout-row,
+.operations-app[data-segment="confeitaria"] .sidebar .master-entry,
+.operations-app[data-segment="confeitaria"] .sidebar .workspace-label,
+.operations-app[data-segment="confeitaria"] .sidebar .mobile-close{color:#f3ddd2;background:transparent;box-shadow:none}
+.operations-app[data-segment="confeitaria"] .sidebar .group-toggle{color:#e8cfc4;background:transparent;box-shadow:none}
+.operations-app[data-segment="confeitaria"] .sidebar .group-toggle.has-active{color:#ffb9d2}
+.operations-app[data-segment="confeitaria"] .sidebar nav button:not(.active):hover,
+.operations-app[data-segment="confeitaria"] .sidebar .shortcut:not(.active):hover,
+.operations-app[data-segment="confeitaria"] .sidebar .logout-row:hover{background:rgba(247,202,217,.14);color:#fff}
+.operations-app[data-segment="confeitaria"] .sidebar nav button.active,
+.operations-app[data-segment="confeitaria"] .sidebar .shortcut.active{
+  background:var(--conf-rose);border-color:var(--conf-rose);color:#fff;box-shadow:0 6px 18px rgba(184,58,104,.35)}
+.operations-app[data-segment="confeitaria"] .sidebar nav button.active:hover,
+.operations-app[data-segment="confeitaria"] .sidebar .shortcut.active:hover{background:var(--conf-rose-strong);color:#fff}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar nav button:not(.active),
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .shortcut:not(.active),
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .logout-row,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .master-entry,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .workspace-label,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .mobile-close{color:#5a3630}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .group-toggle{color:#7a5751}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .group-toggle.has-active{color:#8e244d}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar nav button:not(.active):hover,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .shortcut:not(.active):hover,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .logout-row:hover{background:#fbe9ef;color:#4a2c2a}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar nav button.active,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .shortcut.active{
+  background:var(--conf-rose);border-color:var(--conf-rose);color:#fff;box-shadow:none}
+.operations-app[data-segment="confeitaria"] .sidebar .workspace-label,
+.operations-app[data-segment="confeitaria"] .sidebar-bottom,
+.operations-app[data-segment="confeitaria"] .sidebar .master-entry{border-color:var(--line-chrome)}
+.operations-app[data-segment="confeitaria"] .status-dot,
+.operations-app[data-segment="confeitaria"] .status-dot.online{background:var(--conf-rose-soft);box-shadow:0 0 8px rgba(247,202,217,.55)}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .status-dot,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .status-dot.online{background:var(--conf-rose);box-shadow:none}
+.operations-app[data-segment="confeitaria"] .nav-count,
+.operations-app[data-segment="confeitaria"] .tab-count,
+.operations-app[data-segment="confeitaria"] .notify-count{background:var(--conf-rose);color:#fff;box-shadow:0 0 0 2px var(--bg-chrome)}
+
+/* Logo legível: placa creme arredondada, maior, sem bloco azul-marinho. */
+.operations-app[data-segment="confeitaria"] .sidebar-brand{padding:18px 16px 10px}
+.operations-app[data-segment="confeitaria"] .sidebar-brand .tenant-logo{
+  width:118px;height:118px;max-width:118px;max-height:118px;object-fit:cover;border-radius:50%;
+  background:#000;border:3px solid var(--conf-rose-soft);padding:0;box-sizing:border-box}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .sidebar .brand-wordmark{background:#000}
+.operations-app[data-segment="confeitaria"] .tenant-header-logo{
+  width:48px;height:48px;object-fit:cover;border-radius:50%;background:#000;
+  border:2px solid var(--conf-rose-soft);flex:none}
+
+/* Topbar sem sobreposição: ferramentas encolhem, título trunca, nada por cima do logo. */
+.operations-app[data-segment="confeitaria"] .topbar{
+  background:var(--bg-chrome);border-bottom:3px solid var(--conf-rose-soft);
+  display:flex;align-items:center;gap:12px;min-width:0}
+.operations-app[data-segment="confeitaria"] .breadcrumb{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.operations-app[data-segment="confeitaria"] .breadcrumb b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.operations-app[data-segment="confeitaria"] .top-tools{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+.operations-app[data-segment="confeitaria"] .scope{background:var(--bg-input);border:1px solid var(--line-control);color:var(--text-2)}
+.operations-app[data-segment="confeitaria"] .scope select{color:var(--text);max-width:150px}
+.operations-app[data-segment="confeitaria"] .avatar,
+.operations-app[data-segment="confeitaria"] .avatar.round{
+  background:linear-gradient(135deg,var(--conf-rose) 0%,var(--conf-brown) 100%);
+  border:1px solid var(--conf-rose-soft);color:#fff}
+@media(max-width:900px){
+  .operations-app[data-segment="confeitaria"] .tenant-header-logo{display:block;width:44px;height:44px}
+  .operations-app[data-segment="confeitaria"] .sidebar-brand .tenant-logo{width:104px;height:104px;max-width:104px;max-height:104px}
+  .operations-app[data-segment="confeitaria"] .today-label{display:none}
+  .operations-app[data-segment="confeitaria"] .top-user>div{display:none}
+  .operations-app[data-segment="confeitaria"] .top-user{padding-left:0;border-left:0}
+  .operations-app[data-segment="confeitaria"] .scope select{max-width:104px}
+}
+@media(max-width:560px){
+  .operations-app[data-segment="confeitaria"] .topbar{padding-left:12px;padding-right:12px;gap:8px}
+  .operations-app[data-segment="confeitaria"] .scope{display:none}
+}
+
+/* Faixa de base e avisos na marca, sem verde-limão. */
+.operations-app[data-segment="confeitaria"] .scope-note,
+.operations-app[data-segment="confeitaria"] .scope-demo,
+.operations-app[data-segment="confeitaria"] .scope-all{
+  background:#3a2622;border-color:var(--line-chrome);color:#f3ddd2}
+.operations-app[data-segment="confeitaria"] .scope-note b{color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .scope-note,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .scope-demo,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .scope-all{
+  background:#fdf0f5;border-color:#f0d3de;color:#5a3630}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .scope-note b{color:#8e244d}
+.operations-app[data-segment="confeitaria"] .policy-line,
+.operations-app[data-segment="confeitaria"] .draft-banner{background:#3a2622;border-color:#6b463e;color:var(--text)}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .policy-line,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .draft-banner{background:#fdf0f5;border-color:#f0d3de}
+.operations-app[data-segment="confeitaria"] .success-note{background:rgba(184,58,104,.16);border-color:rgba(242,167,195,.45);color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .success-note{background:#fdf0f5;border-color:#e8b7c8;color:#8e244d}
+.operations-app[data-segment="confeitaria"] .status-pill{background:rgba(184,58,104,.16);border-color:rgba(242,167,195,.45);color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .status-pill{background:#fdf0f5;border-color:#e8b7c8;color:#8e244d}
+.operations-app[data-segment="confeitaria"] .chip.ok{color:#ffb9d2;border-color:rgba(242,167,195,.45);background:rgba(184,58,104,.14)}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .chip.ok{color:#8e244d;border-color:#e8b7c8;background:#fdf0f5}
+.operations-app[data-segment="confeitaria"] .attention-icon{background:rgba(184,58,104,.18);color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .attention-icon{background:#fdf0f5;color:#8e244d}
+
+/* Botões: primário rosa suave, secundário legível, desabilitado perceptível. */
+.operations-app[data-segment="confeitaria"] .button:not(.secondary):not(.outline),
+.auth[data-segment="confeitaria"] .auth-entry .button:not(.secondary):not(.outline){
+  background:var(--conf-rose);border-color:var(--conf-rose);color:#fff;box-shadow:0 6px 18px rgba(184,58,104,.3)}
+.operations-app[data-segment="confeitaria"] .button:not(.secondary):not(.outline):hover:not(:disabled),
+.auth[data-segment="confeitaria"] .auth-entry .button:not(.secondary):not(.outline):hover:not(:disabled){
+  background:var(--conf-rose-strong);border-color:var(--conf-rose-strong);color:#fff;box-shadow:0 6px 18px rgba(161,47,90,.35)}
+.operations-app[data-segment="confeitaria"] .button.secondary,
+.operations-app[data-segment="confeitaria"] .button.outline{
+  background:transparent;border-color:#f2a7c3;color:#ffb9d2;box-shadow:none}
+.operations-app[data-segment="confeitaria"] .button.secondary:hover:not(:disabled),
+.operations-app[data-segment="confeitaria"] .button.outline:hover:not(:disabled){
+  background:rgba(184,58,104,.18);border-color:#ffb9d2;color:#fff;box-shadow:none}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.secondary,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.outline{
+  background:#fffdf9;border-color:var(--conf-rose);color:#8e244d}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.secondary:hover:not(:disabled),
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.outline:hover:not(:disabled){
+  background:#fdf0f5;border-color:var(--conf-rose-strong);color:#8e244d}
+.operations-app[data-segment="confeitaria"] .button:disabled,
+.auth[data-segment="confeitaria"] .button:disabled{opacity:1;cursor:not-allowed}
+.operations-app[data-segment="confeitaria"] .button:not(.secondary):not(.outline):disabled{
+  background:#6b463e;border-color:#6b463e;color:#f3ddd2;box-shadow:none}
+.operations-app[data-segment="confeitaria"] .button.secondary:disabled,
+.operations-app[data-segment="confeitaria"] .button.outline:disabled{
+  background:#33221f;border-color:#8a655c;color:#e8cfc4}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button:not(.secondary):not(.outline):disabled{
+  background:#e8b7c8;border-color:#e8b7c8;color:#5a3630}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.secondary:disabled,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .button.outline:disabled{
+  background:#fdf0f5;border-color:#d9a7ba;color:#6e4a44}
+.operations-app[data-segment="confeitaria"] .text-button,
+.operations-app[data-segment="confeitaria"] .text-link{color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .text-button,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .text-link{color:#8e244d}
+
+/* Superfícies, abas, mensagens e catálogo. */
+.operations-app[data-segment="confeitaria"] .panel,
+.operations-app[data-segment="confeitaria"] .metrics,
+.operations-app[data-segment="confeitaria"] .opportunity-summary,
+.operations-app[data-segment="confeitaria"] .business-numbers{background:var(--bg-surface);border-color:var(--line-surface)}
+.operations-app[data-segment="confeitaria"] .business-numbers{border-top-color:var(--conf-rose)}
+.operations-app[data-segment="confeitaria"] .retail-stat{border-top-color:var(--conf-rose);background:var(--bg-surface)}
+.operations-app[data-segment="confeitaria"] .retail-stat-icon{background:var(--conf-rose-soft);color:var(--conf-brown)}
+.operations-app[data-segment="confeitaria"] .segmented>button.active{background:var(--conf-rose);color:#fff}
+.operations-app[data-segment="confeitaria"] .tabs>button.active:after,
+.operations-app[data-segment="confeitaria"] .settings-tabs>button.active:after,
+.operations-app[data-segment="confeitaria"] .settings-tabs>a.active:after{background:var(--conf-rose);box-shadow:none}
+.operations-app[data-segment="confeitaria"] .message.out{background:#4a2c2a;border-color:#6b463e;color:#fff3e8}
+.operations-app[data-segment="confeitaria"] .message.out .message-author{color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .message.out{
+  --bg-base:#2e1d1b;--bg-surface:#33221f;--bg-input:#241817;--text:#fff3e8;--text-2:#e8cfc4;--lime:#ffb9d2}
+.operations-app[data-segment="confeitaria"] .empty-art,
+.operations-app[data-segment="confeitaria"] .connection-placeholder{background:var(--bg-hover);border-color:var(--line-surface);color:#ffb9d2}
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .empty-art,
+:root[data-theme="light"] .operations-app[data-segment="confeitaria"] .connection-placeholder{color:#8e244d}
+.operations-app[data-segment="confeitaria"] .conf-edit{border-color:var(--line-surface);background:var(--bg-surface)}
+.operations-app[data-segment="confeitaria"] .conf-edit legend{color:var(--text)}
+.operations-app[data-segment="confeitaria"] .page-footer{color:var(--text-2);opacity:1}
+
+/* Login e carregamento na marca, nos dois temas. */
+.auth[data-segment="confeitaria"]{background:var(--bg-base)}
+.auth[data-segment="confeitaria"] .auth-story{
+  background:linear-gradient(160deg,#4a2c2a 0%,#5a3630 45%,#2e1d1b 100%);
+  border-top:8px solid var(--conf-rose-soft);color:#fff3e8}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-story{
+  --bg-base:#2e1d1b;--bg-chrome:#38231f;--bg-surface:#33221f;--bg-input:#241817;
+  --line-surface:#543832;--line-input:#6b463e;--line-control:#c99a8d;--bg-hover:#422b27;
+  --lime:#ffb9d2;--lime-hover:#f7cad9;--on-lime:#3a1d24;--text:#fff3e8;--text-2:#e8cfc4;
+  --ink:#fff3e8;--muted:#e8cfc4;--line:#543832;--accent:#ffb9d2;--accent-hover:#f7cad9;--selected:#422b27;
+  background:linear-gradient(160deg,#fdf0f5 0%,#fff6ee 55%,#f7cad9 100%);color:#4a2c2a}
+.auth[data-segment="confeitaria"] .auth-story .tenant-logo{
+  width:168px;height:168px;object-fit:cover;border-radius:50%;background:#000;
+  border:3px solid var(--conf-rose-soft)}
+.auth[data-segment="confeitaria"] .auth-intro h1,
+.auth[data-segment="confeitaria"] .auth-intro h1 em{color:#fff3e8}
+.auth[data-segment="confeitaria"] .auth-intro h1 em{color:#ffb9d2}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-intro h1{color:#4a2c2a}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-intro h1 em{color:#8e244d}
+.auth[data-segment="confeitaria"] .auth-intro>p,
+.auth[data-segment="confeitaria"] .auth-intro>.eyebrow{color:#e8cfc4}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-intro>p,
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-intro>.eyebrow{color:#6e4a44}
+.auth[data-segment="confeitaria"] .auth-entry{background:var(--bg-base)}
+.auth[data-segment="confeitaria"] .auth-card{
+  background:var(--bg-surface);border:1px solid var(--line-surface);border-radius:18px;
+  padding:28px;box-shadow:0 18px 44px rgba(46,29,27,.28)}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-card{box-shadow:0 18px 44px rgba(74,44,42,.14)}
+.auth[data-segment="confeitaria"] .auth-card h2{color:var(--text)}
+.auth[data-segment="confeitaria"] .auth-pill{background:rgba(184,58,104,.18);color:#ffb9d2}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-pill{background:#fdf0f5;color:#8e244d}
+.auth[data-segment="confeitaria"] .auth-card>p,
+.auth[data-segment="confeitaria"] .auth-help p,
+.auth[data-segment="confeitaria"] .auth-help svg{color:var(--text-2)}
+.auth[data-segment="confeitaria"] .auth-entry a,
+.auth[data-segment="confeitaria"] .auth-entry .text-button{color:#ffb9d2}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-entry a,
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-entry .text-button{color:#8e244d}
+.auth[data-segment="confeitaria"] .auth-done{background:rgba(184,58,104,.16);border-color:rgba(242,167,195,.45);color:var(--text)}
+:root[data-theme="light"] .auth[data-segment="confeitaria"] .auth-done{background:#fdf0f5;border-color:#e8b7c8}
+.loading[data-segment="confeitaria"]{background:var(--bg-base)}
+.loading[data-segment="confeitaria"] .loading-card{
+  background:var(--bg-surface);border:1px solid var(--line-surface);
+  border-top:6px solid var(--conf-rose);color:var(--text)}
+.loading[data-segment="confeitaria"] .loading-logo{
+  width:132px;height:132px;object-fit:cover;border-radius:50%;background:#000;
+  border:3px solid var(--conf-rose-soft);padding:0;box-sizing:border-box}

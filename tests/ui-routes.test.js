@@ -249,7 +249,7 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   for(const route of ["'/services'","'/resources'","'/resources/'+type.id"])assert.ok(catalog.includes(route),'ServiceCatalog.jsx perdeu '+route);
   assert.ok(!/DELETE/.test(catalog),'serviços e tipos de agendamento nunca são excluídos');
   assert.ok(read('Auth.jsx').includes('o gerente da oficina'),'o texto atual da oficina permanece disponível no ramo do segmento oficina');
-  assert.ok(read('Auth.jsx').includes('a equipe da ${tenant.name||"drogaria"}'),'o acesso da drogaria usa o contexto da empresa');
+  assert.ok(read('Auth.jsx').includes("a equipe da ${tenant.name||(confeitaria?'confeitaria':'drogaria')}"),'o acesso da drogaria/confeitaria usa o contexto da empresa');
   assert.ok(!read('Auth.jsx').includes('Crie seu administrador'));
 });
 

@@ -154,3 +154,31 @@ test('ensure não semeia dados da Denise em confeitaria genérica',t=>{
   assert.equal(ensureConfeitaria(store),null);
   assert.equal(store.settings().confeitaria,undefined);
 });
+
+test('painel confeitaria: temas da marca sem vazamento de oficina/drogaria',()=>{
+  const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
+  const shell=fs.readFileSync(new URL('../src/AppShell.jsx',import.meta.url),'utf8');
+  const auth=fs.readFileSync(new URL('../src/Auth.jsx',import.meta.url),'utf8');
+  const growth=fs.readFileSync(new URL('../src/Growth.jsx',import.meta.url),'utf8');
+  const components=fs.readFileSync(new URL('../src/components.jsx',import.meta.url),'utf8');
+  // Tokens rosa suave/creme/marrom nos dois temas, escopo fechado no segmento.
+  assert.match(css,/\.operations-app\[data-segment="confeitaria"\][^{]*\{[^}]*--bg-base:#241817/,'fundo escuro marrom');
+  assert.match(css,/:root\[data-theme="light"\] \.operations-app\[data-segment="confeitaria"\][^{]*\{[^}]*--bg-base:#fff6ee/,'fundo claro creme');
+  assert.match(css,/--lime:#f2a7c3/,'verde-limão remapeado para rosa no escuro');
+  assert.match(css,/--lime:#b03060/,'verde-limão remapeado para rosa no claro');
+  assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.sidebar\{[^}]*var\(--conf-brown-deep\)/,'sidebar escura marrom');
+  assert.match(css,/:root\[data-theme="light"\] \.operations-app\[data-segment="confeitaria"\] \.sidebar\{[^}]*#fdf0f5/,'sidebar clara creme/rosa');
+  assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.avatar[^{]*\{[^}]*var\(--conf-rose\)/,'avatar sem azul-marinho');
+  assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.nav-count,[^{]*\.notify-count\{background:var\(--conf-rose\)/,'badges rosa');
+  assert.match(css,/input\[type=checkbox\][^{]*\{accent-color:var\(--conf-rose\)\}/,'checkbox rosa');
+  assert.match(css,/\.button:not\(\.secondary\):not\(\.outline\):disabled\{[^}]*#6b463e/,'desabilitado legível no escuro');
+  assert.match(css,/\.operations-app\[data-segment="confeitaria"\] \.scope\{display:none\}/,'seletor não sobrepõe logo no celular');
+  assert.match(shell,/!\['drogaria','confeitaria'\]\.includes\(profile\?\.segment\)&&<div className=\{'scope-note/,'faixa de base fora da confeitaria');
+  // Textos do segmento, sem oficina/drogaria.
+  assert.match(auth,/data-segment=\{tenant\.profile\?\.segment/,'login sabe o segmento');
+  assert.match(auth,/Encomendas\.<br\/>Kits\./,'login fala de confeitaria');
+  assert.match(auth,/clientes da sua confeitaria/,'login sem drogaria para a Denise');
+  assert.match(growth,/Ex\.: Kit festa do mês/,'placeholder de campanha da confeitaria');
+  assert.match(growth,/Campanhas da confeitaria/,'título de campanhas da confeitaria');
+  assert.doesNotMatch(components,/sua oficina receber/,'estado vazio sem oficina');
+});

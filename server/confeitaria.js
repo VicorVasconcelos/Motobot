@@ -124,7 +124,7 @@ export const DENISE_CONFIG=Object.freeze({
 export const DENISE_BRAND=Object.freeze({
   name:'Denise Fonseca',tagline:'Confeitaria Personalizada',
   logo:{src:'/brand/denise-fonseca/logo-denise-fonseca-quadrada.svg',alt:'Logo da Denise Fonseca Confeitaria Personalizada',width:512,height:512},
-  colors:{primary:'#A4133C',onPrimary:'#FFFFFF',accent:'#F7CAD9',accentOn:'#4A2C2A',ink:'#4A2C2A',bg:'#FFF9F4',link:'#A4133C',focus:'#7A0C2E'}
+  colors:{primary:'#B03060',onPrimary:'#FFFFFF',accent:'#F7CAD9',accentOn:'#4A2C2A',ink:'#4A2C2A',bg:'#FFF6EE',link:'#8E244D',focus:'#8E244D'}
 });
 
 // Horários de atendimento informados pela Denise: seg-sex 10h-18h, sáb 8h-14h, dom 8h-12h.
