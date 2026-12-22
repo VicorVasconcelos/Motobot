@@ -7,9 +7,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
-import {createCore} from '../server/core.js';
-import {createStore} from '../server/db.js';
-import {createPrivacy} from '../server/privacy.js';
 import {registerLegalPages} from '../server/legal-pages.js';
 import {renderSignup} from '../server/signup.js';
 
@@ -109,28 +106,6 @@ const rule=(source,selector,property)=>{
   return value.trim();
 };
 const colorIn=value=>/#[0-9a-f]{3,6}\b|white/i.exec(value)?.[0];
-// ---------------------------------------------------------------- consent pages (fixed light palette written in the CSS)
-test('/consent: texto 4,5:1; botão secundário com borda e anel de foco 3:1',()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-a11y-consent-')),store=createStore(dir);
-  try{
-    const core=createCore(store),privacy=createPrivacy(store,{basePath:'/w/oficina',publicUrl:'https://motobot.example.test'}),customer=core.createCustomer({name:'Cliente',phone:'5511999999999'});
-    const token=new URL(privacy.invitation(customer.id)).pathname.split('/').at(-1);
-    for(const html of [privacy.renderConsent(token,store.settings()),privacy.renderTerms(token,store.settings()),privacy.unavailablePage(),privacy.resultPage('accepted',store.settings()),privacy.resultPage('declined',store.settings())]){
-      const style=/<style>([\s\S]*?)<\/style>/.exec(html)[1];
-      const card=colorIn(rule(style,'.card','background')),notice=colorIn(rule(style,'.notice','background')),page=colorIn(body(style,':root{').match(/background:\s*([^;]+)/)[1]);
-      check('texto (p, li) sobre o cartão e sobre o aviso',colorIn(rule(style,'p,li','color')),[card,notice],TEXT);
-      check('link',colorIn(rule(style,'a','color')),[card,notice],TEXT);
-      check('texto auxiliar (.muted)',colorIn(rule(style,'.muted','color')),[card],TEXT);
-      check('botão primário',colorIn(rule(style,'.primary','color')),[colorIn(rule(style,'.primary','background'))],TEXT);
-      check('botão secundário (texto)',colorIn(rule(style,'.secondary','color')),[colorIn(rule(style,'.secondary','background'))],TEXT);
-      const border=colorIn(rule(style,'.secondary','border'));
-      check('botão secundário (borda)',border,[card,colorIn(rule(style,'.secondary','background'))],PART);
-      check('anel de foco',colorIn(rule(style,'a:focus-visible,button:focus-visible','outline')),[card,notice,page],PART);
-    }
-    settle();
-  }finally{store.db.close();fs.rmSync(dir,{recursive:true,force:true});}
-});
-
 // ---------------------------------------------------------------- legal pages (variables, light and dark by the system preference)
 test('páginas legais: texto, texto auxiliar e links têm 4,5:1 no tema claro e no escuro',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-a11y-legal-'));

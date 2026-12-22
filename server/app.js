@@ -35,17 +35,11 @@ export function createApp(store,options={}){
   app.set('trust proxy',1);app.disable('x-powered-by');app.use(createSecurityHeaders());
   app.use(express.json({limit:'256kb'}));app.use(express.urlencoded({extended:false,limit:'4kb'}));app.use('/api',(_,res,next)=>{res.set('Cache-Control','no-store');next();});app.use('/api',auth.origin,auth.body);
   const limited=rateLimit({validate:{creationStack:false},windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos.'}});
-  const consentLimited=rateLimit({validate:{creationStack:false},windowMs:15*60*1000,limit:20,standardHeaders:'draft-8',legacyHeaders:false,message:'Muitas tentativas. Aguarde alguns minutos.'});
   // The AI endpoints spend the company's provider credit: they are limited per signed-in user, not only per address.
   const perUser=(limit,message)=>rateLimit({validate:{creationStack:false},windowMs:60*1000,limit,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'user:'+(req.user?.id||'anonymous'),message:{error:message}});
   const simulatorLimited=perUser(40,'Muitas mensagens de teste em pouco tempo. Aguarde um minuto.'),suggestLimited=perUser(10,'Muitas sugestões em pouco tempo. Aguarde um minuto.');
   const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
-  app.get('/consent/:token',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderConsent(req.params.token,store.settings()));});
-  app.get('/consent/:token/terms',consentLimited,(req,res)=>{const valid=privacy.pending(req.params.token);res.status(valid?200:410).set('Cache-Control','no-store').type('html').send(privacy.renderTerms(req.params.token,store.settings()));});
-  // These public forms use a one-time bearer token, not a session cookie.
-  app.post('/consent/:token/accept',consentLimited,(req,res,next)=>{try{privacy.accept(req.params.token,{channel:'web',ip:req.ip,ua:req.get('user-agent')});res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('accepted',store.settings()));}catch(e){next(e);}});
-  app.post('/consent/:token/decline',consentLimited,(req,res,next)=>{try{privacy.decline(req.params.token,{channel:'web',ip:req.ip,ua:req.get('user-agent')});res.set('Cache-Control','no-store').type('html').send(privacy.resultPage('declined',store.settings()));}catch(e){next(e);}});
   app.get('/api/health',(_,res)=>res.json({ok:true,service:'motobot'}));
   const mailer=options.mailer||createMailer();
   app.get('/api/session',(req,res)=>{const settings=store.publicSettings();res.json({user:auth.user(req),setupNeeded:!one('SELECT id FROM users LIMIT 1'),recovery:mailer.configured,signupUrl:options.signupUrl||null,contact:kodexContact(),tenant:{name:settings.name,profile:settings.profile,brand:settings.brand||null}});});
@@ -99,7 +93,7 @@ export function createApp(store,options={}){
   app.get('/api/whatsapp',front,wrap(()=>wa.status()));
   app.post('/api/whatsapp/start',front,wrap(async req=>{audit(req,'whatsapp_start');return wa.start();}));
   app.post('/api/whatsapp/restart',front,wrap(async req=>{await wa.stop();audit(req,'whatsapp_restart');return wa.start();}));
-  app.post('/api/whatsapp/disconnect',kodex,wrap(async req=>{await wa.stop(true);audit(req,'whatsapp_disconnect');return {ok:true};}));
+  app.post('/api/whatsapp/disconnect',front,wrap(async req=>{const status=await wa.stop(true);audit(req,'whatsapp_disconnect');return {ok:true,...status};}));
   app.post('/api/demo',front,wrap(req=>{if(confeitariaTenant()){let customer=one('SELECT * FROM customers WHERE phone=?','550000000099');if(!customer){customer={id:id(),name:'Cliente simulador',phone:'550000000099'};run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',customer.id,customer.name,customer.phone,'',now());}audit(req,'confeitaria_simulator_ready',customer.id);return {customer_id:customer.id};}if(retailTenant()){const customer=seedRetailSimulator(store);audit(req,'retail_simulator_ready',customer.id);return {customer_id:customer.id};}const value=core.prepareDemo();audit(req,'demo_loaded');return value;}));
   app.post('/api/customers',front,wrap(req=>core.createCustomer(req.body)));
   // Importação de contatos (CSV/vCard): gerente e KodeX; atendente não importa. Prévia não grava nada.

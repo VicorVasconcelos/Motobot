@@ -73,7 +73,7 @@ async function say(w,c,text){
 }
 
 async function connect(t,w,bot=w.bot){
-  const client=new FakeClient(),whatsapp=createWhatsApp(w.store,w.core,bot,{clientFactory:()=>client,privacy:w.privacy});
+  const client=new FakeClient(),whatsapp=createWhatsApp(w.store,w.core,bot,{clientFactory:()=>client,syncQuietMs:20,syncMaxMs:100});
   t.after(()=>whatsapp.stop());
   await whatsapp.start();
   return {client,whatsapp};
@@ -211,9 +211,9 @@ test('2. confirming an AI proposal: unexpected errors are hidden, business error
   assert.ok(customer.id);
 });
 
-// ---- 3. consent requested once, greeting only after the acceptance ------------------------------
+// ---- 3. no acceptance gate: the first message is already attended ------------------------------
 
-test('3. the same WhatsApp message delivered twice produces ONE consent request',async t=>{
+test('3. the same WhatsApp message delivered twice produces ONE reply',async t=>{
   const w=world(t);
   const calls=[];
   const {client}=await connect(t,w,fakeBot(async(id,text)=>{calls.push(text);return {text:'x 🏍️'};}));
@@ -223,37 +223,19 @@ test('3. the same WhatsApp message delivered twice produces ONE consent request'
   client.emit('message',message);
   await sleep(250);
 
-  const invitations=client.sent.filter(m=>/1 - ACEITAR/.test(m.content));
-  assert.equal(invitations.length,1);
   assert.equal(client.sent.length,1);
-  assert.equal(calls.length,0);
+  assert.deepEqual(calls,['Bom Dia']);
 });
 
-test('3. two events of the same customer in a burst (different ids) still produce ONE consent request',async t=>{
-  const w=world(t);
-  const {client}=await connect(t,w,fakeBot(async()=>({text:'x 🏍️'})));
-
-  client.emit('message',incoming('wamid-burst-1',{body:'Bom Dia'}));
-  client.emit('message',incoming('wamid-burst-2',{body:'Bom Dia'}));
-  await sleep(250);
-
-  assert.equal(client.sent.filter(m=>/1 - ACEITAR/.test(m.content)).length,1);
-});
-
-test('3. no welcome or service question is sent before the acceptance, and the welcome comes after it',async t=>{
+test('3. the welcome comes on the first message, with no ACEITAR/RECUSAR before it, and is not repeated',async t=>{
   const w=world(t,{plan:async()=>({action:'reply',text:'Posso ajudar com sua moto. 🏍️'})});
   const {client}=await connect(t,w);
 
-  const before=await chat(client,'Bom Dia');
-  assert.equal(before.length,1);
-  assert.match(before[0],/1 - ACEITAR/);
-  assert.doesNotMatch(before.join('\n'),/Seja bem|Como posso ajudar|Lara, assistente/i);
+  const [first]=await chat(client,'Bom Dia');
+  assert.doesNotMatch(first,/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/);
+  assert.match(first,/Seja bem-vindo\(a\) à Oficina - Kodex/);
+  assert.match(first,/Sou a Lara/);
 
-  const [ack]=await chat(client,'1');
-  assert.match(ack,/Autorização registrada/);
-
-  const [first]=await chat(client,'Quero um refrigerante');
-  assert.match(first,/^Olá! Seja bem-vindo\(a\) à Oficina - Kodex! 🏍️\nSou a Lara/);
   const [second]=await chat(client,'e a revisão?');
   assert.doesNotMatch(second,/Seja bem-vindo/);
 });
@@ -318,24 +300,16 @@ test('5. workshopPhone only accepts something that looks like a real phone',asyn
   assert.equal(workshopPhone({phone:' 3333-4444 '}),'3333-4444');
 });
 
-test('5. the consent request does not print an implausible phone and offers ATENDENTE instead',async t=>{
+test('5. the first reply does not print an implausible phone and offers ATENDENTE instead',async t=>{
   const w=world(t,{settings:{phone:'101010'}});
-  const {client}=await connect(t,w,fakeBot(async()=>null));
+  const {client}=await connect(t,w);
 
-  const [invitation]=await chat(client,'Bom Dia');
+  const [reply]=await chat(client,'Bom Dia');
 
-  assert.match(invitation,/Oficina - Kodex/);
-  assert.doesNotMatch(invitation,/101010|ligue para/i);
-  assert.match(invitation,/ATENDENTE/);
-});
-
-test('5. a valid registered phone is still shown in the consent request',async t=>{
-  const w=world(t,{settings:{phone:'(61) 3333-4444'}});
-  const {client}=await connect(t,w,fakeBot(async()=>null));
-
-  const [invitation]=await chat(client,'Bom Dia');
-
-  assert.match(invitation,/ligue para \(61\) 3333-4444/);
+  assert.match(reply,/Oficina - Kodex/);
+  assert.doesNotMatch(reply,/101010|ligue para/i);
+  assert.match(reply,/ATENDENTE/);
+  assert.doesNotMatch(reply,/ACEITAR|RECUSAR/);
 });
 
 test('5. revoking consent and the refusal page never show an implausible phone',async t=>{
@@ -419,13 +393,9 @@ test('replay of the exported chat: no step leaks an error and the booking contex
   const transcript=[];
   const step=async text=>{const replies=await chat(client,text);transcript.push(...replies);for(const reply of replies)assert.doesNotMatch(reply,LEAK,`reply to "${text}" leaked an internal error`);return replies;};
 
-  const [invitation,...afterInvitation]=await step('Bom Dia');
-  assert.match(invitation,/1 - ACEITAR/);
-  assert.equal(afterInvitation.length,0);
-  assert.doesNotMatch(invitation,/101010/);
-  assert.match((await step('1'))[0],/Autorização registrada/);
-
   const [refrigerante]=await step('Quero um refrigerante');
+  assert.doesNotMatch(refrigerante,/ACEITAR|RECUSAR|\/consent\//);
+  assert.doesNotMatch(refrigerante,/101010/);
   assert.match(refrigerante,/Seja bem-vindo\(a\) à Oficina - Kodex/);
   assert.doesNotMatch(refrigerante,/Oficina Kodex/);
   assert.match((await step('MENU'))[0],/1 · 🔧 Manutenção ou revisão/);

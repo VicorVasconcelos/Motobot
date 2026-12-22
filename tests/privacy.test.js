@@ -56,7 +56,7 @@ test('a pending WhatsApp consent can be declined by customer',t=>{
   assert.equal(privacy.declinePending(customer.id),null);
 });
 
-test('public consent form accepts a valid token without an Origin header',async t=>{
+test('the old public consent route no longer exists',async t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-consent-route-'));
   const store=createStore(directory),core=createCore(store);
   const customer=core.createCustomer({name:'Cliente Teste',phone:'5511999999999'});
@@ -68,9 +68,8 @@ test('public consent form accepts a valid token without an Origin header',async 
   const link=privacy.invitation(customer.id),pathname=new URL(link).pathname;
   const response=await fetch(`http://127.0.0.1:${server.address().port}${pathname}/accept`,{method:'POST'});
 
-  assert.equal(response.status,200);
-  assert.match(await response.text(),/Autorização registrada/);
-  assert.equal(privacy.accepted(customer.id),true);
+  assert.equal(response.status,404,'sem gate de aceite, a rota pública de consentimento saiu');
+  assert.equal(privacy.accepted(customer.id),false);
 });
 
 test('declining prevents assistant access until the client requests a new consent link',t=>{

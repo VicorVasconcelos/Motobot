@@ -151,7 +151,7 @@ test('theme: the attribute on <html> is the source of truth, so it works when lo
 });
 
 const profile=(role,kodex=false)=>({id:'u1',name:'Pessoa',role,kodex});
-const ACTIONS=['whatsappConnect','whatsappUnlink','companyView','companyEdit','activityView','serviceEdit','customerEdit','partEdit','kodexArea','frontDesk','management'];
+const ACTIONS=['whatsappConnect','companyView','companyEdit','activityView','serviceEdit','customerEdit','partEdit','kodexArea','frontDesk','management'];
 const grants=user=>ACTIONS.filter(action=>can(user,action));
 
 test('permissions: each profile gets exactly the actions of the product matrix',()=>{
@@ -166,8 +166,7 @@ test('permissions: whatsapp, company, services, parts and the KodeX area per pro
   for(const role of ['manager','attendant'])assert.equal(can(profile(role),'whatsappConnect'),true,role+' reads the QR code');
   for(const role of ['mechanic','stock'])assert.equal(can(profile(role),'whatsappConnect'),false,role+' does not connect WhatsApp');
   assert.equal(can(profile('admin',true),'whatsappConnect'),true);
-  assert.equal(can(profile('admin',true),'whatsappUnlink'),true);
-  for(const role of ['manager','attendant','mechanic','stock'])assert.equal(can(profile(role),'whatsappUnlink'),false,role+' cannot unlink the number');
+  for(const role of ['manager','attendant'])assert.equal(can(profile(role),'whatsappConnect'),true,role+' disconnects WhatsApp too');
   for(const role of ['admin','manager','attendant','mechanic','stock'])assert.equal(can(profile(role,role==='admin'),'companyView'),true,role+' sees the company page');
   for(const role of ['attendant','mechanic','stock']){assert.equal(can(profile(role),'companyEdit'),false,role);assert.equal(can(profile(role),'activityView'),false,role);}
   for(const role of ['manager'])assert.equal(can(profile(role),'companyEdit')&&can(profile(role),'activityView'),true);
@@ -234,7 +233,7 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
   const settings=read('settings.jsx');
   for(const gone of ['BusinessPanel','LearningManager','SettingsTabs','/memory','/users','/backup','/demo','Modo demonstração','Pessoas e acessos','Aprendizado da Lara'])assert.ok(!settings.includes(gone),'settings.jsx ainda cita '+gone);
-  for(const kept of ['Abrir Painel mestre','Desvincular número','/whatsapp/disconnect','ConfirmAction','/master/'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
+  for(const kept of ['Abrir Painel mestre','Desconectar WhatsApp','/whatsapp/disconnect','ConfirmAction','/master/'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
   for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
   for(const file of ['Company.jsx','ServiceCatalog.jsx','settings.jsx'])assert.ok(!/recurso/i.test(read(file)),file+' usa a palavra recurso');
   const shell=read('AppShell.jsx');

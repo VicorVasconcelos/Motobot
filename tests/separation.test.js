@@ -33,8 +33,7 @@ async function boot(t){
 }
 
 const CONFIG_ROUTES=[
-  ['PATCH','/api/settings',{name:'Outro nome'}],
-  ['POST','/api/whatsapp/disconnect',{}]
+  ['PATCH','/api/settings',{name:'Outro nome'}]
 ];
 // Served only by the master panel now: the workshop answers 404 to everybody, KodeX included.
 const MASTER_ONLY_ROUTES=[
@@ -62,7 +61,7 @@ test('a client administrator never receives AI provider, model, key flag, person
 test('KodeX-only routes answer 403 to the owner and the attendant, and the master-only routes no longer exist in the workshop',async t=>{
   const {as}=await boot(t),owner=await as('dono@oficina.test'),attendant=await as('atendente@oficina.test'),kodex=await as('kodex@kodex.test');
   for(const [method,url,body] of CONFIG_ROUTES){
-    for(const [who,call] of [['atendente',attendant],...(url==='/api/whatsapp/disconnect'?[['dono',owner]]:[])]){
+    for(const [who,call] of [['atendente',attendant]]){
       const response=await call(url,method,body),text=await response.text();
       assert.equal(response.status,403,`${who} ${method} ${url}`);
       assert.ok(!text.includes(SECRET)&&!/Error:|at \S+\.js/.test(text),`${who} ${method} ${url} resposta técnica`);

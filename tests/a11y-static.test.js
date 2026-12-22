@@ -2,7 +2,7 @@
 //  1. ESLint with the project's own config: every jsx-a11y rule (and the local "labelled-control" rule) is an error and src/ has no violation.
 //  2. A scanner of its own over src/**/*.jsx (espree), so the result does not depend on the lint configuration: field without label, button/link
 //     without a name, img without alt, positive tabindex, landmark main and skip link in each shell.
-//  3. The HTML that the server renders for the public pages (/cadastro, /consent, páginas legais): lang, title, viewport,
+//  3. The HTML that the server renders for the public pages (/cadastro, páginas legais): lang, title, viewport,
 //     exactly one main and one h1, skip link with a real target, labels, names, alt, unique ids, aria-invalid pointing to its message.
 // The behaviour in a real browser (axe-core, focus, dialogs, touch targets) is in the end-to-end script, which runs axe-core in both themes.
 import assert from 'node:assert/strict';
@@ -14,9 +14,7 @@ import express from 'express';
 import {ESLint} from 'eslint';
 import * as espree from 'espree';
 import jsxA11y from 'eslint-plugin-jsx-a11y';
-import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
-import {createPrivacy} from '../server/privacy.js';
 import {registerLegalPages} from '../server/legal-pages.js';
 import {errorField,renderSignup,signupSchema} from '../server/signup.js';
 
@@ -193,19 +191,12 @@ async function legalPage(t){
 test('páginas públicas: lang, título, viewport, um <main> e um <h1>, skip link, rótulos, nomes, alt e ids únicos',async t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-a11y-pages-')),store=createStore(dir);
   t.after(()=>{store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
-  const core=createCore(store),privacy=createPrivacy(store,{basePath:'/w/oficina',publicUrl:'https://motobot.example.test'}),customer=core.createCustomer({name:'Cliente',phone:'5511999999999'});
-  const token=new URL(privacy.invitation(customer.id)).pathname.split('/').at(-1);
   const legalLinks=[{href:'/privacidade',label:'Política de Privacidade'},{href:'/termos',label:'Termos de Uso'}];
   const pages={
     '/cadastro':renderSignup({trialDays:7,env:{}}),
     '/cadastro (com termos)':renderSignup({trialDays:7,env:{},terms:{label:'Li e aceito os Termos de Uso e a Política de Privacidade.',version:'1'},legalLinks}),
     '/cadastro (erro de senha)':renderSignup({trialDays:7,env:{},error:'A senha precisa ter pelo menos 12 caracteres.',values:{company:'Oficina',name:'Fulano',email:'f@x.co'}}),
     '/cadastro (erro geral)':renderSignup({trialDays:7,env:{},error:'Muitas tentativas. Tente novamente mais tarde.'}),
-    '/consent':privacy.renderConsent(token,store.settings()),
-    '/consent/terms':privacy.renderTerms(token,store.settings()),
-    '/consent (link indisponível)':privacy.unavailablePage(),
-    '/consent (aceito)':privacy.resultPage('accepted',store.settings()),
-    '/consent (recusado)':privacy.resultPage('declined',store.settings()),
     '/privacidade (página legal)':await legalPage(t)
   };
   const problems=Object.entries(pages).flatMap(([name,html])=>auditHtml(name,html));

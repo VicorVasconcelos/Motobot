@@ -105,6 +105,7 @@ const LABELS={
   whatsapp_phone_unresolved:'Número de WhatsApp não identificado',
   whatsapp_message_id_unresolved:'WhatsApp: mensagem sem identificador',
   whatsapp_contact_fallback:'WhatsApp: contato identificado por método alternativo',
+  whatsapp_sync_replay_dropped:'WhatsApp: mensagens antigas da sincronização ignoradas ao conectar',
   workshop_created:'Empresa criada',
   workshop_updated:'Empresa atualizada',
   workshop_activation_viewed:'Código de ativação da empresa consultado',

@@ -22,8 +22,7 @@ const isKnown=user=>Object.hasOwn(ROLE_LABELS,roleOf(user));
 const RULES={
   // Whoever answers the customers reads the QR code and reconnects WhatsApp.
   whatsappConnect:user=>FRONT_DESK.includes(roleOf(user)),
-  // Unlinking the number is a KodeX-only operation.
-  whatsappUnlink:user=>!!user&&user.kodex===true,
+  // Disconnecting WhatsApp follows the same rule as connecting it.
   // Every workshop profile sees the company data and hours; the owner (manager) and KodeX edit them.
   companyView:isKnown,
   companyEdit:user=>MANAGEMENT.includes(roleOf(user)),

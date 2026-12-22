@@ -6,164 +6,175 @@ import path from 'node:path';
 import test from 'node:test';
 import {createCore} from '../server/core.js';
 import {createStore} from '../server/db.js';
-import {createPrivacy} from '../server/privacy.js';
 import {createWhatsApp} from '../server/whatsapp.js';
 
+// No acceptance gate at the start of the conversation, no proactive blast on
+// connect, and a real disconnect. (File name kept from the old gate suite.)
 class FakeClient extends EventEmitter{
-  sent=[];
+  sent=[];loggedOut=false;destroyed=false;
   async initialize(){this.emit('ready');}
   async sendMessage(chatId,content,options){const message={chatId,content,options};this.sent.push(message);this.emit('sent',message);return {id:{_serialized:`outbound-${this.sent.length}`}};}
-  async destroy(){}
+  async logout(){this.loggedOut=true;}
+  async destroy(){this.destroyed=true;}
 }
 
-function incoming(id,{body='Olá',type='chat',selectedButtonId,phone='5511999999999'}={}){
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function incoming(id,{body='Olá',phone='5511999999999',timestamp=Math.floor(Date.now()/1000)}={}){
   return {
-    id:{_serialized:id},from:`${phone}@c.us`,body,type,selectedButtonId,
-    timestamp:Math.floor(Date.now()/1000),hasMedia:false,
-    getContact:async()=>({id:{server:'c.us',user:phone},number:phone})
+    id:{_serialized:id},from:`${phone}@c.us`,body,type:'chat',
+    timestamp,hasMedia:false,
+    getContact:async()=>({id:{server:'c.us',user:phone},number:phone,pushname:'Cliente Teste'})
   };
 }
 
-test('WhatsApp invitation keeps the link and accepts numeric choice 1 in-chat',async t=>{
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-consent-'));
+function world(t,{settings={autoReply:true,replyScope:'all'}}={}){
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-'));
   const store=createStore(directory),core=createCore(store);
-  const customer=core.createCustomer({name:'Cliente Teste',phone:'5511999999999'});
-  store.saveSettings({autoReply:true,replyScope:'test',testPhone:'5511999999999'});
-  const privacy=createPrivacy(store,{publicUrl:'https://motobot.example.test'});
-  const client=new FakeClient();
+  store.saveSettings(settings);
+  const clients=[];
   const bot={
-    conversation:(customerId,channel,externalId)=>({id:'conversation-1',customer_id:customerId,channel,external_id:externalId}),
-    message:(...args)=>args,
+    conversation:(customerId,channel,externalId)=>{
+      let c=store.one('SELECT * FROM conversations WHERE external_id=?',externalId);
+      if(!c){const key='conv-'+customerId;store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,0,?,0,?)',key,customerId,channel,externalId,'{}',new Date().toISOString());c=store.one('SELECT * FROM conversations WHERE id=?',key);}
+      return c;
+    },
+    message:(conversationId,direction,body,options={})=>{
+      if(options.externalId&&store.one('SELECT id FROM messages WHERE external_id=?',options.externalId))return null;
+      const key='msg-'+Math.random().toString(36).slice(2);
+      store.run('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',key,conversationId,options.externalId||null,direction,body,null,options.engine||'fluxo',direction==='in'?'received':'sent',new Date().toISOString());
+      return key;
+    },
     respond:async(_,text)=>({text:`Recebi sua mensagem: ${text}`,engine:'teste'})
   };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>client,privacy});
+  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>{const client=new FakeClient();clients.push(client);return client;},syncQuietMs:30,syncMaxMs:200});
   t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+  return {directory,store,core,clients,whatsapp,bot};
+}
+async function nextSent(client,before=client.sent.length,timeout=3000){
+  const end=Date.now()+timeout;
+  while(Date.now()<end){if(client.sent.length>before)return client.sent[before];await sleep(5);}
+  throw Error('nenhuma mensagem enviada a tempo');
+}
+
+test('first normal message is attended at once: no ACEITAR/RECUSAR, no consent link, customer created',async t=>{
+  const {store,clients,whatsapp}=world(t);
   await whatsapp.start();
+  const client=clients[0];
   assert.equal(whatsapp.status().status,'ready');
 
-  const invitationSent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('first-message'));
-  const invitation=await invitationSent;
-  assert.match(invitation.content,/1 - ACEITAR/);
-  assert.match(invitation.content,/2 - RECUSAR/);
-  assert.match(invitation.content,/https:\/\/motobot\.example\.test\/consent\//);
-  assert.equal(store.one('SELECT id FROM messages WHERE external_id=?','first-message'),undefined);
-  assert.equal(store.one('SELECT id FROM conversations WHERE customer_id=?',customer.id),undefined);
+  client.emit('message',incoming('first-message',{body:'Boa Tarde'}));
+  const reply=await nextSent(client);
+  assert.equal(reply.content,'Recebi sua mensagem: Boa Tarde');
+  assert.doesNotMatch(reply.content,/ACEITAR|RECUSAR|consent|Autorização registrada/);
+  const customer=store.one('SELECT * FROM customers WHERE phone=?','5511999999999');
+  assert.ok(customer,'cliente criado na primeira mensagem');
+  assert.equal(customer.name,'Cliente Teste');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customer_consents').n,0);
 
-  const acknowledgementSent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('accept-choice',{body:'1'}));
-  const acknowledgement=await acknowledgementSent;
-
-  assert.equal(privacy.accepted(customer.id),true);
-  assert.match(acknowledgement.content,/Autorização registrada/);
-  assert.equal(acknowledgement.chatId,'5511999999999@c.us');
-
-  const replySent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('first-question',{body:'Quero agendar uma revisão'}));
-  const reply=await replySent;
-  assert.equal(reply.content,'Recebi sua mensagem: Quero agendar uma revisão');
+  const before=client.sent.length;
+  client.emit('message',incoming('second-message',{body:'Quero um kit festas'}));
+  assert.equal((await nextSent(client,before)).content,'Recebi sua mensagem: Quero um kit festas');
 });
 
-test('WhatsApp choice 2 declines consent and stops the automated flow',async t=>{
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-decline-'));
-  const store=createStore(directory),core=createCore(store);
-  const customer=core.createCustomer({name:'Cliente Teste',phone:'5511999999999'});
-  store.saveSettings({autoReply:true,replyScope:'test',testPhone:'5511999999999'});
-  const privacy=createPrivacy(store,{publicUrl:'https://motobot.example.test'});
-  const client=new FakeClient();
-  const bot={
-    conversation:(customerId,channel,externalId)=>({id:'conversation-1',customer_id:customerId,channel,external_id:externalId}),
-    message:(...args)=>args
-  };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>client,privacy});
-  t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+test('customers recorded as pending, declined or accepted under the old gate are attended normally',async t=>{
+  const {store,core,clients,whatsapp}=world(t);
+  for(const [index,status] of ['pending','declined','accepted'].entries()){
+    const phone='551199999000'+index,customer=core.createCustomer({name:'Cliente '+status,phone});
+    store.run('INSERT INTO customer_consents(customer_id,status,terms_version,offered_at,memory_enabled,updated_at) VALUES(?,?,?,?,1,?)',customer.id,status,'2026-12-13',new Date().toISOString(),new Date().toISOString());
+  }
   await whatsapp.start();
-
-  const invitationSent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('first-message'));
-  await invitationSent;
-  const refusalSent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('decline-choice',{body:'2'}));
-  const refusal=await refusalSent;
-
-  assert.match(refusal.content,/Você escolheu não aceitar/);
-  assert.equal(store.one('SELECT status FROM customer_consents WHERE customer_id=?',customer.id).status,'declined');
-  assert.equal(privacy.accepted(customer.id),false);
+  const client=clients[0];
+  for(const [index,status] of ['pending','declined','accepted'].entries()){
+    const before=client.sent.length;
+    client.emit('message',incoming('old-'+status,{body:'Boa Tarde',phone:'551199999000'+index}));
+    const reply=await nextSent(client,before);
+    assert.equal(reply.content,'Recebi sua mensagem: Boa Tarde',status);
+    assert.doesNotMatch(reply.content,/ACEITAR|RECUSAR|consent/,status);
+  }
 });
 
-test('test-only scope does not send consent messages to other numbers',async t=>{
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-test-scope-'));
-  const store=createStore(directory),core=createCore(store);
-  store.saveSettings({autoReply:true,replyScope:'test',testPhone:'5511999999999'});
-  const privacy=createPrivacy(store,{publicUrl:'https://motobot.example.test'});
-  const client=new FakeClient();
-  const bot={
-    conversation:(customerId,channel,externalId)=>({id:'conversation-1',customer_id:customerId,channel,external_id:externalId}),
-    message:(...args)=>args
-  };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>client,privacy});
-  t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+test('connecting never blasts history: old messages from many active chats send nothing and create nobody',async t=>{
+  const {store,clients,whatsapp}=world(t);
   await whatsapp.start();
-
-  client.emit('message',incoming('outside-scope',{phone:'5511888888888'}));
-  await new Promise(resolve=>setTimeout(resolve,20));
-  assert.equal(client.sent.length,0);
-  assert.equal(store.one("SELECT customer_id FROM customer_consents WHERE customer_id=(SELECT id FROM customers WHERE phone=?)",'5511888888888'),undefined);
-
-  const invitationSent=new Promise(resolve=>client.once('sent',resolve));
-  client.emit('message',incoming('test-number'));
-  const invitation=await invitationSent;
-  assert.match(invitation.content,/1 - ACEITAR/);
-  assert.equal(invitation.chatId,'5511999999999@c.us');
+  const client=clients[0],old=Math.floor(Date.now()/1000)-3600;
+  for(let index=0;index<8;index++)client.emit('message',incoming('history-'+index,{body:'oi',phone:'551198888000'+index,timestamp:old+index}));
+  await sleep(150);
+  assert.equal(client.sent.length,0,'zero mensagens ao conectar');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0);
+  assert.equal(store.one('SELECT COUNT(*) n FROM messages').n,0);
 });
 
-test('disabled auto replies do not send consent invitations',async t=>{
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-auto-reply-off-'));
-  const store=createStore(directory),core=createCore(store);
-  store.saveSettings({autoReply:false,replyScope:'test',testPhone:'5511999999999'});
-  const privacy=createPrivacy(store,{publicUrl:'https://motobot.example.test'});
-  const client=new FakeClient();
-  const bot={
-    conversation:(customerId,channel,externalId)=>({id:'conversation-1',customer_id:customerId,channel,external_id:externalId}),
-    message:(...args)=>args
-  };
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>client,privacy});
-  t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+test('a sync burst right after ready is dropped whole, and a genuine message after it is answered',async t=>{
+  const {store,clients,whatsapp}=world(t);
   await whatsapp.start();
+  const client=clients[0];
+  for(let index=0;index<6;index++)client.emit('message',incoming('burst-'+index,{body:'oi',phone:'551197777000'+index}));
+  await sleep(200);
+  assert.equal(client.sent.length,0,'burst de sincronização não dispara nada');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,0);
+  assert.ok(store.one("SELECT 1 n FROM audit WHERE action='whatsapp_sync_replay_dropped'"));
 
-  client.emit('message',incoming('auto-reply-off'));
-  await new Promise(resolve=>setTimeout(resolve,20));
-  assert.equal(client.sent.length,0);
+  client.emit('message',incoming('genuine-after-burst',{body:'Quero um kit festas'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
 });
 
-test('the consent invitation is sent once per 60 s per customer, and again after the cooldown, however many customers were invited',async t=>{
-  t.mock.timers.enable({apis:['Date'],now:new Date('2026-06-15T12:00:00Z')});
-  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-whatsapp-cooldown-'));
-  const store=createStore(directory),core=createCore(store);
-  store.saveSettings({autoReply:true,replyScope:'all'});
-  const privacy=createPrivacy(store,{publicUrl:'https://motobot.example.test'}),client=new FakeClient();
-  const bot={conversation:(customerId,channel,externalId)=>({id:'conversation-1',customer_id:customerId,channel,external_id:externalId}),message:(...args)=>args,respond:async()=>({text:'ok',engine:'teste'})};
-  const whatsapp=createWhatsApp(store,core,bot,{clientFactory:()=>client,privacy});
-  t.after(async()=>{await whatsapp.stop();store.db.close();fs.rmSync(directory,{recursive:true,force:true});});
+test('the same message delivered twice is answered once',async t=>{
+  const {clients,whatsapp}=world(t);
   await whatsapp.start();
-  const settle=()=>new Promise(resolve=>setTimeout(resolve,25)),deliver=async(id,phone)=>{client.emit('message',incoming(id,{phone}));await settle();};
-  const invitationsTo=phone=>client.sent.filter(item=>item.chatId===`${phone}@c.us`&&/1 - ACEITAR/.test(item.content)).length;
-  const first='5511999990001',second='5511999990002';
+  const client=clients[0],message=incoming('duplicated',{body:'Olá'});
+  client.emit('message',message);
+  client.emit('message',message);
+  await nextSent(client);
+  await sleep(80);
+  assert.equal(client.sent.length,1);
+});
 
-  await deliver('a-1',first);
-  assert.equal(invitationsTo(first),1);
-  t.mock.timers.tick(10000);
-  await deliver('a-2',first);
-  assert.equal(invitationsTo(first),1,'a segunda mensagem dentro dos 60 s não gera outro convite');
-  await deliver('b-1',second);
-  assert.equal(invitationsTo(second),1);
+test('test-only scope and automatic replies off send nothing and create nobody outside them',async t=>{
+  const scoped=world(t,{settings:{autoReply:true,replyScope:'test',testPhone:'5511999999999'}});
+  await scoped.whatsapp.start();
+  scoped.clients[0].emit('message',incoming('outside-scope',{phone:'5511888888888'}));
+  await sleep(100);
+  assert.equal(scoped.clients[0].sent.length,0);
+  assert.equal(scoped.store.one('SELECT COUNT(*) n FROM customers').n,0);
+  scoped.clients[0].emit('message',incoming('inside-scope',{body:'Olá'}));
+  assert.equal((await nextSent(scoped.clients[0])).content,'Recebi sua mensagem: Olá');
 
-  t.mock.timers.tick(51000);
-  await deliver('a-3',first);
-  assert.equal(invitationsTo(first),2,'passado o intervalo, o convite pode ser reenviado');
-  await deliver('b-2',second);
-  assert.equal(invitationsTo(second),1,'quem foi convidado há menos de 60 s continua sem receber outro');
-  t.mock.timers.tick(61000);
-  await deliver('b-3',second);
-  assert.equal(invitationsTo(second),2);
+  const off=world(t,{settings:{autoReply:false,replyScope:'all'}});
+  await off.whatsapp.start();
+  off.clients[0].emit('message',incoming('auto-reply-off'));
+  await sleep(100);
+  assert.equal(off.clients[0].sent.length,0);
+  assert.equal(off.store.one('SELECT COUNT(*) n FROM customers').n,0);
+});
+
+test('disconnect unlinks the device, erases the saved session, keeps the data, and reconnecting answers only new messages',async t=>{
+  const {directory,store,clients,whatsapp}=world(t);
+  const sessionDir=path.join(directory,'whatsapp','session-oficina');
+  fs.mkdirSync(sessionDir,{recursive:true});
+  fs.writeFileSync(path.join(sessionDir,'session.json'),'{}');
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('before-disconnect',{body:'Boa Tarde'}));
+  await nextSent(client);
+  const customersBefore=store.one('SELECT COUNT(*) n FROM customers').n;
+  const messagesBefore=store.one('SELECT COUNT(*) n FROM messages').n;
+  assert.ok(customersBefore>0&&messagesBefore>0);
+
+  const status=await whatsapp.stop(true);
+  assert.equal(status.status,'disconnected');
+  assert.equal(whatsapp.status().status,'disconnected');
+  assert.equal(client.loggedOut,true,'logout do aparelho conectado');
+  assert.equal(client.destroyed,true);
+  assert.equal(fs.existsSync(sessionDir),false,'sessão salva apagada: não reconecta sozinho no restart');
+  assert.equal(store.one('SELECT COUNT(*) n FROM customers').n,customersBefore,'clientes preservados');
+  assert.equal(store.one('SELECT COUNT(*) n FROM messages').n,messagesBefore,'conversas preservadas');
+
+  await whatsapp.start();
+  assert.equal(whatsapp.status().status,'ready');
+  const reconnected=clients[1],old=Math.floor(Date.now()/1000)-600;
+  for(let index=0;index<5;index++)reconnected.emit('message',incoming('replay-'+index,{body:'oi',phone:'551196666000'+index,timestamp:old}));
+  await sleep(150);
+  assert.equal(reconnected.sent.length,0,'reconectar não dispara para conversas antigas');
+  reconnected.emit('message',incoming('after-reconnect',{body:'Quero um kit festas'}));
+  assert.equal((await nextSent(reconnected)).content,'Recebi sua mensagem: Quero um kit festas');
 });

@@ -28,7 +28,7 @@ import {createHash} from 'node:crypto';
 import {classifyLearning} from '../server/learning-class.js';
 import {BANNED_PHRASES} from '../server/reply-guard.js';
 
-// Decisions approved by the owner (LGPD): M8 no customer before consent, M9 AI notice, M11 term x code + human review of commercial learning,
+// Decisions approved by the owner (LGPD): no acceptance gate at the start of the conversation, M9 AI notice, M11 term x code + human review of commercial learning,
 // the trial rule, M12 encrypted backup and master key outside the volume, public legal pages behind a flag, and core.holds() with resource_id.
 // Everything runs on temporary directories; nothing here touches real data, the VPS or the network.
 const PHONE='5511977001122',OTHER='5511966003344';
@@ -48,7 +48,7 @@ const incoming=(id,{body='Olá',phone=PHONE}={})=>({id:{_serialized:id},from:pho
 async function boot(t,{settings={autoReply:true,replyScope:'all'},env={},directory,publicUrl='https://motobot.example.test'}={}){
   const dir=directory||tmp('motobot-approved-'),store=createStore(dir),client=new FakeClient();
   if(settings)store.saveSettings(settings);
-  const runtime=createApp(store,{env,clientFactory:()=>client,publicUrl}),server=createServer(runtime.app);
+  const runtime=createApp(store,{env,clientFactory:()=>client,publicUrl,syncQuietMs:20,syncMaxMs:100}),server=createServer(runtime.app);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   const ctx={dir,store,runtime,client,base,closed:false};
@@ -63,7 +63,6 @@ const say=async(ctx,id,body,phone=PHONE)=>{
   return next;
 };
 const silent=async(ctx,id,body,phone=PHONE)=>{const before=ctx.client.sent.length;ctx.client.emit('message',incoming(id,{body,phone}));await settle();return ctx.client.sent.slice(before);};
-const linkOf=content=>/https:\/\/motobot\.example\.test(\/consent\/\S+)/.exec(content)?.[1];
 const countOf=(store,table)=>store.one('SELECT COUNT(*) n FROM '+table).n;
 // Every table of the database, every row: the proof that a text does not exist anywhere in the tenant.
 function sweep(db,needles){
@@ -87,184 +86,59 @@ function fileHits(dir,needles){
 const post=(ctx,url)=>fetch(ctx.base+url,{method:'POST'});
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 1. M8 — no customer, conversation or message before the consent
+// 1. No acceptance gate: the first normal message is already attended, like in the simulator
 // ---------------------------------------------------------------------------------------------------------------------
 
-test('M8: a message from a new number stores nothing (customers, conversations, messages, every table, raw files) and only invites',async t=>{
-  const logs=[];for(const method of ['log','warn','error','info'])t.mock.method(console,method,(...args)=>logs.push(args.join(' ')));
-  const ctx=await boot(t),secret='quero-agendar-fantasma-7788';
-  const invitation=await say(ctx,'m-1',secret);
-  assert.match(invitation.content,/1 - ACEITAR/);assert.match(invitation.content,/2 - RECUSAR/);
-  assert.equal(invitation.chatId,PHONE+'@c.us');
-  for(const table of ['customers','conversations','messages','media','vehicles','customer_consents','customer_memories','jobs'])assert.equal(countOf(ctx.store,table),0,table);
-  assert.deepEqual(sweep(ctx.store.db,[PHONE,PHONE.slice(2),secret]),[],'nenhuma tabela guarda o telefone nem o texto');
-  assert.deepEqual(fileHits(ctx.dir,[PHONE,secret]),[],'nem os bytes do arquivo do banco');
-  assert.ok(!logs.some(line=>line.includes(PHONE)),'o número não aparece em log');
-  assert.ok(!ctx.store.all('SELECT entity FROM audit').some(row=>row.entity.includes(PHONE)),'nem na auditoria');
-});
-
-test('M8: the invitation is sent once per 60 s per number (kept in memory) and again after the cooldown',async t=>{
-  t.mock.timers.enable({apis:['Date'],now:new Date('2026-06-15T12:00:00Z')});
-  const ctx=await boot(t),invitesTo=phone=>ctx.client.sent.filter(item=>item.chatId===phone+'@c.us'&&/1 - ACEITAR/.test(item.content)).length;
-  await say(ctx,'c-1','oi');assert.equal(invitesTo(PHONE),1);
-  t.mock.timers.tick(10000);
-  assert.deepEqual(await silent(ctx,'c-2','oi de novo'),[]);assert.equal(invitesTo(PHONE),1);
-  await say(ctx,'d-1','oi',OTHER);assert.equal(invitesTo(OTHER),1);
-  t.mock.timers.tick(51000);
-  await say(ctx,'c-3','ainda aqui');assert.equal(invitesTo(PHONE),2);
-  assert.equal(countOf(ctx.store,'customers'),0);
-});
-
-test('M8: choice 1 accepts without any earlier record, then creates the customer, the conversation and the consent',async t=>{
+test('a message from a new number is attended at once: no ACEITAR/RECUSAR, no consent link, customer and conversation are created',async t=>{
   const ctx=await boot(t);
-  await say(ctx,'a-1','Olá');
-  assert.equal(countOf(ctx.store,'customers'),0);
-  const ack=await say(ctx,'a-2','1');
-  assert.match(ack.content,/Autorização registrada/);
+  const reply=await say(ctx,'m-1','Olá');
+  assert.doesNotMatch(reply.content,/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/);
+  assert.match(reply.content,/Sou a Lara/);
+  assert.equal(reply.chatId,PHONE+'@c.us');
   const customer=ctx.store.one('SELECT * FROM customers WHERE phone=?',PHONE);
-  assert.ok(customer,'o cliente nasce no aceite');
-  assert.equal(ctx.store.one('SELECT status FROM customer_consents WHERE customer_id=?',customer.id).status,'accepted');
-  assert.equal(ctx.runtime.privacy.accepted(customer.id),true);
-  assert.ok(ctx.store.one('SELECT id FROM conversations WHERE customer_id=?',customer.id),'a conversa nasce no aceite');
-  assert.equal(ctx.store.one("SELECT COUNT(*) n FROM messages WHERE direction='in'").n,0,'a mensagem que gerou o convite nunca foi gravada');
-  const reply=await say(ctx,'a-3','Quero agendar uma revisão');
-  assert.ok(reply.content.length>0);
-  assert.equal(ctx.store.one("SELECT COUNT(*) n FROM messages WHERE direction='in'").n,1,'só a mensagem depois do aceite é gravada');
-  assert.ok(ctx.store.one("SELECT 1 n FROM audit WHERE action='privacy_consent_accepted'"));
+  assert.ok(customer,'o cliente nasce na primeira mensagem');
+  assert.ok(ctx.store.one('SELECT id FROM conversations WHERE customer_id=?',customer.id));
+  assert.equal(countOf(ctx.store,'customer_consents'),0,'nenhum estado de aceite é criado');
+  const next=await say(ctx,'m-2','Quero agendar uma revisão');
+  assert.ok(next.content.length>0);
+  assert.doesNotMatch(next.content,/ACEITAR|RECUSAR|\/consent\//);
 });
 
-test('M8: with LGPD_TOOLS on, the acceptance is also written to the consent log (the flag stays off otherwise)',async t=>{
-  const on=await boot(t,{env:{LGPD_TOOLS:'1'}});
-  await say(on,'l-1','oi');await say(on,'l-2','1');
-  const customer=on.store.one('SELECT id FROM customers WHERE phone=?',PHONE);
-  assert.deepEqual(on.store.all('SELECT scope,granted,channel FROM consents WHERE subject_id=? ORDER BY scope',customer.id).map(r=>[r.scope,r.granted,r.channel]),[['atendimento',1,'whatsapp'],['memoria',1,'whatsapp']]);
-  const off=await boot(t);
-  await say(off,'o-1','oi');await say(off,'o-2','1');
-  const logTable=off.store.one("SELECT name FROM sqlite_master WHERE type='table' AND name='consents'");
-  assert.equal(logTable?countOf(off.store,'consents'):0,0,'com a flag desligada nada vai ao registro');
-});
-
-test('M8: choice 2 declines without creating a customer; only a keyed hash with a 30-day expiry is kept, and nobody is invited again at every message',async t=>{
-  t.mock.timers.enable({apis:['Date'],now:new Date('2026-06-15T12:00:00Z')});
+test('choice 1 and 2 are ordinary messages now, never acceptance or refusal',async t=>{
   const ctx=await boot(t);
-  ctx.store.saveSettings({phone:'(61) 3333-4444'});
-  await say(ctx,'r-1','oi');
-  const refusal=await say(ctx,'r-2','2');
-  assert.match(refusal.content,/Você escolheu não aceitar/);assert.match(refusal.content,/\(61\) 3333-4444/);
-  assert.equal(countOf(ctx.store,'customers'),0);assert.equal(countOf(ctx.store,'conversations'),0);assert.equal(countOf(ctx.store,'customer_consents'),0);
-  const rows=ctx.store.all('SELECT * FROM consent_suppressions');
-  assert.equal(rows.length,1);
-  assert.match(rows[0].hmac,/^[0-9a-f]{64}$/);
-  assert.ok(Math.abs(Date.parse(rows[0].until)-(Date.now()+30*86400000))<5000,'expira em 30 dias');
-  assert.deepEqual(sweep(ctx.store.db,[PHONE,PHONE.slice(2)]),[]);assert.deepEqual(fileHits(ctx.dir,[PHONE]),[]);
-  assert.notEqual(rows[0].hmac,ctx.store.hmac('outra-finalidade',PHONE),'a chave é específica da finalidade');
-  // Later messages: no new invitation (not even after the 60 s cooldown); the refusal message already was the notice of this window.
-  t.mock.timers.tick(120000);
-  assert.deepEqual(await silent(ctx,'r-3','alô?'),[],'quem acabou de recusar não é convidado de novo nem recebe outro aviso');
-  assert.deepEqual(await silent(ctx,'r-4','alguém?'),[]);
-  const human=await silent(ctx,'r-5','ATENDENTE');
-  assert.equal(human.length,1);assert.match(human[0].content,/\(61\) 3333-4444/,'o pedido humano continua indicando o canal da oficina');
-  assert.equal(countOf(ctx.store,'customers'),0);assert.equal(countOf(ctx.store,'messages'),0);
-  // The window ends after 30 days: the person can be invited again.
-  t.mock.timers.tick(31*86400000);
-  const again=await silent(ctx,'r-6','voltei');
-  assert.equal(again.length,1);assert.match(again[0].content,/1 - ACEITAR/);
-  assert.equal(countOf(ctx.store,'consent_suppressions'),0,'a supressão vencida é apagada');
+  const one=await say(ctx,'n-1','1');
+  assert.doesNotMatch(one.content,/Autorização registrada|ACEITAR|RECUSAR/);
+  const two=await say(ctx,'n-2','2');
+  assert.doesNotMatch(two.content,/Você escolheu não aceitar|ACEITAR|RECUSAR/);
+  assert.equal(countOf(ctx.store,'customer_consents'),0);
+  assert.equal(countOf(ctx.store,'consent_suppressions'),0);
 });
 
-test('M8: without a valid workshop phone, the human channel is never invented (phone only when it looks like a number)',async t=>{
+test('customers recorded as pending, declined or accepted under the old gate are attended normally, without re-asking',async t=>{
   const ctx=await boot(t);
-  ctx.store.saveSettings({phone:'abc'});
-  await say(ctx,'p-1','oi');
-  const refusal=await say(ctx,'p-2','2');
-  assert.doesNotMatch(refusal.content,/abc/);assert.match(refusal.content,/telefone comercial da oficina/);
+  for(const [index,status] of ['pending','declined','accepted'].entries()){
+    const phone='551197700110'+index,customer=ctx.runtime.core.createCustomer({name:'Cliente '+status,phone});
+    ctx.store.run('INSERT INTO customer_consents(customer_id,status,terms_version,token_hash,token_cipher,expires_at,offered_at,accepted_at,memory_enabled,updated_at) VALUES(?,?,?,NULL,NULL,NULL,?,NULL,1,?)',customer.id,status,TERMS_VERSION,new Date().toISOString(),new Date().toISOString());
+    const reply=await say(ctx,'old-'+status,'Olá',phone);
+    assert.doesNotMatch(reply.content,/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/,status);
+    assert.ok(reply.content.length>0,status);
+  }
 });
 
-test('M8: the consent link works after a server restart (sealed token) and cannot be used twice',async t=>{
-  const first=await boot(t),invitation=await say(first,'s-1','Olá'),link=linkOf(invitation.content);
-  assert.ok(link,'o convite traz o link');
-  assert.equal(countOf(first.store,'customers'),0);
-  const directory=first.dir;await first.close();
-  const second=await boot(t,{directory,settings:null});
-  assert.equal(countOf(second.store,'customers'),0,'nenhum registro prévio no banco que reabriu');
-  assert.equal((await fetch(second.base+link)).status,200);
-  assert.match(await (await fetch(second.base+link+'/terms')).text(),/Termo de atendimento/);
-  const accepted=await post(second,link+'/accept');
-  assert.equal(accepted.status,200);assert.match(await accepted.text(),/Autorização registrada/);
-  const customer=second.store.one('SELECT * FROM customers WHERE phone=?',PHONE);
-  assert.ok(customer);assert.equal(second.runtime.privacy.accepted(customer.id),true);
-  assert.equal((await post(second,link+'/accept')).status,400,'reutilizado: recusa');
-  assert.equal((await fetch(second.base+link)).status,410);
-  assert.equal(countOf(second.store,'customers'),1);
-  await second.close();fs.rmSync(directory,{recursive:true,force:true});
+test('the old consent link route no longer exists',async t=>{
+  const ctx=await boot(t);
+  assert.equal((await fetch(ctx.base+'/consent/qualquer-token')).status,404);
+  assert.equal((await post(ctx,'/consent/qualquer-token/accept')).status,404);
 });
 
-test('M8: after a restart the numeric choice 1 has no pending invitation in memory: the invitation is sent again instead of accepting',async t=>{
-  const first=await boot(t);await say(first,'q-1','Olá');
-  const directory=first.dir;await first.close();
-  const second=await boot(t,{directory,settings:null});
-  const resent=await say(second,'q-2','1');
-  assert.match(resent.content,/1 - ACEITAR/);
-  assert.equal(countOf(second.store,'customers'),0,'sem convite pendente conhecido nada é aceito');
-  const ack=await say(second,'q-3','1');
-  assert.match(ack.content,/Autorização registrada/);
-  assert.equal(countOf(second.store,'customers'),1);
-  await second.close();fs.rmSync(directory,{recursive:true,force:true});
-});
-
-test('M8: expired, tampered, truncated, foreign-key and malformed links are refused and create nothing',async t=>{
-  t.mock.timers.enable({apis:['Date'],now:new Date('2026-06-15T12:00:00Z')});
-  const ctx=await boot(t),invitation=await say(ctx,'x-1','Olá'),link=linkOf(invitation.content),token=decodeURIComponent(link.split('/').at(-1));
-  const {privacy}=ctx.runtime;
-  assert.ok(privacy.pending(token),'o token recém-emitido vale');
-  const flip=token.slice(0,-3)+(token.at(-3)==='A'?'B':'A')+token.slice(-2);
-  for(const bad of [flip,token.slice(0,-5),token+'x','','s1_','s1_abc','lixo',`${token}.${token}`])assert.equal(privacy.pending(bad),null,'inválido: '+bad.slice(0,12));
-  assert.throws(()=>privacy.accept(flip),/expirou ou já foi utilizado/);
-  assert.equal(privacy.pending(token.replace(/^s1_/,'s2_')),null,'outra versão do formato');
-  const foreign=await boot(t,{settings:null});
-  assert.equal(foreign.runtime.privacy.pending(token),null,'a chave de outro banco não abre o token');
-  t.mock.timers.tick(47*3600000);
-  assert.ok(privacy.pending(token),'ainda vale em 47 h');
-  t.mock.timers.tick(2*3600000);
-  assert.equal(privacy.pending(token),null,'vencido depois de 48 h');
-  assert.throws(()=>privacy.accept(token),/expirou ou já foi utilizado/);
-  assert.equal((await fetch(ctx.base+link)).status,410);
-  assert.equal(countOf(ctx.store,'customers'),0);assert.equal(countOf(ctx.store,'customer_consents'),0);
-});
-
-test('M8: declining through the link writes the suppression and the same link cannot accept afterwards',async t=>{
-  const ctx=await boot(t),invitation=await say(ctx,'z-1','Olá'),link=linkOf(invitation.content);
-  const declined=await post(ctx,link+'/decline');
-  assert.equal(declined.status,200);assert.match(await declined.text(),/Solicitação encerrada/);
-  assert.equal(countOf(ctx.store,'customers'),0);assert.equal(countOf(ctx.store,'consent_suppressions'),1);
-  assert.equal((await post(ctx,link+'/accept')).status,400);
-  assert.equal(countOf(ctx.store,'customers'),0);
-  assert.deepEqual(fileHits(ctx.dir,[PHONE]),[]);
-  // Refused by the link (no refusal message was sent in the chat): the first later message gets the notice, once, and never an invitation.
-  const notice=await silent(ctx,'z-2','oi?');
-  assert.equal(notice.length,1);assert.match(notice[0].content,/não aceit/i);assert.doesNotMatch(notice[0].content,/1 - ACEITAR/);
-  assert.deepEqual(await silent(ctx,'z-3','alô'),[]);
-  assert.equal(countOf(ctx.store,'customers'),0);
-});
-
-test('M8: customers that already exist keep working (invitation by their record, accepted ones are answered) and the test-only scope still applies',async t=>{
-  const ctx=await boot(t,{settings:{autoReply:true,replyScope:'test',testPhone:PHONE}});
-  const existing=ctx.runtime.core.createCustomer({name:'Cliente Antigo',phone:PHONE});
-  const invitation=await say(ctx,'e-1','Olá');
-  assert.match(invitation.content,/1 - ACEITAR/);
-  assert.equal(ctx.store.one('SELECT status FROM customer_consents WHERE customer_id=?',existing.id).status,'pending','quem já existe segue o fluxo anterior');
-  const ack=await say(ctx,'e-2','1');assert.match(ack.content,/Autorização registrada/);
-  assert.equal(countOf(ctx.store,'customers'),1);
-  assert.ok((await say(ctx,'e-3','Quero agendar uma revisão')).content.length>0);
-  // Another number, outside the test scope: nothing is sent and nothing is stored.
-  assert.deepEqual(await silent(ctx,'e-4','oi',OTHER),[]);
-  assert.equal(countOf(ctx.store,'customers'),1);assert.deepEqual(sweep(ctx.store.db,[OTHER]),[]);
-});
-
-test('M8: automatic replies off: no invitation and no record for a new number',async t=>{
-  const ctx=await boot(t,{settings:{autoReply:false,replyScope:'all'}});
-  assert.deepEqual(await silent(ctx,'f-1','oi'),[]);
-  assert.equal(countOf(ctx.store,'customers'),0);assert.deepEqual(sweep(ctx.store.db,[PHONE]),[]);
+test('test-only scope and automatic replies off still apply, without creating records outside the scope',async t=>{
+  const scoped=await boot(t,{settings:{autoReply:true,replyScope:'test',testPhone:PHONE}});
+  assert.ok((await say(scoped,'e-1','Olá')).content.length>0);
+  assert.deepEqual(await silent(scoped,'e-2','oi',OTHER),[]);
+  assert.equal(scoped.store.one('SELECT id FROM customers WHERE phone=?',OTHER),undefined);
+  const off=await boot(t,{settings:{autoReply:false,replyScope:'all'}});
+  assert.deepEqual(await silent(off,'f-1','oi'),[]);
+  assert.equal(countOf(off.store,'customers'),0);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -293,21 +167,16 @@ async function ask(w,text){
 const AI_WORDS=/assistente virtual com inteligência artificial/i;
 const stage=w=>JSON.parse(w.core.required('conversations',w.c.id).state_json).stage;
 
-test('M9: the consent invitation, its acknowledgement and the first answer say "assistente virtual com inteligência artificial" (constant in server/ai-notice.js)',async t=>{
+test('M9: the first answer says "assistente virtual com inteligência artificial" (constant in server/ai-notice.js), with no acceptance gate before it',async t=>{
   assert.equal(AI_NOTICE_SHORT,'assistente virtual com inteligência artificial');
   const ctx=await boot(t,{settings:{autoReply:true,replyScope:'all',name:'Oficina - Kodex',business:{segment:'oficina',assistantName:'Duda'}}});
-  const invitation=await say(ctx,'i-1','Olá');
-  assert.match(invitation.content,AI_WORDS);assert.match(invitation.content,/Duda/);assert.match(invitation.content,/Oficina - Kodex/);
-  assert.match(invitation.content,/1 - ACEITAR/);assert.match(invitation.content,/2 - RECUSAR/);assert.match(invitation.content,/https:\/\/motobot\.example\.test\/consent\//);
-  const ack=await say(ctx,'i-2','1');
-  assert.match(ack.content,/Autorização registrada/);assert.match(ack.content,AI_WORDS);
-  const first=await say(ctx,'i-3','Olá');
-  assert.match(first.content,AI_WORDS,'a primeira resposta depois do aceite se apresenta como IA');assert.match(first.content,/Sou a Duda/);assert.match(first.content,/ATENDENTE/);
-  const again=await say(ctx,'i-4','menu');
+  const first=await say(ctx,'i-1','Olá');
+  assert.match(first.content,AI_WORDS);assert.match(first.content,/Sou a Duda/);assert.match(first.content,/Oficina - Kodex/);assert.match(first.content,/ATENDENTE/);
+  assert.doesNotMatch(first.content,/ACEITAR|RECUSAR|\/consent\//);
+  const again=await say(ctx,'i-2','menu');
   assert.doesNotMatch(again.content,/Sou a Duda/,'a apresentação não se repete a cada mensagem');
-  // A customer that already exists is invited with the same notice.
   const existing=await boot(t,{settings:{autoReply:true,replyScope:'all'}});existing.runtime.core.createCustomer({name:'Cliente Antigo',phone:PHONE});
-  assert.match((await say(existing,'i-5','Olá')).content,AI_WORDS);
+  assert.match((await say(existing,'i-3','Olá')).content,AI_WORDS);
 });
 
 test('M9: the instructions of the model require honesty about being an AI and forbid claiming to be human; they travel in the request',async t=>{
@@ -488,7 +357,7 @@ function termWorld(t,{email='privacidade@oficina.example',settings={}}={}){
 }
 const plain=html=>html.replace(/<[^>]+>/g,' ').replace(/&#39;/g,"'").replace(/&amp;/g,'&').replace(/\s+/g,' ');
 
-test('M11: the term served at /consent says what the code does (controller, operator, AI assistant, provider, human review, rights, channel)',t=>{
+test('M11: the internal term text says what the code does (controller, operator, AI assistant, provider, human review, rights, channel)',t=>{
   const w=termWorld(t),terms=plain(w.privacy.renderTerms(w.token,w.store.settings())),summary=plain(w.privacy.renderConsent(w.token,w.store.settings()));
   for(const [label,text] of [['termo completo',terms],['resumo',summary]]){
     assert.match(text,/assistente virtual com inteligência artificial/,label+': a Lara é uma assistente virtual de IA');
@@ -552,9 +421,10 @@ test('M11: the term version changed, but customers who already accepted the prev
   assert.equal(w.store.one('SELECT terms_version FROM customer_consents WHERE customer_id=?',fresh.id).terms_version,TERMS_VERSION);
 });
 
-test('M11: with LGPD_TOOLS on the consent log keeps the new text of the term (version and copy)',async t=>{
+test('M11: with LGPD_TOOLS on the internal consent log keeps the new text of the term (version and copy)',async t=>{
   const ctx=await boot(t,{env:{LGPD_TOOLS:'1'}});
-  await say(ctx,'t-1','oi');await say(ctx,'t-2','1');
+  const customer=ctx.runtime.core.createCustomer({name:'Cliente Interno',phone:PHONE});
+  ctx.runtime.privacy.invitation(customer.id);ctx.runtime.privacy.acceptPending(customer.id);
   const row=ctx.store.one("SELECT * FROM consents WHERE scope='atendimento'");
   assert.equal(row.text_version,TERMS_VERSION);assert.match(row.text_copy,/operadora/);assert.match(row.text_copy,/assistente virtual com inteligência artificial/);assert.match(row.text_copy,/Conhecimento geral da oficina/);
 });

@@ -71,7 +71,7 @@ test('an admin that is not on the KodeX list acts as manager; KodeX stays admin'
   assert.equal(store.one('SELECT role FROM users WHERE email=?',OLD_OWNER).role,'admin','nada é migrado no banco');
   const login=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({email:OLD_OWNER,password:PASSWORD})});
   assert.equal((await login.json()).user.role,'manager','o login devolve o perfil efetivo');
-  assert.equal((await legacy('/api/whatsapp/disconnect','POST',{})).status,403,'desvincular o número é só da KodeX');
+  assert.equal((await legacy('/api/whatsapp/disconnect','POST',{})).status,200,'o dono (gerente) desconecta o WhatsApp');
   assert.equal((await legacy('/api/export')).status,200,'o perfil efetivo gerente continua com a gestão');
 
   assert.equal(effectiveRole({role:'admin',email:'dono@oficina.test'}),'manager');
@@ -116,7 +116,7 @@ test('the first user is a manager in customer workshops (setup and open signup) 
   assert.equal(session.user.role,'manager');
 });
 
-test('the attendant reads the QR and starts or restarts WhatsApp but cannot unlink the number; mechanic and stock cannot touch it',async t=>{
+test('the attendant reads the QR and starts, restarts or disconnects WhatsApp; mechanic and stock cannot touch it',async t=>{
   const {as,clients,store}=await boot(t);
   const attendant=await as(ATTENDANT),manager=await as(MANAGER),kodex=await as(KODEX),mechanic=await as(MECHANIC),stock=await as(STOCK);
 
@@ -144,7 +144,7 @@ test('the attendant reads the QR and starts or restarts WhatsApp but cannot unli
   }
   for(const call of [mechanic,stock])for(const [url,method] of [['/api/whatsapp','GET'],['/api/whatsapp/start','POST'],['/api/whatsapp/restart','POST'],['/api/whatsapp/disconnect','POST']])assert.equal((await call(url,method,method==='POST'?{}:undefined)).status,403,`${method} ${url}`);
 
-  for(const call of [attendant,manager])assert.equal((await call('/api/whatsapp/disconnect','POST',{})).status,403,'desvincular é só da KodeX');
+  for(const call of [attendant,manager])assert.equal((await call('/api/whatsapp/disconnect','POST',{})).status,200,'quem conecta também desconecta');
   assert.equal((await kodex('/api/whatsapp/disconnect','POST',{})).status,200);
   assert.equal((await (await attendant('/api/whatsapp')).json()).status,'disconnected');
 });
@@ -436,6 +436,7 @@ const ROUTES=[
   ['GET /api/whatsapp',FRONT,200,()=>({url:'/api/whatsapp'})],
   ['POST /api/whatsapp/start',FRONT,200,()=>({url:'/api/whatsapp/start',body:{}})],
   ['POST /api/whatsapp/restart',FRONT,200,()=>({url:'/api/whatsapp/restart',body:{}})],
+  ['POST /api/whatsapp/disconnect',FRONT,200,()=>({url:'/api/whatsapp/disconnect',body:{}})],
   // --- gestão e configuração: o atendente NÃO entra ---
   ['PATCH /api/settings',MANAGEMENT,200,()=>({url:'/api/settings',body:COMPANY})],
   ['GET /api/insights',MANAGEMENT,200,()=>({url:'/api/insights'})],
@@ -450,7 +451,6 @@ const ROUTES=[
   ['POST /api/customers/import',MANAGEMENT,200,()=>({url:'/api/customers/import',body:{content:'nome;telefone\nMatriz;619'+String(10000000+Math.floor(Math.random()*89999999)),format:'csv'}})],
   ['POST /api/orders/:id/payment',MANAGEMENT,200,f=>({url:'/api/orders/'+f.order().id+'/payment',body:{method:'pix'}})],
   ['GET /api/export',MANAGEMENT,200,()=>({url:'/api/export'})],
-  ['POST /api/whatsapp/disconnect',KODEX_ONLY,200,()=>({url:'/api/whatsapp/disconnect',body:{}})],
   ['POST /api/demo',FRONT,200,()=>({url:'/api/demo',body:{}})]
 ];
 // Rotas /api que não pedem perfil: públicas, de sessão ou de leitura do estado (o conteúdo do /api/state por perfil é testado à parte).
@@ -471,12 +471,12 @@ async function runMatrix(t,routes){
 }
 
 test('matriz perfil × rota (operação): atendente, gerente, dono e KodeX operam; mecânico e estoque só o que já podiam',async t=>{
-  const operation=ROUTES.filter(([route])=>!GESTAO.includes(route)&&route!=='POST /api/whatsapp/disconnect'&&route!=='POST /api/demo');
+  const operation=ROUTES.filter(([route])=>!GESTAO.includes(route)&&route!=='POST /api/demo');
   await runMatrix(t,operation);
 });
 
-test('matriz perfil × rota (gestão e configuração): o atendente recebe 403 em tudo; gerente, dono e KodeX passam; desvincular o WhatsApp é só da KodeX',async t=>{
-  const management=ROUTES.filter(([route])=>GESTAO.includes(route)||route==='POST /api/whatsapp/disconnect'||route==='POST /api/demo');
+test('matriz perfil × rota (gestão e configuração): o atendente recebe 403 em tudo; gerente, dono e KodeX passam',async t=>{
+  const management=ROUTES.filter(([route])=>GESTAO.includes(route)||route==='POST /api/demo');
   const world=await runMatrix(t,management);
   // O atendente barrado não alterou nada: a empresa, as campanhas e a trilha continuam como estavam.
   assert.equal(world.store.one("SELECT COUNT(*) n FROM audit WHERE action='business_export'").n,3,'só kodex, gerente e dono exportaram');
@@ -490,7 +490,7 @@ test('gerente, dono e KodeX têm tudo o que o atendente tem em toda rota (gerent
   }
   assert.ok(GESTAO.length>=9,'a lista de rotas de gestão foi reconhecida');
   for(const route of GESTAO)assert.ok(!ROUTES.find(([r])=>r===route)[1].includes('attendant'),`o atendente não entra em ${route}`);
-  for(const route of ['POST /api/whatsapp/disconnect'])assert.deepEqual(ROUTES.find(([r])=>r===route)[1],KODEX_ONLY);
+  assert.deepEqual(ROUTES.find(([r])=>r==='POST /api/whatsapp/disconnect')[1],FRONT,'desconectar segue a regra de conectar');
 });
 
 test('toda rota /api de server/app.js está classificada na matriz perfil × rota (uma rota nova sem classificação derruba este teste)',()=>{

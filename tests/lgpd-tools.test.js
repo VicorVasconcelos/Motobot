@@ -13,7 +13,6 @@ import {createStore} from '../server/db.js';
 import {createCore} from '../server/core.js';
 import {createPlatform} from '../server/platform.js';
 import {resolveTenantDir} from '../server/lgpd-master.js';
-import {TERMS_VERSION} from '../server/privacy.js';
 import {enabled,eraseGraceDays,truncateIp,purgePlan,LGPD_AUDIT_CODES,createLgpd,makeScrubber} from '../server/lgpd.js';
 import * as LGPD from '../server/lgpd.js';
 import * as LGPD_SCHEMAS from '../server/lgpd-schema.js';
@@ -46,7 +45,7 @@ const incoming=(id,{body='Olá',phone=PHONE_A}={})=>({id:{_serialized:id},from:p
 async function bootApp(t,{flag=false,calendarRemove,clock,env={},purgeLimits}={}){
   const dir=tmp('motobot-lgpd-'),store=createStore(dir),auth=createAuth(store),client=new FakeClient(),ids={};
   for(const [label,email,role] of PROFILES)ids[label]=auth.createUser({name:'Pessoa '+label,email,password:PASSWORD,role},{allowKodex:email===KODEX}).id;
-  const runtime=createApp(store,{env:{...(flag?{LGPD_TOOLS:'1'}:{}),...env},clientFactory:()=>client,publicUrl:'https://motobot.example.test',calendarRemove,lgpdClock:clock,lgpdPurgeLimits:purgeLimits}),server=createServer(runtime.app);
+  const runtime=createApp(store,{env:{...(flag?{LGPD_TOOLS:'1'}:{}),...env},clientFactory:()=>client,publicUrl:'https://motobot.example.test',syncQuietMs:20,syncMaxMs:100,calendarRemove,lgpdClock:clock,lgpdPurgeLimits:purgeLimits}),server=createServer(runtime.app);
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base='http://127.0.0.1:'+server.address().port;
   t.after(async()=>{await runtime.wa.stop();await new Promise(resolve=>server.close(resolve));store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
@@ -64,7 +63,7 @@ const say=async(ctx,id,body,phone=PHONE_A)=>{
   ctx.client.emit('message',incoming(id,{body,phone}));
   return next;
 };
-// The same conversation (invitation, "1", a greeting and a revocation); the one-time link is the only thing that differs between runs.
+// The same conversation (greeting, "1", another greeting and a revocation): no acceptance gate in either run.
 async function whatsappScenario(t,flag){
   const ctx=await bootApp(t,{flag});
   ctx.store.saveSettings({autoReply:true,replyScope:'test',testPhone:PHONE_A});
@@ -241,19 +240,17 @@ test('flag OFF: the open signup, the master settings and the master LGPD routes 
   assert.ok(fs.existsSync(path.join(ctx.dir,'tenants',company.id)),'nenhum diretório foi tocado');
 });
 
-test('flag OFF: the WhatsApp consent flow writes no consent log, and the bot says exactly the same thing as with the flag on',async t=>{
+test('flag OFF: the WhatsApp conversation writes no consent log, and the bot says exactly the same thing as with the flag on',async t=>{
   const off=await whatsappScenario(t,false),on=await whatsappScenario(t,true);
   assert.equal(off.sent.length,4);
   assert.deepEqual(off.sent,on.sent,'as respostas do bot são idênticas com a flag ligada ou desligada');
-  assert.match(off.sent[0],/1 - ACEITAR/);
-  assert.match(off.sent[1],/Autorização registrada/);
+  assert.doesNotMatch(off.sent.join('\n'),/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/,'sem gate de aceite no começo da conversa');
   assert.match(off.sent[3],/Sua autorização foi retirada/);
   assert.equal(countOf(off.ctx.store,'consents'),0);
-  assert.ok(countOf(on.ctx.store,'consents')>=4);
+  assert.equal(countOf(on.ctx.store,'consents'),0,'conversa normal não grava aceite que não houve');
   const actions=ctx=>ctx.store.all('SELECT action FROM audit ORDER BY rowid').map(r=>r.action);
   assert.deepEqual(actions(off.ctx),actions(on.ctx),'a trilha existente é a mesma');
-  const statuses=ctx=>ctx.store.all('SELECT status,terms_version,memory_enabled FROM customer_consents');
-  assert.deepEqual(statuses(off.ctx),statuses(on.ctx),'a tabela customer_consents é a mesma');
+  assert.equal(countOf(off.ctx.store,'customer_consents'),0);
   assert.equal(countOf(off.ctx.store,'lgpd_requests'),0);
 });
 
@@ -261,44 +258,18 @@ test('flag OFF: the WhatsApp consent flow writes no consent log, and the bot say
 // 2. M2 — consent log
 // ---------------------------------------------------------------------------------------------------------------------
 
-test('consent log (flag on): WhatsApp "1", revocation, "2" and the link are each recorded with version, text hash, text copy, channel and truncated IP',async t=>{
+test('no acceptance gate (flag on): a normal WhatsApp conversation creates the customer, answers at once and writes no consent log',async t=>{
   const ctx=await bootApp(t,{flag:true});
   ctx.store.saveSettings({autoReply:true,replyScope:'all'});
   await ctx.runtime.wa.start();
-  const customerOf=phone=>ctx.store.one('SELECT id FROM customers WHERE phone=?',phone).id;
-  const rowsOf=customerId=>ctx.store.all('SELECT * FROM consents WHERE subject_type=? AND subject_id=? ORDER BY rowid','customer',customerId);
-  // A: "1" in the chat, then revokes.
-  await say(ctx,'a1','Olá',PHONE_A);await say(ctx,'a2','1',PHONE_A);await say(ctx,'a3','oi',PHONE_A);await say(ctx,'a4','REVOGAR AUTORIZAÇÃO',PHONE_A);
-  const a=rowsOf(customerOf(PHONE_A));
-  assert.deepEqual(a.map(r=>[r.scope,r.granted,r.channel]),[['atendimento',1,'whatsapp'],['memoria',1,'whatsapp'],['atendimento',0,'whatsapp'],['memoria',0,'whatsapp']]);
-  for(const row of a){
-    assert.equal(row.text_version,TERMS_VERSION);
-    assert.match(row.text_copy,/Termo de atendimento e uso de memória/);
-    assert.match(row.text_copy,/Conhecimento geral da oficina/,'a cópia é o texto completo que o cliente pode ler');
-    assert.ok(!/<[a-z]/i.test(row.text_copy)&&!/consent\/[A-Za-z0-9_-]{40}/.test(row.text_copy),'texto puro, sem HTML nem o link de uso único');
-    assert.equal(row.text_sha256,sha(row.text_copy),'o hash é o SHA-256 da cópia');
-    assert.match(row.created_at,/^\d{4}-\d{2}-\d{2}T/);
-    assert.equal(typeof JSON.parse(row.meta),'object');
-  }
-  // B: "2" declines. M8 (approved by the owner): a refusal creates no customer, so there is no subject to log; only the keyed suppression remains and the log does not grow.
-  const loggedBefore=countOf(ctx.store,'consents');
-  await say(ctx,'b1','Olá',PHONE_B);await say(ctx,'b2','2',PHONE_B);
-  assert.equal(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_B),undefined);
-  assert.equal(countOf(ctx.store,'consent_suppressions'),1);
-  assert.equal(countOf(ctx.store,'consents'),loggedBefore,'a recusa não cria cliente nem registro no log');
-  // C: accepts by the link on the web.
-  const phoneC='5511966665555',invitation=await say(ctx,'c1','Olá',phoneC),token=/\/consent\/([A-Za-z0-9_-]{40,})/.exec(invitation.content)[1];
-  const accepted=await fetch(`${ctx.base}/consent/${token}/accept`,{method:'POST'});
-  assert.equal(accepted.status,200);
-  const c=rowsOf(customerOf(phoneC));
-  assert.deepEqual(c.map(r=>[r.scope,r.granted,r.channel]),[['atendimento',1,'web'],['memoria',1,'web']]);
-  assert.equal(JSON.parse(c[0].meta).ip,'127.0.0.0/24','só o /24 do endereço é guardado');
-  assert.ok(!JSON.stringify(c.map(r=>r.meta)).includes('127.0.0.1'));
-  assert.equal(JSON.parse(c[0].meta).ua,undefined,'o navegador não é guardado por padrão');
-  assert.ok(!JSON.stringify(c).includes(token),'o token do link nunca entra no log');
-  // the existing state machine is intact.
-  assert.equal(ctx.runtime.privacy.accepted(customerOf(phoneC)),true);
-  assert.equal(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_B),undefined,'quem recusou segue sem cadastro');
+  const first=await say(ctx,'a1','Olá',PHONE_A);
+  assert.doesNotMatch(first.content,/ACEITAR|RECUSAR|\/consent\/|Autorização registrada/);
+  assert.ok(ctx.store.one('SELECT id FROM customers WHERE phone=?',PHONE_A),'cliente criado na primeira mensagem');
+  const second=await say(ctx,'a2','Quero agendar uma revisão',PHONE_A);
+  assert.ok(second.content.length>0);
+  assert.equal(countOf(ctx.store,'consents'),0,'nenhum aceite inventado no log');
+  assert.equal(countOf(ctx.store,'customer_consents'),0);
+  assert.equal((await fetch(ctx.base+'/consent/qualquer-token')).status,404,'a rota pública do gate não existe mais');
 });
 
 test('GET /api/lgpd/consents?customer_id= answers managers and KodeX only, and only about the customer asked',async t=>{
