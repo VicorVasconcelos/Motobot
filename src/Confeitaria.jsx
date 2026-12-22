@@ -247,7 +247,7 @@ export function ConfeitariaCompany({d,mutate,act,canManage}){
       </div>
       <p className="muted">Página pública: <a href={`${APP_BASE}/catalogo`} target="_blank" rel="noreferrer">{APP_BASE}/catalogo</a></p>
     </Panel>
-    <Panel title="Horário de funcionamento" detail={canManage?'Abertura, fechamento, pausa de almoço e feriados. A página pública e a Lara usam estes horários.':'Somente a gerente altera o horário. A página pública e a Lara usam estes horários.'} action={canManage&&!editingHours&&<Button small secondary onClick={startEditingHours}>Editar horários e feriados</Button>}>
+    <Panel title="Horário de funcionamento" detail={canManage?'Abertura, fechamento, pausa de almoço e feriados. A página pública e a Lara usam estes horários. Feriado ou folga: cadastre a data em Editar horários e feriados; a Lara recusa encomenda nesse dia. Sem cadastro, vale o horário normal do dia da semana.':'Somente a gerente altera o horário. A página pública e a Lara usam estes horários.'} action={canManage&&!editingHours&&<Button small secondary onClick={startEditingHours}>Editar horários e feriados</Button>}>
       {editingHours&&hours?(
         <form onSubmit={saveHours} ref={hoursRoot} noValidate aria-label="Horário de funcionamento">
           <BusinessHoursFields value={hours} onChange={setHours} errors={showHoursErrors?validateHours(hours,{today:d.today}):null} today={d.today}/>

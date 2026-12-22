@@ -517,7 +517,7 @@ test('contexto da Denise: nome, tema e data não são perguntados de novo; escol
   assert.match(bot.respond(c,'10:00').text,/retirar|Uber/i,'data guardada não é pedida de novo');
 });
 
-test('produto fora do cadastro não ganha preço inventado e oferece chamar a Denise com contexto',t=>{
+test('produto fora do cadastro não ganha preço inventado nem oferta espontânea; Denise só se insistir e aceitar',t=>{
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store));
   for(const [message,pattern] of [
@@ -528,9 +528,11 @@ test('produto fora do cadastro não ganha preço inventado e oferece chamar a De
   ]){
     const c=conversation(f.store),answer=bot.respond(c,message);
     assert.match(answer.text,pattern,message);
-    assert.match(answer.text,/Quer que eu chame a Denise/,message);
+    assert.doesNotMatch(answer.text,/Quer que eu chame a Denise|atendente humana/,message+' sem oferta espontânea');
     assert.doesNotMatch(answer.text,/R\$ (65|75|85|2,50)/,message);
     assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0,message+' sem escalação automática');
+    assert.match(bot.respond(c,'quero esse mesmo, consegue cotar pra mim?').text,/Quer que eu chame a Denise/,message+' insistindo oferece');
+    assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,0,message+' oferta não escala');
     assert.match(bot.respond(c,'sim').text,/chamei a Denise/,message);
     assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1,message);
   }
@@ -802,12 +804,13 @@ test('correções do teste do simulador: kit certo, horário/feriado, Pix, info,
   assert.match(info.text,/sinal de 50%/);assert.match(info.text,/pelo menos 3 dias de antecedência/);
   assert.doesNotMatch(info.text,new RegExp(DENISE_CONFIG.regras.pixKey));
   assert.match(bot.respond(conversation(f.store),'precisa pedir com quanta antecedencia?').text,/3 dias de antecedência/);
-  // Bento + docinhos na mesma mensagem: responde os dois, oferece e não escala.
+  // Bento + docinhos na mesma mensagem: responde os dois, sem oferta espontânea.
   const c4=conversation(f.store);
   const outside=bot.respond(c4,'e vcs fazem bento cake? e docinhos avulsos, tipo só 50 brigadeiros sem kit?');
   assert.match(outside.text,/bolinho pequeno/);assert.match(outside.text,/Nos kits já entram brigadeiros/);
-  assert.match(outside.text,/Quer que eu chame a Denise/);
+  assert.doesNotMatch(outside.text,/Quer que eu chame a Denise|atendente humana/,'sem oferta espontânea de atendente');
   assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c4.id).human,0);
+  assert.match(bot.respond(c4,'quero esse mesmo, consegue cotar?').text,/Quer que eu chame a Denise/,'insistindo, oferece');
   assert.match(bot.respond(c4,'não').text,/seguimos por aqui/,'sem silêncio depois da oferta');
   // Feriado/folga e horário fora do funcionamento recusados com alternativa.
   const closedDay=futureDay(20);
@@ -850,4 +853,73 @@ test('correções do teste do simulador: kit certo, horário/feriado, Pix, info,
   const price=await aiBot.respond(c7,'por enqto só queria saber preço msm, quanto sai o kit pra 20 pessoas? não vou encomendar ainda não');
   assert.doesNotMatch(price.text,/Eu sou a Lara/,'apresentação não repete na segunda mensagem');
   assert.match(price.text,/Kit Festa 20 pessoas custa/);
+});
+
+test('reteste final: data/horário pré-informados validados, feriado e sem oferta espontânea',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  const nextChristmas=()=>{let year=Number(localClock().day.slice(0,4));let day=`${year}-12-25`;
+    if(day<addDays(localClock().day,10))day=`${year+1}-12-25`;return day;};
+  const christmas=nextChristmas(),christmasBr=brDate(christmas);
+  // 25/12 às 20h pré-informado na primeira mensagem: recusa o horário com
+  // alternativa, sem resumo nem CONFIRMAR, preservando kit e tema.
+  const c1=conversation(f.store);
+  const refused=bot.respond(c1,`quero kit pra 20 pessoas sem decoração, tema dinossauro, retirada dia ${christmasBr} às 20:00`);
+  assert.match(refused.text,/não está aberta/,'horário pré-informado fora do funcionamento é recusado');
+  assert.match(refused.text,/nosso horário nesse dia é/,'recusa traz o horário do dia');
+  assert.doesNotMatch(refused.text,/Confira sua encomenda|CONFIRMAR/,'não chega ao resumo');
+  assert.match(bot.respond(c1,'11:00').text,/massa/i,'corrigido o horário, volta à etapa interrompida');
+  bot.respond(c1,'branca');bot.respond(c1,'ninho');bot.respond(c1,'nenhum');
+  assert.match(bot.respond(c1,'retirada').text,/seu nome/i,'data e horário guardados não são pedidos de novo');
+  const summary=bot.respond(c1,'Mariana');
+  assert.match(summary.text,/Kit Festa 20 pessoas/);
+  assert.match(summary.text,new RegExp(`${christmasBr.replaceAll('/','\\/')} às 11:00`));
+  assert.match(summary.text,/feriado de Natal/,'feriado sem cadastro não é aceito em silêncio');
+  assert.match(summary.text,/Denise confirma/,'aviso sem travar a cliente');
+  assert.match(bot.respond(c1,'confirmar').text,/Encomenda registrada/,'feriado sem cadastro não bloqueia');
+  // Data fechada cadastrada pela gerente, pré-informada: recusada com alternativa.
+  const closedDay=futureDay(20);
+  f.store.saveSettings({closedDates:[{date:closedDay,reason:'Folga'}]});
+  const c2=conversation(f.store);
+  const closed=bot.respond(c2,`quero encomendar um kit pra 10 pessoas sem decoração para ${brDate(closedDay)} às 10:00`);
+  assert.match(closed.text,/não abre \(Folga\)/,'data fechada cadastrada é respeitada pré-informada');
+  assert.match(closed.text,/próxima data disponível/);
+  assert.doesNotMatch(closed.text,/Confira sua encomenda|CONFIRMAR/);
+  f.store.saveSettings({closedDates:[]});
+  // Antecedência pré-informada: recusada com a primeira data possível.
+  const c3=conversation(f.store);
+  const soon=bot.respond(c3,`quero kit pra 10 pessoas sem decoração para ${brDate(futureDay(1))} às 10:00`);
+  assert.match(soon.text,/dias de antecedência/);
+  assert.match(soon.text,/primeira data que tenho disponível/);
+  assert.doesNotMatch(soon.text,/Confira sua encomenda|CONFIRMAR/);
+  // Correção no resumo para dia em que o horário atual não cabe: não resume.
+  let sunday=futureDay(10);
+  while(new Date(sunday+'T12:00:00Z').getUTCDay()!==0)sunday=addDays(sunday,1);
+  const c4=conversation(f.store);
+  bot.respond(c4,'quero kit pra 20 pessoas sem decoração');
+  bot.respond(c4,'tema sereia');bot.respond(c4,'branca');bot.respond(c4,'ninho');bot.respond(c4,'nenhum');
+  let weekday=futureDay(12);while(new Date(weekday+'T12:00:00Z').getUTCDay()===0)weekday=addDays(weekday,1);
+  bot.respond(c4,brDate(weekday));bot.respond(c4,'15:00');bot.respond(c4,'retirada');
+  assert.match(bot.respond(c4,'Ana').text,/Confira sua encomenda/);
+  const moved=bot.respond(c4,`muda a data para ${brDate(sunday)}`);
+  assert.match(moved.text,/não está aberta|nosso horário nesse dia é/,'correção de data valida o horário guardado');
+  assert.doesNotMatch(moved.text,/Confira sua encomenda/,'sem resumo com horário inválido');
+  assert.match(bot.respond(c4,'11:00').text,/Confira sua encomenda/,'corrigido, volta ao resumo');
+  // IA não oferece atendente espontaneamente, mesmo se o modelo tentar.
+  f.store.saveSettings({aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-de-teste'});
+  const aiBot=createConfeitariaConversation(f.store,createCore(f.store),{complete:async()=>'Dá para combinar o tema na decoração da mesa. Posso chamar a Denise para te ajudar com isso. Para quantas pessoas é a festa?'});
+  const thematic=await aiBot.respond(conversation(f.store),'oi, minha filha ama dinossauros, vcs têm ideia pra festa tematica combinando?');
+  assert.equal(thematic.engine,'ia · claude-haiku-5-5');
+  assert.doesNotMatch(thematic.text,/chamar a Denise|atendente/,'oferta espontânea da IA é removida');
+  assert.match(thematic.text,/quantas pessoas/);
+  // Remarcação oferece a Denise e só escala se a cliente aceitar.
+  const c5=conversation(f.store);
+  const reschedule=bot.respond(c5,'preciso remarcar minha encomenda');
+  assert.match(reschedule.text,/Quer que eu chame a Denise/);
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c5.id).human,0,'oferta não escala');
+  assert.match(bot.respond(c5,'sim').text,/chamei a Denise/);
+  assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c5.id).human,1);
+  // Tela da gerente deixa claro como cadastrar feriado e o efeito na Lara.
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  assert.match(jsx,/cadastre a data em Editar horários e feriados; a Lara recusa encomenda nesse dia/);
 });
