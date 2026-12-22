@@ -35,6 +35,14 @@ function conversation(store){
     conv.id,c.id,'demo','{}',now());
   return conv;
 }
+function namedConversation(store,name,isDemo=0){
+  const c={id:id(),name,phone:'55619'+String(10000000+Math.floor(Math.random()*89999999))};
+  store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',c.id,c.name,c.phone,'',isDemo,now());
+  const conv={id:id(),customer_id:c.id,channel:isDemo?'demo':'whatsapp',state_json:'{}'};
+  store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,NULL,0,?,0,?)',
+    conv.id,c.id,conv.channel,'{}',now());
+  return conv;
+}
 const futureDay=(n=10)=>addDays(localClock().day,n);
 
 test('seed da Denise grava cadastro real, marca e horários uma única vez',t=>{
@@ -124,7 +132,8 @@ test('Lara fecha encomenda vinda da página, com sinal, Pix e saldo antes da ret
   assert.match(answer.text,/Total: R\$ 395,00/);
   assert.match(answer.text,/antes da retirada ou da entrega/);
   answer=bot.respond(c,'confirmar');
-  assert.match(answer.text,/Encomenda registrada, Victor! Código DF-/);
+  assert.match(answer.text,/Encomenda registrada! Código DF-/,'fechamento alterna sem repetir o nome do resumo');
+  assert.doesNotMatch(answer.text,/Victor/,'nome não repete na fala seguinte ao resumo');
   assert.match(answer.text,/Retirada na Quadra 103 do Total Ville, Santa Maria\/DF/,'confirmação reafirma a retirada');
   assert.equal((answer.text.match(/antes da retirada ou da entrega/g)||[]).length,1,'saldo sem frase duplicada');
   assert.match(answer.text,/Pix 61993453397/,'Pix só depois da confirmação');
@@ -392,7 +401,7 @@ test('pedido em andamento sobrevive ao handoff e à devolução ao bot',t=>{
   // Painel devolve ao bot (mesma atualização da rota de conversas).
   f.store.run('UPDATE conversations SET human=0,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?',c.id);
   const resumed=bot.respond(c,'confirmar');
-  assert.match(resumed.text,/Encomenda registrada, Maria! Código DF-/,'retoma do confirmar, sem reiniciar o menu');
+  assert.match(resumed.text,/Encomenda registrada! Código DF-/,'retoma do confirmar, sem reiniciar o menu');
   assert.equal(f.store.one('SELECT total FROM confeitaria_orders').total,35500);
 });
 
@@ -508,7 +517,8 @@ test('contexto da Denise: nome, tema e data não são perguntados de novo; escol
   assert.match(start.text,/massa/i,'tema e data voluntários são guardados e o fluxo segue');
   assert.doesNotMatch(start.text,/Qual é o tema|Para qual data/);
   const choosing=bot.respond(c,'Ainda estou escolhendo');
-  assert.match(choosing.text,/Sem pressa, Denise/);
+  assert.match(choosing.text,/Sem pressa\./,'pausa alterna sem repetir o nome');
+  assert.doesNotMatch(choosing.text,/Denise/,'nome não aparece em toda fala');
   assert.match(choosing.text,/tema Princesas/);
   assert.match(choosing.text,new RegExp(brDate(day).replaceAll('/','\\/')));
   assert.doesNotMatch(choosing.text,/Qual massa você prefere/,'pausa não repete a pergunta');
@@ -922,4 +932,92 @@ test('reteste final: data/horário pré-informados validados, feriado e sem ofer
   // Tela da gerente deixa claro como cadastrar feriado e o efeito na Lara.
   const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
   assert.match(jsx,/cadastre a data em Editar horários e feriados; a Lara recusa encomenda nesse dia/);
+});
+
+
+test('Lara chama pelo primeiro nome uma mensagem sim e outra não',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  const count=(text,name)=>[...text.matchAll(new RegExp(`\\b${name}\\b`,'g'))].length;
+  // Nome do perfil conhecido: alterna do começo ao fechamento, só o
+  // primeiro nome, sem duplicar no resumo e sem repetir na confirmação.
+  const c=namedConversation(f.store,'Mariana Costa Souza');
+  const answers=[
+    bot.respond(c,'Oi'),
+    bot.respond(c,'Quanto custa o Kit Festa para 20 pessoas?'),
+    bot.respond(c,'sim'),
+    bot.respond(c,'não'),
+    bot.respond(c,'tema sereia'),
+    bot.respond(c,'branca'),
+    bot.respond(c,'ninho'),
+    bot.respond(c,'nenhum'),
+    bot.respond(c,brDate(futureDay(10))),
+    bot.respond(c,'10:00'),
+    bot.respond(c,'retirada'),
+    bot.respond(c,'confirmar')
+  ];
+  assert.deepEqual(answers.map(a=>count(a.text,'Mariana')>0),
+    [true,false,true,false,true,false,true,false,true,false,true,false],
+    'uma mensagem com nome, outra sem, em toda a conversa');
+  assert.ok(answers.every(a=>count(a.text,'Mariana')<=1),'nome nunca duplicado na mesma fala');
+  assert.ok(answers.every(a=>!/Costa|Souza/.test(a.text)),'só o primeiro nome, nunca o nome completo');
+  assert.match(answers[0].text,/(Bom dia|Boa tarde|Boa noite), Mariana! Eu sou a Lara/,'abertura natural com nome');
+  assert.match(answers[10].text,/Cliente: Mariana/,'resumo traz o nome uma vez');
+  assert.match(answers[11].text,/Encomenda registrada! Código DF-/,'fechamento sem repetir o nome');
+  // Estado é por conversa e por base: outra conversa da mesma cliente e a
+  // demonstração começam a própria alternância, sem vazar uma para a outra.
+  const loja2=namedConversation(f.store,'Mariana Costa Souza',0);
+  const demo=namedConversation(f.store,'Mariana Costa Souza',1);
+  assert.match(bot.respond(loja2,'Oi').text,/Mariana/,'nova conversa começa com nome');
+  assert.match(bot.respond(demo,'Oi').text,/Mariana/,'demonstração tem estado próprio');
+  assert.doesNotMatch(bot.respond(loja2,'Oi').text,/Mariana/,'loja alterna sem afetar a demonstração');
+  assert.doesNotMatch(bot.respond(demo,'Oi').text,/Mariana/,'demonstração alterna no próprio estado');
+  assert.match(bot.respond(loja2,'Quanto custa o Kit Festa para 10 pessoas?').text,/Mariana/);
+  assert.match(bot.respond(demo,'Quanto custa o Kit Festa para 10 pessoas?').text,/Mariana/);
+  // Nome coletado no fluxo: Prazer conta como a fala com nome, a seguinte
+  // não repete e a outra volta a chamar, só pelo primeiro nome.
+  const collected=conversation(f.store);
+  assert.doesNotMatch(bot.respond(collected,'Oi').text,/Beatriz/,'sem nome conhecido, nada é inventado');
+  const prazer=bot.respond(collected,'Meu nome é Beatriz Lima');
+  assert.match(prazer.text,/Prazer, Beatriz!/);
+  assert.doesNotMatch(prazer.text,/Lima/);
+  assert.doesNotMatch(bot.respond(collected,'Oi').text,/Beatriz/,'fala seguinte sem nome');
+  assert.match(bot.respond(collected,'Quanto custa o Kit Festa para 10 pessoas?').text,/Beatriz/,'depois volta a chamar pelo nome');
+  // Sem nome conhecido o comportamento é o de sempre, sem vocativo inventado.
+  const anonymous=conversation(f.store);
+  assert.doesNotMatch(bot.respond(anonymous,'Oi').text,/Cliente,/);
+  assert.doesNotMatch(bot.respond(anonymous,'Quanto custa o Kit Festa para 10 pessoas?').text,/Cliente,/);
+});
+
+test('IA da confeitaria respeita a alternância do nome',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  f.store.saveSettings({aiEnabled:true,aiProvider:'anthropic',aiModel:'claude-haiku-5-5',aiKey:'chave-de-teste'});
+  const seen=[];let calls=0;
+  const replies=[
+    // Turno com nome: modelo não usa, o sistema garante uma vez.
+    'Dá para combinar o tema na decoração da mesa e no topo do bolo. Para quantas pessoas é a festa?',
+    // Turno sem nome: modelo tenta usar, validação rejeita e o retry corrige.
+    'Camila, dá para combinar o tema na decoração da mesa. Para quantas pessoas é a festa?',
+    'Dá para combinar o tema na decoração da mesa. Para quantas pessoas é a festa?',
+    // Turno com nome de novo: modelo repete, validação rejeita e corrige.
+    'Camila, que legal! Camila, dá para combinar o tema na decoração. Para quantas pessoas é a festa?',
+    'Oi, Camila! Dá para combinar o tema na decoração da mesa. Para quantas pessoas é a festa?'
+  ];
+  const ai={complete:async messages=>{seen.push(messages);return replies[calls++];}};
+  const bot=createConfeitariaConversation(f.store,createCore(f.store),ai);
+  const c=namedConversation(f.store,'Camila Rocha');
+  const first=await bot.respond(c,'Vocês fazem festa temática para criança? Como funciona?');
+  assert.equal(first.engine,'ia · claude-haiku-5-5');
+  assert.equal([...first.text.matchAll(/\bCamila\b/g)].length,1,'nome uma única vez no turno dele');
+  assert.doesNotMatch(first.text,/Rocha/,'só o primeiro nome');
+  assert.match(seen[0][0].content,/chame a cliente pelo primeiro nome Camila uma única vez/,'instrução do turno com nome');
+  const second=await bot.respond(c,'E vocês combinam as cores da decoração com o tema?');
+  assert.equal(second.engine,'ia · claude-haiku-5-5');
+  assert.doesNotMatch(second.text,/Camila/,'turno sem nome não usa, mesmo se o modelo tentar');
+  assert.match(seen[1][0].content,/não chame a cliente pelo nome/,'instrução do turno sem nome');
+  assert.match(seen[2].at(-1).content,/Não use o nome da cliente nesta resposta/,'retry reforça a alternância');
+  const third=await bot.respond(c,'Vocês fazem topo de bolo combinando com o tema?');
+  assert.equal(third.engine,'ia · claude-haiku-5-5');
+  assert.equal([...third.text.matchAll(/\bCamila\b/g)].length,1,'nome repetido pelo modelo é barrado');
+  assert.equal(calls,5,'duas rejeições com retry corretivo');
 });
