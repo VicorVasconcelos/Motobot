@@ -15,7 +15,13 @@ export function buildNotifications(d){
   for(const f of (d.serviceFlows||[]).filter(x=>x.status==='stock_pending'&&!x.is_demo))items.push(flowNotification(f));
   for(const q of (d.quotes||[]).filter(x=>x.status==='analysis'&&!x.is_demo))items.push({key:`quote:${q.id}`,page:'quotes',title:`Solicitação de orçamento ${q.code}`,detail:`${q.customer} · ${q.description.slice(0,70)}`,at:q.created_at});
   for(const p of (d.parts||[]).filter(x=>!x.is_demo&&x.available<=x.minimum))items.push({key:`stock:${p.id}:${p.available}`,page:'stock',title:'Estoque no mínimo',detail:`${p.name} · disponível ${p.available} (mínimo ${p.minimum})`,at:''});
-  if(d.whatsapp&&d.whatsapp.status!=='ready'&&(!d.modules||d.modules.includes('whatsapp'))&&can(d.user,'whatsappConnect'))items.push({key:`whatsapp:${d.whatsapp.status}`,page:'connections',title:'WhatsApp desconectado',detail:'Abra WhatsApp para ler o QR code e reconectar.',at:''});
+  if(d.whatsapp&&d.whatsapp.status!=='ready'&&(!d.modules||d.modules.includes('whatsapp'))&&can(d.user,'whatsappConnect')){
+    const waStatus=d.whatsapp.status;
+    const notice=waStatus==='syncing'?{title:'WhatsApp sincronizando conversas',detail:'A Lara ainda não está respondendo. Aguarde terminar de carregar na tela de WhatsApp.'}
+      :waStatus==='paused'?{title:'Atendimento da Lara pausado',detail:'Pausa automática de segurança. Confira as conversas e reative na tela de WhatsApp.',urgent:true}
+      :{title:'WhatsApp desconectado',detail:'Abra WhatsApp para ler o QR code e reconectar.'};
+    items.push({key:`whatsapp:${waStatus}`,page:'connections',at:'',...notice});
+  }
   return sortNotifications(items);
 }
 

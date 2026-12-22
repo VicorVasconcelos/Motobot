@@ -437,6 +437,7 @@ const ROUTES=[
   ['POST /api/whatsapp/start',FRONT,200,()=>({url:'/api/whatsapp/start',body:{}})],
   ['POST /api/whatsapp/restart',FRONT,200,()=>({url:'/api/whatsapp/restart',body:{}})],
   ['POST /api/whatsapp/disconnect',FRONT,200,()=>({url:'/api/whatsapp/disconnect',body:{}})],
+  ['POST /api/whatsapp/resume',FRONT,200,()=>({url:'/api/whatsapp/resume',body:{}})],
   // --- gestão e configuração: o atendente NÃO entra ---
   ['PATCH /api/settings',MANAGEMENT,200,()=>({url:'/api/settings',body:COMPANY})],
   ['GET /api/insights',MANAGEMENT,200,()=>({url:'/api/insights'})],
@@ -491,6 +492,7 @@ test('gerente, dono e KodeX têm tudo o que o atendente tem em toda rota (gerent
   assert.ok(GESTAO.length>=9,'a lista de rotas de gestão foi reconhecida');
   for(const route of GESTAO)assert.ok(!ROUTES.find(([r])=>r===route)[1].includes('attendant'),`o atendente não entra em ${route}`);
   assert.deepEqual(ROUTES.find(([r])=>r==='POST /api/whatsapp/disconnect')[1],FRONT,'desconectar segue a regra de conectar');
+  assert.deepEqual(ROUTES.find(([r])=>r==='POST /api/whatsapp/resume')[1],FRONT,'reativar segue a regra de conectar');
 });
 
 test('toda rota /api de server/app.js está classificada na matriz perfil × rota (uma rota nova sem classificação derruba este teste)',()=>{

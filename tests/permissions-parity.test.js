@@ -55,7 +55,7 @@ const unique=()=>(++seq)+'-'+Math.random().toString(36).slice(2,8);
 // Each probe returns the HTTP response of one action; the payloads are valid, so an allowed profile gets 200 and anyone else 403.
 const HOURS_WEEK=[0,1,2,3,4,5,6].map(day=>day===0?{day,open:false,opening:null,closing:null,lunchStart:null,lunchEnd:null}:{day,open:true,opening:480,closing:1080,lunchStart:720,lunchEnd:780});
 const ACTIONS={
-  whatsappConnect:[call=>call('/api/whatsapp'),call=>call('/api/whatsapp/disconnect','POST',{})],
+  whatsappConnect:[call=>call('/api/whatsapp'),call=>call('/api/whatsapp/disconnect','POST',{}),call=>call('/api/whatsapp/resume','POST',{})],
   // The company data and, in its own request, the hours per weekday and the closed dates (the Empresa screen sends them separately).
   companyEdit:[call=>call('/api/settings','PATCH',{name:'Oficina '+unique()}),call=>call('/api/settings','PATCH',{businessHours:HOURS_WEEK,closedDates:[{date:'2099-12-25',reason:'Natal'}]})],
   serviceEdit:[

@@ -19,6 +19,7 @@ import {createWhatsApp} from '../server/whatsapp.js';
 class FakeClient extends EventEmitter{
   sent=[];
   async initialize(){this.emit('ready');}
+  async getChats(){return [];}
   async sendMessage(chatId,content,options){const message={chatId,content,options};this.sent.push(message);this.emit('sent',message);return {id:{_serialized:`outbound-${this.sent.length}`}};}
   async destroy(){}
 }

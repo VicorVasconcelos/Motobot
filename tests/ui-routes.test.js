@@ -233,7 +233,7 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
   const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
   const settings=read('settings.jsx');
   for(const gone of ['BusinessPanel','LearningManager','SettingsTabs','/memory','/users','/backup','/demo','Modo demonstração','Pessoas e acessos','Aprendizado da Lara'])assert.ok(!settings.includes(gone),'settings.jsx ainda cita '+gone);
-  for(const kept of ['Abrir Painel mestre','Desconectar WhatsApp','/whatsapp/disconnect','ConfirmAction','/master/'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
+  for(const kept of ['Abrir Painel mestre','Desconectar WhatsApp','/whatsapp/disconnect','ConfirmAction','/master/','Sincronizando conversas','/whatsapp/resume','Reativar atendimento','Atendimento pausado por segurança'])assert.ok(settings.includes(kept),'settings.jsx perdeu '+kept);
   for(const file of ['main.jsx','AppShell.jsx','Inbox.jsx','Overview.jsx','Notifications.jsx','settings.jsx','Company.jsx','ServiceCatalog.jsx'])assert.ok(!/canAdmin/.test(read(file)),file+' ainda usa canAdmin');
   for(const file of ['Company.jsx','ServiceCatalog.jsx','settings.jsx'])assert.ok(!/recurso/i.test(read(file)),file+' usa a palavra recurso');
   const shell=read('AppShell.jsx');
