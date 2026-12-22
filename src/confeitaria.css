@@ -589,3 +589,7 @@ fieldset.conf-group legend,.conf-group-label{color:var(--conf-primary-strong)}
   .operations-app[data-segment="confeitaria"] .mobile-toggle{flex:none;position:relative;z-index:2}
   .operations-app[data-segment="confeitaria"] .tenant-header-logo{flex:none;margin-left:2px}
 }
+/* Observações pedidas pela Denise: topo fora do Kit Festa e embalagem de viagem. */
+.conf-card-note{color:var(--conf-primary-strong,#9c2f5f);font-size:.92rem;font-weight:700;margin:0}
+.conf-slide-card .conf-card-note{margin:0 0 6px}
+.conf-builder-note{color:#7a5751;font-size:.92rem;margin:0}

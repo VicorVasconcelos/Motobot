@@ -251,8 +251,10 @@ export function quoteConfeitaria(config,selection={}){
     if(comDecoracao&&extra.id==='topo')continue; // topo já incluso no kit completo
     lines.push({label:extra.name,amount:extra.price});
   }
-  if(selection.fulfillment==='entrega'&&config.regras.embalagemEntrega>0){
-    lines.push({label:'Embalagem para entrega',amount:config.regras.embalagemEntrega});
+  // Embalagem fechada para viagem (adicional) e embalagem da entrega Uber são
+  // a mesma embalagem: cobra uma vez só no pedido.
+  if(selection.fulfillment==='entrega'&&config.regras.embalagemEntrega>0&&!(selection.adicionais||[]).includes('embalagem-viagem')){
+    lines.push({label:'Embalagem para entrega (Uber Entregas)',amount:config.regras.embalagemEntrega});
   }
   const total=lines.reduce((sum,line)=>sum+line.amount,0);
   const deposit=Math.ceil(total*config.regras.sinalPercent/100);
@@ -379,7 +381,13 @@ export function createConfeitariaConversation(store,core){
   const save=(c,state)=>store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify({...state,laraGreeted:true}),c.id);
   const config=()=>confeitariaConfig(store)||structuredClone(DENISE_CONFIG);
   const activeKits=()=>config().kits.filter(k=>k.active!==false);
-  const kitList=()=>activeKits().map(k=>`• ${kitDisplayName(k)} — ${money(k.price)}${k.completePrice!=null?` · ${kitDisplayName(k,true)} — ${money(k.completePrice)}`:''}`).join('\n');
+  const topoExtra=()=>config().adicionais.find(a=>a.id==='topo'&&a.active!==false);
+  const topoNote=()=>{const topo=topoExtra();return topo&&topo.price!=null
+    ? `topo de bolo não incluído nos kits sem decoração; dá para incluir ${topo.note?topo.note+' ':''}${money(topo.price)} (no Kit Completo ele já vem incluso)`
+    : 'topo de bolo não incluído nos kits sem decoração (no Kit Completo ele já vem incluso)';};
+  const viagemExtra=()=>config().adicionais.find(a=>a.id==='embalagem-viagem'&&a.active!==false);
+  const kitList=()=>activeKits().map(k=>`• ${kitDisplayName(k)} — ${money(k.price)}${k.completePrice!=null?` · ${kitDisplayName(k,true)} — ${money(k.completePrice)}`:''}`).join('\n')
+    +`\nObs.: ${topoNote()}.`;
   const saldoText=cfg=>cfg.regras.saldoAntesEntrega
     ? 'O restante pode ser pago até a data da festa, mas precisa estar pago antes da retirada ou da entrega.'
     : 'O restante é combinado com a Denise.';
@@ -421,7 +429,10 @@ export function createConfeitariaConversation(store,core){
         const completo=/\b(completo|com decoracao|mini festa)\b/.test(n);
         const price=completo&&kit.completePrice!=null?kit.completePrice:kit.price;
         const other=completo?`${kitDisplayName(kit)} sai ${money(kit.price)}.`:(kit.completePrice!=null?`${kitDisplayName(kit,true)} sai ${money(kit.completePrice)}.`:'');
-        const answer=`O ${kitDisplayName(kit,completo)} custa ${money(price)}, preço fechado. ${completo?(kit.completeDescription||kit.description):kit.description} ${other}`.trim();
+        const topo=topoExtra();
+        const topoInfo=completo?'O topo de bolo personalizado já vem incluso no Kit Completo.'
+          :`Obs.: ${topoNote()}.`;
+        const answer=`O ${kitDisplayName(kit,completo)} custa ${money(price)}, preço fechado. ${completo?(kit.completeDescription||kit.description):kit.description} ${topoInfo} ${other}`.trim();
         if(flow)return finish(reply(`${answer}\n\nSeguimos com a sua encomenda de onde paramos, tá?`));
         save(c,{confeitaria:{step:'preco',sel:{kitId:kit.id,comDecoracao:completo}}});
         return reply(`${first?intro()+'\n\n':''}${answer}\n\nQuer montar esse kit? Responda SIM que eu continuo daqui, ou me diz outro tamanho.`);
@@ -449,7 +460,8 @@ export function createConfeitariaConversation(store,core){
       return finish(reply(`Nosso atendimento é ${describe(scheduleOf(store.settings()))}. 🎂 Quer ver os kits?`));
     }
     if(!flow&&/\b(endereco|onde fica|retirada|retirar)\b/.test(n)){
-      return finish(reply(`A retirada é na ${cfg.contato.enderecoRetirada}. Também dá para pedir entrega pelo Uber Entregas, chamado e pago por você, com ${money(cfg.regras.embalagemEntrega)} de embalagem. 🎂`));
+      const viagem=viagemExtra();
+      return finish(reply(`A retirada é na ${cfg.contato.enderecoRetirada}. Também dá para pedir entrega pelo Uber Entregas, chamado e pago por você, com ${money(cfg.regras.embalagemEntrega)} de embalagem para a entrega.${viagem&&viagem.price!=null?` Se for retirar e quiser levar o bolo fechado, a ${viagem.name.toLocaleLowerCase('pt-BR')} é um adicional opcional de ${money(viagem.price)}; no mesmo pedido a embalagem é cobrada uma vez só.`:''} 🎂`));
     }
     if(!flow&&/\b(preco|precos|valor|valores|cardapio|catalogo|kits|combo)\b/.test(n)&&!/\b(quero|encomendar|pedir)\b/.test(n)){
       return finish(askKit(state));
@@ -484,7 +496,7 @@ export function createConfeitariaConversation(store,core){
       if(!sel.kitId)return first?reply(`${intro()}\n\n${optionsText}`):askKit(state);
       const kit=activeKits().find(k=>k.id===sel.kitId);
       if(sel.comDecoracao===undefined&&kit.completePrice!=null){
-        return next('decoracao',`${kitDisplayName(kit)}: ${kit.description}\n${kitDisplayName(kit)}: ${money(kit.price)} · ${kitDisplayName(kit,true)} (Mini Festa na Mesa): ${money(kit.completePrice)}\n\nQuer o Kit Completo, com decoração? Responda SIM ou NÃO.`);
+        return next('decoracao',`${kitDisplayName(kit)}: ${kit.description}\n${kitDisplayName(kit)}: ${money(kit.price)} · ${kitDisplayName(kit,true)} (Mini Festa na Mesa): ${money(kit.completePrice)}\nObs.: ${topoNote()}.\n\nQuer o Kit Completo, com decoração? Responda SIM ou NÃO.`);
       }
       step='massa';if(entering==='kit')n='';
     }
@@ -520,7 +532,11 @@ export function createConfeitariaConversation(store,core){
         if(chosen.length)sel.adicionais=chosen.map(a=>a.id);
         else{
           const options=cfg.adicionais.filter(a=>a.active!==false)
-            .map(a=>sel.comDecoracao&&a.id==='topo'?`${a.name} (já incluso no Kit Completo)`:a.price!=null?`${a.name} (${a.note?a.note+' ':''}${money(a.price)})`:`${a.name} (${a.note||'consultar'})`).join('\n• ');
+            .map(a=>{
+              if(a.id==='topo')return sel.comDecoracao?`${a.name} (já incluso no Kit Completo)`:`${a.name} (${a.note?a.note+' ':''}${money(a.price)} — não incluído no Kit Festa)`;
+              if(a.id==='embalagem-viagem'&&a.price!=null)return `${a.name} (${money(a.price)} — opcional para levar o bolo fechado; diferente da embalagem da entrega Uber, cobrada uma vez só no pedido)`;
+              return a.price!=null?`${a.name} (${a.note?a.note+' ':''}${money(a.price)})`:`${a.name} (${a.note||'consultar'})`;
+            }).join('\n• ');
           return next('adicionais',`Quer algum adicional?\n• ${options}\n\nMe diz o nome do adicional ou responda NENHUM.`);
         }
       }
@@ -549,10 +565,14 @@ export function createConfeitariaConversation(store,core){
       else return next('horario',`Que horas você quer ${'retirar ou receber'} no dia ${brDate(sel.day)}? Ex.: 15:00.`);
     }
     if(step==='entrega'&&!sel.fulfillment){
-      if(entering!=='entrega')return next('entrega',`Você prefere retirar na ${cfg.contato.enderecoRetirada} ou entrega pelo Uber Entregas (você chama e paga o transporte, mais ${money(cfg.regras.embalagemEntrega)} de embalagem)?`);
+      const embalagemInfo=(sel.adicionais||[]).includes('embalagem-viagem')
+        ? 'a embalagem fechada para viagem já está no seu pedido, então a embalagem não é cobrada de novo'
+        : `mais ${money(cfg.regras.embalagemEntrega)} de embalagem para a entrega`;
+      const entregaAsk=`Você prefere retirar na ${cfg.contato.enderecoRetirada} ou entrega pelo Uber Entregas (você chama e paga o transporte, ${embalagemInfo})?`;
+      if(entering!=='entrega')return next('entrega',entregaAsk);
       if(/\b(entrega|entregar|uber)\b/.test(n))sel.fulfillment='entrega';
       else if(/\b(retirada|retirar|buscar|pegar)\b/.test(n))sel.fulfillment='retirada';
-      else return next('entrega',`Você prefere retirar na ${cfg.contato.enderecoRetirada} ou entrega pelo Uber Entregas (você chama e paga o transporte, mais ${money(cfg.regras.embalagemEntrega)} de embalagem)?`);
+      else return next('entrega',entregaAsk);
       if(sel.fulfillment==='entrega')step='endereco';
       else step='confirmar';
       if(entering==='entrega')n='';if(entering==='endereco')n='';

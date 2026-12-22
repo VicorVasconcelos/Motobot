@@ -31,8 +31,10 @@ export function quoteLocal(config,sel){
     if(comDecoracao&&extra.id==='topo')continue;
     lines.push({label:extra.name,amount:extra.price});
   }
-  if(sel.fulfillment==='entrega'&&config.regras.embalagemEntrega>0){
-    lines.push({label:'Embalagem para entrega',amount:config.regras.embalagemEntrega});
+  // Embalagem fechada para viagem (adicional) e embalagem da entrega Uber são
+  // a mesma embalagem: cobra uma vez só no pedido.
+  if(sel.fulfillment==='entrega'&&config.regras.embalagemEntrega>0&&!(sel.adicionais||[]).includes('embalagem-viagem')){
+    lines.push({label:'Embalagem para entrega (Uber Entregas)',amount:config.regras.embalagemEntrega});
   }
   const total=lines.reduce((s,l)=>s+l.amount,0);
   const deposit=Math.ceil(total*config.regras.sinalPercent/100);
@@ -283,11 +285,16 @@ export function PublicCatalog(){
     ? `(${whatsapp.slice(2,4)}) ${whatsapp.slice(4,-4)}-${whatsapp.slice(-4)}`
     : whatsapp;
   const catalogItems=[
-    ...kits.map(k=>({id:'kit-'+k.id,kind:'kits',name:kitDisplayName(k),description:k.description,price:k.price,photo:k.photo})),
+    ...kits.map(k=>({id:'kit-'+k.id,kind:'kits',name:kitDisplayName(k),description:k.description,price:k.price,photo:k.photo,note:'topo'})),
     ...kits.filter(k=>k.completePrice!=null).map(k=>({id:'completo-'+k.id,kind:'completos',name:kitDisplayName(k,true),description:k.completeDescription||k.description,price:k.completePrice,photo:k.photo})),
     ...data.decoracaoAvulsa.map(item=>({id:'decoracao-'+item.id,kind:'decoracao',name:item.name,description:item.description,price:item.price,photo:item.photo||''}))
   ];
   const visibleItems=filter==='tudo'?catalogItems:catalogItems.filter(item=>item.kind===filter);
+  const topoExtra=data.adicionais.find(a=>a.id==='topo');
+  const topoNote=topoExtra&&topoExtra.price!=null
+    ? `Topo de bolo não incluído · incluir ${topoExtra.note?topoExtra.note+' ':''}${brl(topoExtra.price)}`
+    : 'Topo de bolo não incluído';
+  const viagemExtra=data.adicionais.find(a=>a.id==='embalagem-viagem');
   return <main className="conf-public">
     <header className="conf-header">
       {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
@@ -301,7 +308,7 @@ export function PublicCatalog(){
     <section className="conf-hero" id="inicio">
       <div className="conf-hero-copy">
         <p className="conf-badge">Encomendas todos os dias · conforme a agenda</p>
-        <h1>Sua festa completa, <em>sem você sair da mesa</em></h1>
+        <h1>Sua festa completa, <em>sem você sair de casa</em></h1>
         <p className="conf-hero-text">Kits de festa com bolo, doces e decoração Mini Festa na Mesa, montados do seu jeito. Escolha o tamanho, a massa e o recheio: o valor e o sinal atualizam na hora e a mensagem já chega prontinha no WhatsApp.</p>
         <div className="conf-hero-actions">
           <a className="conf-cta big conf-hero-primary" href="#montar">Montar meu kit</a>
@@ -316,7 +323,7 @@ export function PublicCatalog(){
       onTouchStart={()=>setPaused(true)} onTouchEnd={()=>setPaused(false)}>
       <div className="conf-slide" key={kit.id}>
         {kit.photo&&<img src={kit.photo} alt={kitDisplayName(kit)}/>}
-        <div className="conf-slide-card"><h2>{kitDisplayName(kit)}</h2><p>{kit.description}</p><strong>{brl(kit.price)}</strong></div>
+        <div className="conf-slide-card"><h2>{kitDisplayName(kit)}</h2><p>{kit.description}</p><p className="conf-card-note">{topoNote}</p><strong>{brl(kit.price)}</strong></div>
       </div>
       <div className="conf-progress" aria-hidden="true"><span style={{width:`${progress*100}%`}}/></div>
       <div className="conf-dots">
@@ -344,6 +351,7 @@ export function PublicCatalog(){
         <button type="button" aria-pressed={!sel.comDecoracao} className={!sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:false}))}>Kit Festa · bolo e doces</button>
         <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true,adicionais:s.adicionais.filter(x=>x!=='topo')}))}>Kit Completo · com decoração</button>
       </fieldset>
+      {!sel.comDecoracao&&<p className="conf-builder-note">No Kit Festa, o {topoNote.charAt(0).toLocaleLowerCase('pt-BR')+topoNote.slice(1)}. No Kit Completo ele já vem incluso.</p>}
       <fieldset className="conf-group"><legend>Para quantas pessoas</legend>
         {kits.map(k=><button key={k.id} type="button" aria-pressed={sel.kitId===k.id} className={sel.kitId===k.id?'active':''} onClick={()=>setSel(s=>({...s,kitId:k.id}))}>{k.people} pessoas</button>)}
       </fieldset>
@@ -361,6 +369,7 @@ export function PublicCatalog(){
           ? <button key={a.id} type="button" disabled aria-pressed="true" className="active conf-included">{a.name} · incluso no Kit Completo</button>
           : <button key={a.id} type="button" aria-pressed={sel.adicionais.includes(a.id)} className={sel.adicionais.includes(a.id)?'active':''} onClick={()=>toggleExtra(a.id)}>{a.name} · {a.note?`${a.note} `:''}{brl(a.price)}</button>)}
       </fieldset>
+      {viagemExtra&&viagemExtra.price!=null&&<p className="conf-builder-note">{viagemExtra.name}: {brl(viagemExtra.price)}, adicional opcional para levar o bolo fechado. Não confundir com a embalagem da entrega pelo Uber Entregas ({brl(data.regras.embalagemEntrega)}); no mesmo pedido a embalagem é cobrada uma vez só.</p>}
       <fieldset className="conf-group"><legend>Entrega ou retirada</legend>
         <button type="button" aria-pressed={sel.fulfillment==='retirada'} className={sel.fulfillment==='retirada'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'retirada'}))}>Retirada</button>
         <button type="button" aria-pressed={sel.fulfillment==='entrega'} className={sel.fulfillment==='entrega'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'entrega'}))}>Entrega Uber Entregas</button>
@@ -386,7 +395,7 @@ export function PublicCatalog(){
       <div className="conf-grid">
         {visibleItems.map(item=><article key={item.id} className="conf-card">
           {item.photo?<img src={item.photo} alt={item.name}/>:<div className="conf-card-art" aria-hidden="true"><span>{item.kind==='decoracao'?'Mini Festa na Mesa':'Denise Fonseca'}</span></div>}
-          <h3>{item.name}</h3><p>{item.description}</p><strong>{item.price!=null?brl(item.price):'Consultar'}</strong>
+          <h3>{item.name}</h3><p>{item.description}</p>{item.note==='topo'&&<p className="conf-card-note">{topoNote}</p>}<strong>{item.price!=null?brl(item.price):'Consultar'}</strong>
           <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar ${item.name}${item.price!=null?` (${brl(item.price)})`:''}. Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
         </article>)}
       </div>
@@ -411,6 +420,8 @@ export function PublicCatalog(){
           <ul>
             {data.adicionais.map(a=><li key={a.id}><span>{a.name}</span><b>{a.price!=null?`${a.note?a.note+' ':''}${brl(a.price)}`:'sob consulta'}</b></li>)}
           </ul>
+          <p className="conf-option-note">Nos kits sem decoração, o {topoNote.charAt(0).toLocaleLowerCase('pt-BR')+topoNote.slice(1)}; no Kit Completo ele já vem incluso.</p>
+          {viagemExtra&&viagemExtra.price!=null&&<p className="conf-option-note">{viagemExtra.name} ({brl(viagemExtra.price)}) é o adicional opcional para levar o bolo fechado, diferente da embalagem da entrega pelo Uber Entregas. No mesmo pedido, a embalagem é cobrada uma vez só.</p>}
           <p className="conf-option-note">Itens sob consulta dependem de disponibilidade e valor confirmados no atendimento.</p>
         </article>
       </div>
@@ -448,11 +459,15 @@ export function PublicCatalog(){
         </details>
         <details>
           <summary>Vocês entregam?</summary>
-          <p>A entrega é pelo Uber Entregas: você chama e paga o transporte direto no aplicativo, conforme o endereço, e a embalagem para entrega custa {brl(data.regras.embalagemEntrega)}. Também dá para retirar na {data.contato.enderecoRetirada}.</p>
+          <p>A entrega é pelo Uber Entregas: você chama e paga o transporte direto no aplicativo, conforme o endereço, e a embalagem para essa entrega custa {brl(data.regras.embalagemEntrega)}. É diferente da embalagem fechada para viagem{viagemExtra&&viagemExtra.price!=null?` (${brl(viagemExtra.price)})`:''}, adicional opcional para levar o bolo fechado na retirada; no mesmo pedido a embalagem é cobrada uma vez só. Também dá para retirar na {data.contato.enderecoRetirada}.</p>
         </details>
         <details>
           <summary>Quais recheios estão inclusos?</summary>
           <p>Os recheios inclusos nos kits são {data.recheiosInclusos.join(' e ').toLocaleLowerCase('pt-BR')}. Recheio especial custa +{brl(data.recheioEspecialPorKg)} por kg de bolo: {data.recheiosEspeciais.join(', ').toLocaleLowerCase('pt-BR')}.</p>
+        </details>
+        <details>
+          <summary>O topo de bolo vem nos kits?</summary>
+          <p>Nos kits sem decoração (Kit Festa 10, 20, 30 e 40 pessoas), o {topoNote.charAt(0).toLocaleLowerCase('pt-BR')+topoNote.slice(1)}. No Kit Completo, com decoração Mini Festa na Mesa, o topo personalizado já vem incluso.</p>
         </details>
         <details>
           <summary>Posso remarcar ou cancelar?</summary>

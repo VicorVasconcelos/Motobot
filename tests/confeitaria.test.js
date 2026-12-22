@@ -286,7 +286,7 @@ test('página pública: design validado pela cliente',()=>{
   const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
   // Topo e hero da validação.
   for(const text of ['Monte seu kit','Catálogo','Sabores','Como encomendar','Pedir agora',
-    'Encomendas todos os dias · conforme a agenda','Sua festa completa,','sem você sair da mesa',
+    'Encomendas todos os dias · conforme a agenda','Sua festa completa,','sem você sair de casa',
     'Montar meu kit','Ver o catálogo','Kits em destaque']){
     assert.ok(jsx.includes(text),`hero/topo validado: ${text}`);
   }
@@ -411,4 +411,53 @@ test('topo incluso no Kit Completo, saldo do painel e botão flutuante',()=>{
   assert.match(css,/\.mobile-toggle\{flex:none;position:relative;z-index:2\}/,'hambúrguer sem sobrepor a logo');
   assert.match(jsx,/kitDisplayName\(k,true\)/,'catálogo e Lara usam Kit Completo');
   assert.doesNotMatch(jsx,/Combo/,'sem nomenclatura Combo na página');
+});
+
+
+test('ajustes da Denise: hero sem sair de casa, topo fora do Kit Festa e embalagem de viagem',t=>{
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  assert.match(jsx,/Sua festa completa, <em>sem você sair de casa<\/em>/,'hero com o texto pedido pela Denise');
+  assert.doesNotMatch(jsx,/sair da mesa/,'texto antigo fora da página');
+  // Observação do topo nos kits sem decoração: catálogo, carrossel, montador, sabores e FAQ.
+  assert.match(jsx,/Topo de bolo não incluído · incluir/,'observação derivada do cadastro');
+  assert.match(jsx,/conf-slide-card[\s\S]*?topoNote/,'observação na legenda do carrossel');
+  assert.match(jsx,/note:'topo'/,'cards do Kit Festa marcados com a observação');
+  assert.match(jsx,/No Kit Festa, o \{topoNote/,'observação no montador sem decoração');
+  assert.match(jsx,/O topo de bolo vem nos kits\?/,'FAQ do topo');
+  assert.match(jsx,/Kit Festa 10, 20, 30 e 40 pessoas/,'FAQ cobre os quatro tamanhos sem decoração');
+  // Embalagem fechada para viagem R$ 10, distinta da embalagem da entrega Uber.
+  assert.match(jsx,/embalagem fechada para viagem/,'FAQ distingue as embalagens');
+  assert.match(jsx,/cobrada uma vez só/,'página avisa cobrança única da embalagem');
+  const viagem=DENISE_CONFIG.adicionais.find(a=>a.id==='embalagem-viagem');
+  assert.equal(viagem.name,'Embalagem fechada para viagem');
+  assert.equal(viagem.price,1000);
+  // Mesmo pedido com adicional de viagem + entrega Uber: embalagem uma vez só.
+  const quote=quoteConfeitaria(DENISE_CONFIG,{
+    kitId:'kit-10',comDecoracao:false,massaId:'branca',recheio:'Ninho',
+    adicionais:['embalagem-viagem'],fulfillment:'entrega'
+  });
+  assert.equal(quote.total,15000+1000,'embalagem não cobra duas vezes');
+  assert.equal(quote.lines.filter(l=>/embalagem/i.test(l.label)).length,1);
+  const entrega=quoteConfeitaria(DENISE_CONFIG,{
+    kitId:'kit-10',comDecoracao:false,massaId:'branca',recheio:'Ninho',fulfillment:'entrega'
+  });
+  assert.equal(entrega.total,15000+1000,'entrega sem adicional segue com a embalagem da entrega');
+  // Lara: lista, preço e adicionais com a observação, valores do cadastro.
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  const c1=conversation(f.store);
+  const list=bot.respond(c1,'quais os preços dos kits?');
+  assert.match(list.text,/topo de bolo não incluído nos kits sem decoração; dá para incluir a partir de R\$ 25,00/);
+  assert.match(list.text,/no Kit Completo ele já vem incluso/);
+  const c2=conversation(f.store);
+  const price=bot.respond(c2,'quanto custa o Kit Festa para 30 pessoas?');
+  assert.match(price.text,/Kit Festa 30 pessoas custa R\$ 350,00/);
+  assert.match(price.text,/topo de bolo não incluído/);
+  const c3=conversation(f.store);
+  bot.respond(c3,'quero kit para 10 pessoas sem decoração');
+  bot.respond(c3,'branca');
+  const extras=bot.respond(c3,'ninho');
+  assert.match(extras.text,/Topo de bolo personalizado \(a partir de R\$ 25,00 — não incluído no Kit Festa\)/);
+  assert.match(extras.text,/Embalagem fechada para viagem \(R\$ 10,00/);
+  assert.match(extras.text,/cobrada uma vez só/);
 });
