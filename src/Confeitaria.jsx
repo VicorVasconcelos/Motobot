@@ -273,7 +273,9 @@ export function PublicCatalog(){
 
     <section className="conf-builder" aria-label="Monte seu kit">
       <h2>Monte seu kit</h2>
+      <div className="conf-builder-grid">
       {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={quote.kit.name}/><span>{quote.kit.name}</span></div>}
+      <div className="conf-builder-controls">
       <div className="conf-group" role="group" aria-label="Tipo de kit">
         <button type="button" aria-pressed={!sel.comDecoracao} className={!sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:false}))}>Kit Festa · bolo e doces</button>
         <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true}))}>Kit Completo · com decoração</button>
@@ -305,6 +307,8 @@ export function PublicCatalog(){
         <p className="conf-note">Saldo de {brl(quote.balance)} pode ser pago até a data, sempre antes da retirada ou da entrega.{sel.fulfillment==='entrega'?' Você chama e paga o Uber Entregas no aplicativo.':''}</p>
         <a className="conf-cta big" href={orderLink} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
       </div>}
+      </div>
+      </div>
     </section>
 
     <section className="conf-catalog" aria-label="Catálogo">
