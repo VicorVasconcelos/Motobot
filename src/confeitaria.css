@@ -367,3 +367,92 @@
 .loading[data-segment="confeitaria"] .loading-logo{
   width:132px;height:132px;object-fit:cover;border-radius:50%;background:#000;
   border:3px solid var(--conf-rose-soft);padding:0;box-sizing:border-box}
+
+/* ---------- Página pública completa: seções restauradas e foto discreta ----------
+   A regra de largura total das seções (.conf-public>figure) vencia o limite
+   da foto e a deixava gigante; aqui a foto manda no próprio tamanho. */
+.conf-public>section,.conf-public>footer{scroll-margin-top:104px}
+.conf-public .conf-section-title{
+  color:var(--conf-primary);font-size:clamp(1.65rem,3.4vw,2.5rem);line-height:1.12;
+  margin:0 0 16px;letter-spacing:-.01em}
+.conf-section-intro{max-width:760px;margin:-6px 0 16px;line-height:1.55;color:#6e4a44}
+.conf-featured,.conf-options,.conf-faq{margin:34px 0}
+.conf-header{min-height:76px}
+.conf-header-text{min-width:0;flex:1 1 auto}
+.conf-header-text strong{line-height:1.15;overflow-wrap:anywhere}
+.conf-header-text small{display:block;margin-top:2px}
+.conf-carousel{margin-top:0}
+.conf-slide img,.conf-builder-photo img,.conf-card img{object-fit:contain;background:var(--conf-soft)}
+.conf-card img{padding:6px}
+fieldset.conf-group{border:0;margin:16px 0 0;padding:0;min-width:0}
+fieldset.conf-group legend,.conf-group-label{
+  display:block;font-weight:800;color:var(--conf-primary);font-size:.82rem;
+  letter-spacing:.08em;text-transform:uppercase;margin-bottom:9px;padding:0}
+.conf-field .conf-group-label{margin-bottom:0}
+.conf-options-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.conf-option-card{background:#fff;border:1px solid #f3d9e4;border-radius:18px;padding:18px;min-width:0}
+.conf-option-card h3{margin:0 0 12px;color:var(--conf-primary);font-size:1.15rem}
+.conf-option-card ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.conf-option-card li{display:flex;justify-content:space-between;gap:14px;line-height:1.4}
+.conf-option-card li b{color:var(--conf-primary);text-align:right;white-space:nowrap}
+.conf-option-card p{line-height:1.55;margin:0 0 10px}
+.conf-option-note{color:#7a5751;font-size:.92rem}
+.conf-steps{list-style:none;counter-reset:conf-step;margin:0;padding:0;
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.conf-steps li{counter-increment:conf-step;background:#fff;border:1px solid #f3d9e4;
+  border-radius:18px;padding:18px;display:grid;gap:8px;align-content:start;line-height:1.5}
+.conf-steps li::before{content:counter(conf-step);width:34px;height:34px;border-radius:50%;
+  background:var(--conf-primary);color:#fff;font-weight:800;display:grid;place-items:center}
+.conf-steps b{color:var(--conf-ink)}
+.conf-how-rules{columns:auto;line-height:1.65;padding-left:20px;margin:18px 0 0}
+.conf-faq-list{display:grid;gap:12px;max-width:920px}
+.conf-faq details{background:#fff;border:1px solid #f3d9e4;border-radius:16px;padding:16px 18px}
+.conf-faq summary{cursor:pointer;font-weight:800;color:var(--conf-ink);line-height:1.4}
+.conf-faq summary::marker{color:var(--conf-primary)}
+.conf-faq details p{line-height:1.6;margin:12px 0 0;color:#5a3630}
+.conf-public>figure.conf-denise{
+  width:min(220px,68vw);max-width:220px;margin:44px auto 12px;text-align:center;
+  opacity:0;transform:translateY(18px);transition:opacity .8s ease,transform .8s ease}
+.conf-public>figure.conf-denise.is-visible{opacity:1;transform:none}
+.conf-denise-photo{display:block;overflow:hidden;border-radius:18px;background:var(--conf-soft)}
+.conf-public>figure.conf-denise img{
+  width:100%;height:auto;aspect-ratio:220/336;object-fit:cover;display:block;
+  animation:conf-breathe 9s ease-in-out infinite alternate}
+.conf-public>figure.conf-denise figcaption{margin-top:8px;font-weight:700;color:var(--conf-ink)}
+.conf-public>footer.conf-footer{
+  margin-top:auto;width:100%;max-width:1440px;text-align:left;
+  border-top:1px solid #f3d9e4;padding:34px 0 18px}
+.conf-footer-grid{display:grid;grid-template-columns:1.3fr 1fr 1.2fr 1fr;gap:28px;align-items:start}
+.conf-footer-brand{display:flex;align-items:center;gap:12px;min-width:0}
+.conf-footer-brand strong{display:block;color:var(--conf-ink);line-height:1.2}
+.conf-footer-brand small{letter-spacing:.12em;text-transform:uppercase;color:var(--conf-primary);font-weight:700}
+.conf-footer h3{margin:0 0 12px;color:var(--conf-primary);font-size:1rem}
+.conf-footer-nav{display:grid;gap:9px}
+.conf-footer-nav a,.conf-footer-info a{color:var(--conf-ink);font-weight:650;text-decoration:none}
+.conf-footer-nav a:hover,.conf-footer-info a:hover{color:var(--conf-primary);text-decoration:underline}
+.conf-footer-info p{margin:0 0 9px;line-height:1.55;color:#5a3630}
+.conf-footer-tech{display:block;text-align:center;margin-top:28px;color:#8a6a66}
+@media (min-width:900px){
+  .conf-how .conf-how-rules{columns:2;column-gap:48px}
+}
+@media (max-width:899px){
+  .conf-options-grid{grid-template-columns:1fr}
+  .conf-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .conf-footer-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:560px){
+  .conf-public>section,.conf-public>footer{scroll-margin-top:88px}
+  .conf-header{min-height:64px;gap:9px;padding:9px 0}
+  .conf-header .conf-logo{width:44px;height:44px}
+  .conf-header-text strong{font-size:.98rem}
+  .conf-header-text small{font-size:.62rem;letter-spacing:.08em}
+  .conf-header .conf-cta{padding:9px 12px;font-size:.92rem}
+  .conf-public .conf-section-title{font-size:1.55rem}
+  .conf-steps{grid-template-columns:1fr}
+  .conf-footer-grid{grid-template-columns:1fr;gap:22px}
+  .conf-public>figure.conf-denise{width:min(190px,64vw);max-width:190px}
+}
+@media (prefers-reduced-motion:reduce){
+  .conf-public>figure.conf-denise{opacity:1;transform:none;transition:none}
+  .conf-public>figure.conf-denise img{animation:none}
+}

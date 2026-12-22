@@ -182,3 +182,38 @@ test('painel confeitaria: temas da marca sem vazamento de oficina/drogaria',()=>
   assert.match(growth,/Campanhas da confeitaria/,'título de campanhas da confeitaria');
   assert.doesNotMatch(components,/sua oficina receber/,'estado vazio sem oficina');
 });
+
+test('página pública completa: FAQ, opções, rodapé e foto discreta',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const catalog=publicCatalog(f.store);
+  assert.equal(catalog.regras.capacidadeDia,15,'FAQ usa a capacidade do cadastro');
+  assert.equal(catalog.regras.cancelamentoVoluntario,false,'FAQ usa a política do cadastro');
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  const css=fs.readFileSync(new URL('../src/confeitaria.css',import.meta.url),'utf8');
+  // Seções restauradas da página aprovada, lendo o cadastro único.
+  assert.match(jsx,/id="faq"[^>]*>[\s\S]*Perguntas frequentes/,'FAQ presente');
+  for(const question of ['antecedência preciso encomendar','sinal e o restante','formas de pagamento','Vocês entregam','recheios estão inclusos','remarcar ou cancelar','horário de atendimento']){
+    assert.ok(jsx.includes(question),`pergunta do FAQ: ${question}`);
+  }
+  assert.match(jsx,/id="opcoes"[\s\S]*Massas, recheios e adicionais/,'massas/recheios/adicionais fora do montador');
+  assert.match(jsx,/sob consulta/,'adicional sem preço é sob consulta');
+  assert.match(jsx,/id="como-encomendar"[\s\S]*conf-steps/,'como encomendar completo');
+  assert.match(jsx,/conf-footer-grid/,'rodapé completo');
+  assert.match(jsx,/instagram\.com\/\$\{instagramHandle\}/,'Instagram clicável no rodapé');
+  assert.match(jsx,/Atendimento e retirada/,'horários e retirada no rodapé');
+  assert.match(jsx,/tecnologia KodeX/,'KodeX discreta no rodapé');
+  assert.match(jsx,/Kits em destaque/,'carrossel com título visível');
+  assert.match(jsx,/id="catalogo"[\s\S]*>Catálogo</,'catálogo com título visível');
+  for(const label of ['Tipo de kit','Para quantas pessoas','Massa','Adicionais','Entrega ou retirada']){
+    assert.ok(jsx.includes(`<legend>${label}</legend>`),`rótulo visível do montador: ${label}`);
+  }
+  // Foto discreta: tamanho contido vence a largura total das seções.
+  assert.match(css,/\.conf-public>figure\.conf-denise\{\s*width:min\(220px,68vw\);max-width:220px/,'foto contida no desktop');
+  assert.match(css,/\.conf-public>figure\.conf-denise\{width:min\(190px,64vw\);max-width:190px\}/,'foto contida no celular');
+  assert.match(jsx,/<figcaption>Denise<\/figcaption>/,'legenda só Denise');
+  assert.match(jsx,/IntersectionObserver/,'transição própria ao entrar na tela');
+  // Cabeçalho não cobre títulos e fotos não são recortadas.
+  assert.match(css,/\.conf-public>section,\.conf-public>footer\{scroll-margin-top:104px\}/,'âncoras abaixo do cabeçalho fixo');
+  assert.match(css,/\.conf-slide img,\.conf-builder-photo img,\.conf-card img\{object-fit:contain/,'fotos inteiras, sem corte');
+  assert.match(css,/\.conf-public \.conf-section-title\{[^}]*clamp\(1\.65rem/,'títulos de seção com destaque');
+});

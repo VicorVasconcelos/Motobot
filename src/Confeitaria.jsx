@@ -209,7 +209,8 @@ export function PublicCatalog(){
   const [slide,setSlide]=useState(0),[paused,setPaused]=useState(false),[progress,setProgress]=useState(0);
   const [filter,setFilter]=useState('kits');
   const [sel,setSel]=useState({kitId:'',comDecoracao:false,massaId:'',recheio:'',adicionais:[],fulfillment:'retirada'});
-  const started=useRef(null),elapsed=useRef(0);
+  const started=useRef(null),elapsed=useRef(0),deniseRef=useRef(null);
+  const [deniseVisible,setDeniseVisible]=useState(false);
   useEffect(()=>{api('/public/catalogo').then(catalog=>{
     setData(catalog);
     setSel(s=>({...s,kitId:catalog.kits[0]?.id||'',massaId:catalog.massas[0]?.id||'',recheio:catalog.recheiosInclusos[0]||''}));
@@ -236,6 +237,16 @@ export function PublicCatalog(){
     return ()=>{cancelAnimationFrame(frame);elapsed.current=progress*5200;};
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[kits.length,paused,slide]);
+  useEffect(()=>{
+    const node=deniseRef.current;
+    if(!node||deniseVisible)return undefined;
+    if(typeof IntersectionObserver==='undefined'){setDeniseVisible(true);return undefined;}
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){setDeniseVisible(true);observer.disconnect();}
+    },{threshold:.35});
+    observer.observe(node);
+    return ()=>observer.disconnect();
+  },[data,deniseVisible]);
   const quote=useMemo(()=>data&&sel.kitId?quoteLocal(data,sel):null,[data,sel]);
   if(error)return <main className="conf-public"><p role="alert">{error}</p></main>;
   if(!data)return <main className="conf-public"><p>Carregando o catálogo…</p></main>;
@@ -243,20 +254,26 @@ export function PublicCatalog(){
   const whatsapp=String(data.contato.whatsapp||'').replace(/\D/g,'');
   const orderLink=quote?`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${quote.lines[0].label} (${brl(quote.total)}). Pode me passar os detalhes?`)}`:`https://wa.me/${whatsapp}`;
   const toggleExtra=id=>setSel(s=>({...s,adicionais:s.adicionais.includes(id)?s.adicionais.filter(x=>x!==id):[...s.adicionais,id]}));
+  const instagramHandle=String(data.contato.instagram||'').replace(/^@/,'');
+  const whatsappLabel=whatsapp.length>=12
+    ? `(${whatsapp.slice(2,4)}) ${whatsapp.slice(4,-4)}-${whatsapp.slice(-4)}`
+    : whatsapp;
   return <main className="conf-public">
     <header className="conf-header">
       {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
-      <div><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+      <div className="conf-header-text"><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
       <a className="conf-cta" href={orderLink} target="_blank" rel="noreferrer">Pedir agora</a>
     </header>
 
-    <section className="conf-hero">
+    <section className="conf-hero" id="inicio">
       <h1>Kits de festa <em>em um toque</em></h1>
       <p>Selecione o tipo de kit, o tamanho da festa, a massa e os adicionais. O valor e o sinal atualizam na hora — e a mensagem já chega prontinha no WhatsApp.</p>
       <p className="conf-rules">Antecedência mínima de {data.regras.antecedenciaDias} dias · Retirada na {data.contato.enderecoRetirada} · {data.hoursText}</p>
     </section>
 
-    {kit&&<section className="conf-carousel" aria-label="Kits em destaque"
+    {kit&&<section className="conf-featured" id="destaques" aria-labelledby="conf-destaques-title">
+      <h2 className="conf-section-title" id="conf-destaques-title">Kits em destaque</h2>
+      <div className="conf-carousel"
       onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
       onTouchStart={()=>setPaused(true)} onTouchEnd={()=>setPaused(false)}>
       <div className="conf-slide" key={kit.id}>
@@ -269,37 +286,38 @@ export function PublicCatalog(){
       </div>
       <button type="button" className="conf-arrow prev" aria-label="Kit anterior" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide-1+kits.length)%kits.length);}}>‹</button>
       <button type="button" className="conf-arrow next" aria-label="Próximo kit" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide+1)%kits.length);}}>›</button>
+      </div>
     </section>}
 
-    <section className="conf-builder" aria-label="Monte seu kit">
-      <h2>Monte seu kit</h2>
+    <section className="conf-builder" id="montar" aria-labelledby="conf-montar-title">
+      <h2 className="conf-section-title" id="conf-montar-title">Monte seu kit</h2>
       <div className="conf-builder-grid">
       {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={quote.kit.name}/><span>{quote.kit.name}</span></div>}
       <div className="conf-builder-controls">
-      <div className="conf-group" role="group" aria-label="Tipo de kit">
+      <fieldset className="conf-group"><legend>Tipo de kit</legend>
         <button type="button" aria-pressed={!sel.comDecoracao} className={!sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:false}))}>Kit Festa · bolo e doces</button>
         <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true}))}>Kit Completo · com decoração</button>
-      </div>
-      <div className="conf-group" role="group" aria-label="Para quantas pessoas">
+      </fieldset>
+      <fieldset className="conf-group"><legend>Para quantas pessoas</legend>
         {kits.map(k=><button key={k.id} type="button" aria-pressed={sel.kitId===k.id} className={sel.kitId===k.id?'active':''} onClick={()=>setSel(s=>({...s,kitId:k.id}))}>{k.people} pessoas</button>)}
-      </div>
-      <div className="conf-group" role="group" aria-label="Massa">
+      </fieldset>
+      <fieldset className="conf-group"><legend>Massa</legend>
         {data.massas.map(m=><button key={m.id} type="button" aria-pressed={sel.massaId===m.id} className={sel.massaId===m.id?'active':''} onClick={()=>setSel(s=>({...s,massaId:m.id}))}>Massa {m.name.toLocaleLowerCase('pt-BR')}{m.extra>0?` (+${brl(m.extra)})`:''}</button>)}
-      </div>
-      <label className="conf-field">Recheio
+      </fieldset>
+      <label className="conf-field"><span className="conf-group-label">Recheio</span>
         <select value={sel.recheio} onChange={e=>setSel(s=>({...s,recheio:e.target.value}))}>
           {data.recheiosInclusos.map(r=><option key={r} value={r}>{r} (incluso)</option>)}
           {data.recheiosEspeciais.map(r=><option key={r} value={r}>{r} (+{brl(data.recheioEspecialPorKg)}/kg)</option>)}
         </select>
       </label>
-      <div className="conf-group" role="group" aria-label="Adicionais">
+      <fieldset className="conf-group"><legend>Adicionais</legend>
         {data.adicionais.filter(a=>a.price!=null).map(a=>
           <button key={a.id} type="button" aria-pressed={sel.adicionais.includes(a.id)} className={sel.adicionais.includes(a.id)?'active':''} onClick={()=>toggleExtra(a.id)}>{a.name} · {a.note?`${a.note} `:''}{brl(a.price)}</button>)}
-      </div>
-      <div className="conf-group" role="group" aria-label="Entrega ou retirada">
+      </fieldset>
+      <fieldset className="conf-group"><legend>Entrega ou retirada</legend>
         <button type="button" aria-pressed={sel.fulfillment==='retirada'} className={sel.fulfillment==='retirada'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'retirada'}))}>Retirada</button>
         <button type="button" aria-pressed={sel.fulfillment==='entrega'} className={sel.fulfillment==='entrega'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'entrega'}))}>Entrega Uber Entregas</button>
-      </div>
+      </fieldset>
       {quote&&<div className="conf-total">
         {quote.lines.map(line=><p key={line.label}><span>{line.label}</span><b>{brl(line.amount)}</b></p>)}
         <p className="conf-total-main"><span>Total</span><b>{brl(quote.total)}</b></p>
@@ -311,7 +329,9 @@ export function PublicCatalog(){
       </div>
     </section>
 
-    <section className="conf-catalog" aria-label="Catálogo">
+    <section className="conf-catalog" id="catalogo" aria-labelledby="conf-catalogo-title">
+      <h2 className="conf-section-title" id="conf-catalogo-title">Catálogo</h2>
+      <p className="conf-section-intro">Kits Festa, kits completos com decoração Mini Festa na Mesa e decoração avulsa, com os valores do cadastro.</p>
       <div className="conf-group" role="group" aria-label="Filtrar catálogo">
         {[['kits','Kits Festa'],['completos','Com decoração'],['decoracao','Decoração avulsa']].map(([id,label])=>
           <button key={id} type="button" aria-pressed={filter===id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}
@@ -334,25 +354,111 @@ export function PublicCatalog(){
       </div>
     </section>
 
-    <section className="conf-how">
-      <h2>Como encomendar</h2>
-      <ul>
-        <li>Antecedência mínima de {data.regras.antecedenciaDias} dias, conforme a agenda.</li>
-        <li>Sinal de {data.regras.sinalPercent}% para confirmar e reservar a data; o saldo pode ser pago até a data, sempre antes da retirada ou da entrega.</li>
+    <section className="conf-options" id="opcoes" aria-labelledby="conf-opcoes-title">
+      <h2 className="conf-section-title" id="conf-opcoes-title">Massas, recheios e adicionais</h2>
+      <div className="conf-options-grid">
+        <article className="conf-option-card">
+          <h3>Massas</h3>
+          <ul>
+            {data.massas.map(m=><li key={m.id}><span>Massa {m.name.toLocaleLowerCase('pt-BR')}</span><b>{m.extra>0?`+${brl(m.extra)} nos kits`:'inclusa'}</b></li>)}
+          </ul>
+        </article>
+        <article className="conf-option-card">
+          <h3>Recheios</h3>
+          <p><b>Inclusos nos kits:</b> {data.recheiosInclusos.join(' e ').toLocaleLowerCase('pt-BR')}.</p>
+          <p><b>Especiais</b> (+{brl(data.recheioEspecialPorKg)} por kg de bolo): {data.recheiosEspeciais.join(', ').toLocaleLowerCase('pt-BR')}.</p>
+        </article>
+        <article className="conf-option-card">
+          <h3>Adicionais</h3>
+          <ul>
+            {data.adicionais.map(a=><li key={a.id}><span>{a.name}</span><b>{a.price!=null?`${a.note?a.note+' ':''}${brl(a.price)}`:'sob consulta'}</b></li>)}
+          </ul>
+          <p className="conf-option-note">Itens sob consulta dependem de disponibilidade e valor confirmados no atendimento.</p>
+        </article>
+      </div>
+    </section>
+
+    <section className="conf-how" id="como-encomendar" aria-labelledby="conf-como-title">
+      <h2 className="conf-section-title" id="conf-como-title">Como encomendar</h2>
+      <ol className="conf-steps">
+        <li><b>Escolha o kit</b><span>Monte o kit nesta página ou chame no WhatsApp com o tamanho da festa.</span></li>
+        <li><b>Reserve a data</b><span>Antecedência mínima de {data.regras.antecedenciaDias} dias, conforme a agenda. São até {data.regras.capacidadeDia} encomendas por dia.</span></li>
+        <li><b>Pague o sinal</b><span>Sinal de {data.regras.sinalPercent}% para confirmar e reservar a data. O saldo pode ser pago até a data, sempre antes da retirada ou da entrega.</span></li>
+        <li><b>Retire ou receba</b><span>Retirada na {data.contato.enderecoRetirada} ou entrega pelo Uber Entregas, chamado e pago por você, com {brl(data.regras.embalagemEntrega)} de embalagem.</span></li>
+      </ol>
+      <ul className="conf-how-rules">
         <li>Pagamento: Pix, dinheiro, débito ou crédito à vista por link (+{data.regras.cartaoLinkPercent}%).</li>
-        <li>Retirada na {data.contato.enderecoRetirada} ou entrega pelo Uber Entregas, chamado e pago por você, com {brl(data.regras.embalagemEntrega)} de embalagem.</li>
-        <li>Remarcação com pelo menos {data.regras.remarcarDias} dias de antecedência.</li>
+        <li>Remarcação com pelo menos {data.regras.remarcarDias} dias de antecedência da data agendada.</li>
+        <li>Atendimento: {data.hoursText}.</li>
       </ul>
     </section>
 
-    {data.fotoDenise&&<figure className="conf-denise">
-      <img src={data.fotoDenise} alt="Denise"/>
+    <section className="conf-faq" id="faq" aria-labelledby="conf-faq-title">
+      <h2 className="conf-section-title" id="conf-faq-title">Perguntas frequentes</h2>
+      <div className="conf-faq-list">
+        <details>
+          <summary>Com quanta antecedência preciso encomendar?</summary>
+          <p>Pelo menos {data.regras.antecedenciaDias} dias, conforme a disponibilidade da agenda. Aceitamos até {data.regras.capacidadeDia} encomendas por dia; quando a data lota, oferecemos outras datas.</p>
+        </details>
+        <details>
+          <summary>Como funciona o sinal e o restante?</summary>
+          <p>O sinal de {data.regras.sinalPercent}% confirma e reserva a data. O saldo restante pode ser pago até a data da festa, mas precisa estar pago antes da retirada ou da entrega.</p>
+        </details>
+        <details>
+          <summary>Quais são as formas de pagamento?</summary>
+          <p>Pix, dinheiro, cartão de débito e cartão de crédito à vista por link de pagamento, com acréscimo de {data.regras.cartaoLinkPercent}% sobre o valor pago no crédito.</p>
+        </details>
+        <details>
+          <summary>Vocês entregam?</summary>
+          <p>A entrega é pelo Uber Entregas: você chama e paga o transporte direto no aplicativo, conforme o endereço, e a embalagem para entrega custa {brl(data.regras.embalagemEntrega)}. Também dá para retirar na {data.contato.enderecoRetirada}.</p>
+        </details>
+        <details>
+          <summary>Quais recheios estão inclusos?</summary>
+          <p>Os recheios inclusos nos kits são {data.recheiosInclusos.join(' e ').toLocaleLowerCase('pt-BR')}. Recheio especial custa +{brl(data.recheioEspecialPorKg)} por kg de bolo: {data.recheiosEspeciais.join(', ').toLocaleLowerCase('pt-BR')}.</p>
+        </details>
+        <details>
+          <summary>Posso remarcar ou cancelar?</summary>
+          <p>A remarcação pede pelo menos {data.regras.remarcarDias} dias de antecedência da data agendada. {data.regras.cancelamentoVoluntario?'Para cancelamento, fale com a Denise pelo WhatsApp.':'O cancelamento voluntário não está previsto na política comercial, respeitados os direitos de cancelamento e reembolso da legislação aplicável.'}</p>
+        </details>
+        <details>
+          <summary>Qual é o horário de atendimento?</summary>
+          <p>{data.hoursText}. Retirada na {data.contato.enderecoRetirada}.</p>
+        </details>
+      </div>
+    </section>
+
+    {data.fotoDenise&&<figure ref={deniseRef} className={`conf-denise${deniseVisible?' is-visible':''}`}>
+      <span className="conf-denise-photo"><img src={data.fotoDenise} alt="Denise" width="220" height="336" loading="lazy"/></span>
       <figcaption>Denise</figcaption>
     </figure>}
 
     <footer className="conf-footer">
-      <p>{data.name} — Confeitaria Personalizada{data.contato.instagram?` · Instagram ${data.contato.instagram}`:''}</p>
-      <small>tecnologia KodeX</small>
+      <div className="conf-footer-grid">
+        <div className="conf-footer-brand">
+          {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
+          <div><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+        </div>
+        <nav className="conf-footer-nav" aria-label="Navegação da página">
+          <h3>Navegação</h3>
+          <a href="#destaques">Kits em destaque</a>
+          <a href="#montar">Monte seu kit</a>
+          <a href="#catalogo">Catálogo</a>
+          <a href="#opcoes">Massas, recheios e adicionais</a>
+          <a href="#como-encomendar">Como encomendar</a>
+          <a href="#faq">Perguntas frequentes</a>
+        </nav>
+        <div className="conf-footer-info">
+          <h3>Atendimento e retirada</h3>
+          <p>{data.hoursText}</p>
+          <p>Retirada: {data.contato.enderecoRetirada}</p>
+        </div>
+        <div className="conf-footer-info">
+          <h3>Contato</h3>
+          <p><a href={orderLink} target="_blank" rel="noreferrer">WhatsApp {whatsappLabel}</a></p>
+          {instagramHandle&&<p><a href={`https://www.instagram.com/${instagramHandle}/`} target="_blank" rel="noreferrer">Instagram @{instagramHandle}</a></p>}
+        </div>
+      </div>
+      <small className="conf-footer-tech">tecnologia KodeX</small>
     </footer>
     <a className="conf-float" href={orderLink} target="_blank" rel="noreferrer" aria-label="Pedir pelo WhatsApp">WhatsApp</a>
   </main>;

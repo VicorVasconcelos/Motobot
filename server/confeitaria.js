@@ -302,11 +302,13 @@ export function publicCatalog(store){
     adicionais:config.adicionais.filter(a=>a.active!==false),
     regras:{
       antecedenciaDias:config.regras.antecedenciaDias,
+      capacidadeDia:config.regras.capacidadeDia,
       sinalPercent:config.regras.sinalPercent,
       cartaoLinkPercent:config.regras.cartaoLinkPercent,
       embalagemEntrega:config.regras.embalagemEntrega,
       saldoAntesEntrega:config.regras.saldoAntesEntrega,
-      remarcarDias:config.regras.remarcarDias
+      remarcarDias:config.regras.remarcarDias,
+      cancelamentoVoluntario:config.regras.cancelamentoVoluntario
     },
     contato:config.contato,fotoDenise:config.fotoDenise
   };
