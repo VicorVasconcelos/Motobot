@@ -142,8 +142,44 @@ export function createApp(store,options={}){
   app.patch('/api/conversations/:id',front,wrap(req=>{core.required('conversations',req.params.id);const human=z.boolean().parse(req.body.human);run("UPDATE conversations SET human=?,handoff_at=NULL,handoff_reason=NULL,handoff_episode=NULL WHERE id=?",Number(human),req.params.id);audit(req,human?'human_takeover':'bot_resumed',req.params.id);}));
   app.post('/api/conversations/:id/send',front,wrap(req=>wa.send(core.required('conversations',req.params.id),z.string().trim().min(1).max(10000).parse(req.body.text))));
   const demoQueues=new Map();
-  // Opens (or creates) the demo conversation without sending anything.
-  app.post('/api/simulator/open',front,wrap(req=>{const p=z.object({customer_id:z.string()}).parse(req.body),customer=core.required('customers',p.customer_id);if(!customer.is_demo)throw Error('O simulador aceita apenas clientes de demonstração.');return {conversation_id:bot.conversation(customer.id,'demo').id};}));  app.post('/api/simulator',front,simulatorLimited,wrap(async req=>{const p=z.object({customer_id:z.string(),text:z.string().trim().min(1).max(6000)}).parse(req.body),customer=core.required('customers',p.customer_id);if(!customer.is_demo)throw Error('O simulador aceita apenas clientes de demonstração.');const c=bot.conversation(customer.id,'demo');const task=(demoQueues.get(c.id)||Promise.resolve()).catch(()=>{}).then(async()=>{bot.message(c.id,'in',p.text);const answer=await bot.respond(c.id,p.text);if(answer)bot.message(c.id,'out',answer.text,{engine:answer.engine});return {conversation_id:c.id};});demoQueues.set(c.id,task);try{return await task;}finally{if(demoQueues.get(c.id)===task)demoQueues.delete(c.id);}}));
+  const simulatorCustomer=customerId=>{const customer=core.required('customers',customerId);if(!customer.is_demo)throw Error('O simulador aceita apenas clientes de demonstração.');return customer;};
+  const simulatorConversation=(customerId,conversationId)=>{
+    const customer=simulatorCustomer(customerId);
+    if(!conversationId)return bot.conversation(customer.id,'demo');
+    const conversation=core.required('conversations',conversationId);
+    if(conversation.customer_id!==customer.id||conversation.channel!=='demo')throw Error('Conversa de demonstração não encontrada para este cliente.');
+    return conversation;
+  };
+  // Opens the latest demo conversation without sending anything. A new test is
+  // always a separate, clean conversation; old demo chats can be deleted, but
+  // a real store conversation can never be touched through these routes.
+  app.post('/api/simulator/open',front,wrap(req=>{const p=z.object({customer_id:z.string()}).parse(req.body);return {conversation_id:simulatorConversation(p.customer_id).id};}));
+  app.post('/api/simulator/new',front,wrap(req=>{
+    const p=z.object({customer_id:z.string()}).parse(req.body),customer=simulatorCustomer(p.customer_id);
+    const conversation=bot.newDemoConversation(customer.id);
+    audit(req,'simulator_new_conversation',conversation.id);
+    return {conversation_id:conversation.id};
+  }));
+  app.delete('/api/simulator/conversations/:id',front,wrap(req=>{
+    const conversation=core.required('conversations',req.params.id),customer=core.required('customers',conversation.customer_id);
+    if(conversation.channel!=='demo'||!customer.is_demo)throw Error('Só é possível apagar conversas do simulador de demonstração.');
+    store.transaction(()=>{
+      if(one("SELECT name FROM sqlite_master WHERE type='table' AND name='flow_notifications'"))run('DELETE FROM flow_notifications WHERE flow_id IN (SELECT id FROM service_flows WHERE conversation_id=?)',conversation.id);
+      if(one("SELECT name FROM sqlite_master WHERE type='table' AND name='service_flows'"))run('DELETE FROM service_flows WHERE conversation_id=?',conversation.id);
+      run('UPDATE media SET conversation_id=NULL WHERE conversation_id=?',conversation.id);
+      run('DELETE FROM messages WHERE conversation_id=?',conversation.id);
+      run('DELETE FROM conversations WHERE id=? AND channel=?',conversation.id,'demo');
+    });
+    audit(req,'simulator_conversation_deleted',conversation.id);
+    return {ok:true};
+  }));
+  app.post('/api/simulator',front,simulatorLimited,wrap(async req=>{
+    const p=z.object({customer_id:z.string(),conversation_id:z.string().optional(),text:z.string().trim().min(1).max(6000)}).parse(req.body);
+    const c=simulatorConversation(p.customer_id,p.conversation_id);
+    const task=(demoQueues.get(c.id)||Promise.resolve()).catch(()=>{}).then(async()=>{bot.message(c.id,'in',p.text);const answer=await bot.respond(c.id,p.text);if(answer)bot.message(c.id,'out',answer.text,{engine:answer.engine});return {conversation_id:c.id};});
+    demoQueues.set(c.id,task);
+    try{return await task;}finally{if(demoQueues.get(c.id)===task)demoQueues.delete(c.id);}
+  }));
   app.get('/api/media/:id',auth.allow('admin','manager','attendant','mechanic'),wrap((req,res)=>{const m=one('SELECT * FROM media WHERE id=?',req.params.id);if(!m)return res.status(404).json({error:'Arquivo não encontrado.'});res.set('Content-Type',m.mime);res.set('Content-Security-Policy',"default-src 'none'; sandbox");res.set('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(m.filename)}`);res.sendFile(path.join(store.dir,'media',m.storage_name));}));
   app.get('/api/export',management,wrap((req,res)=>{audit(req,'business_export');res.attachment('motobot-export.json');res.json({exportedAt:now(),version:1,settings:settingsFor(req.user),customers:all('SELECT * FROM customers'),vehicles:all('SELECT * FROM vehicles'),services:all('SELECT * FROM services'),appointments:all('SELECT * FROM appointments'),parts:all('SELECT * FROM parts'),quotes:all('SELECT * FROM quotes'),orders:all('SELECT * FROM orders'),reservations:all('SELECT * FROM reservations'),...(confeitariaTenant()?{confeitaria:confeitariaConfig(store),confeitariaOrders:confeitariaOrders(store)}:{})});}));
   // LGPD tools: the routes live in server/lgpd.js and answer only with LGPD_TOOLS on (otherwise the request falls through to the 404 below). Managers and KodeX only.

@@ -204,6 +204,7 @@ th{background:var(--bg-chrome);color:var(--text-2)}
 .unread{background:var(--lime);color:var(--on-lime);font-weight:800;border-radius:50%;min-width:22px;padding:0}
 .conversation-empty b{color:var(--text)}
 .sim-start{border-bottom-color:var(--line-surface)}
+.sim-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.sim-actions .button{flex:1 1 150px;justify-content:center}
 .chat>header{background:transparent;border-bottom:1px solid var(--line-surface)}
 .chat-state{background:rgba(19,49,82,.4);border-bottom-color:var(--line-surface);color:var(--text-2)}
 .message{background:var(--bg-hover);border-color:#3A4148;color:var(--text)}

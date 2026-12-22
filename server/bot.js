@@ -98,7 +98,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
     store.audit('system',action,JSON.stringify({conversation:c.id,name:e.name,status:e.status,retried:!!e.retried,issues:e.issues?.map(x=>({path:x.path,code:x.code})),at:e.stack?.split('\n').find(x=>x.includes('/app/server/'))?.trim()}).slice(0,600));
     memory?.reportIssue(c,{kind:'ai_failure',detail:failureDetail(e),text:raw});
   }
-  function conversation(customerId,channel='demo',externalId){let c=externalId?one('SELECT * FROM conversations WHERE external_id=?',externalId):one('SELECT * FROM conversations WHERE customer_id=? AND channel=?',customerId,channel);if(!c){c={id:id(),customer_id:customerId,channel,external_id:externalId||null,human:0,state_json:'{}',unread:0,updated_at:now()};run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));}return c;}
+  function conversation(customerId,channel='demo',externalId){let c=externalId?one('SELECT * FROM conversations WHERE external_id=?',externalId):one('SELECT * FROM conversations WHERE customer_id=? AND channel=? ORDER BY updated_at DESC,rowid DESC',customerId,channel);if(!c){c={id:id(),customer_id:customerId,channel,external_id:externalId||null,human:0,state_json:'{}',unread:0,updated_at:now()};run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));}return c;}
+  // A simulator test always starts from a clean conversation: a brand-new row,
+  // empty state and no history, so one test never contaminates the next.
+  function newDemoConversation(customerId){const c={id:id(),customer_id:customerId,channel:'demo',external_id:null,human:0,state_json:'{}',unread:0,updated_at:now()};run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,?,?,?,?,?)',...Object.values(c));return c;}
   function message(conversationId,direction,body,{externalId=null,mediaId=null,engine='fluxo',status=direction==='in'?'received':'sent'}={}){if(externalId&&one('SELECT id FROM messages WHERE external_id=?',externalId))return null;const key=id();run('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?)',key,conversationId,externalId,direction,body,mediaId,engine,status,now());run('UPDATE conversations SET updated_at=?,unread=unread+? WHERE id=?',now(),direction==='in'?1:0,conversationId);return key;}
   function state(c,value){run('UPDATE conversations SET state_json=?,updated_at=? WHERE id=?',JSON.stringify(value),now(),c.id);}
   function vehiclePrompt(c,s){const vehicles=all('SELECT * FROM vehicles WHERE customer_id=?',c.customer_id);if(!vehicles.length){if(registration.real(c))return registration.start(c,{resumeState:s});state(c,{...s,stage:'newVehicle'});return 'Qual é o modelo da sua moto? Ex.: Honda CG 160 2022 (marca, modelo e ano).';}state(c,{...s,stage:'vehicle',vehicles:vehicles.map(v=>v.id)});return 'Qual moto deseja atender?\n'+vehicles.map((v,i)=>`${i+1} · ${v.model} ${v.plate?'· '+v.plate:''}`).join('\n')+(vehicles.length<MAX_VEHICLES_PER_CUSTOMER?'\nNOVA · Cadastrar outra moto':'');}
@@ -404,5 +407,5 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
       return menu(c,s);
     }
   }
-  return {conversation,message,respond,menu,serviceFlow,memory,privacy,preference:(c,text)=>growth?.preferenceMessage(c,text)};
+  return {conversation,newDemoConversation,message,respond,menu,serviceFlow,memory,privacy,preference:(c,text)=>growth?.preferenceMessage(c,text)};
 }

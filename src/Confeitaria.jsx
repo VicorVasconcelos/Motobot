@@ -4,6 +4,8 @@ import {Button,Panel,Table,Empty,Field,Demo} from './components';
 import {scopedConfeitaria,confeitariaFinanceOf,confeitariaPeriod,ordersInPeriod,groupOrdersByDay,addDays,addMonths} from './confeitariaView';
 import ContactImport from './ContactImport';
 import './confeitaria.css';
+const confeitariaShortName=name=>String(name||'').replace(/\s+Confeitaria Personalizada$/i,'').trim()||name;
+const confeitariaFullName=name=>/Confeitaria Personalizada$/i.test(String(name||''))?name:`${name} — Confeitaria Personalizada`;
 
 // Painel e página pública da confeitaria leem o mesmo cadastro do tenant
 // (settings.confeitaria). O cálculo abaixo espelha server/confeitaria.js;
@@ -233,7 +235,7 @@ export function PublicCatalog(){
   useEffect(()=>{api('/public/catalogo').then(catalog=>{
     setData(catalog);
     setSel(s=>({...s,kitId:catalog.kits[0]?.id||'',massaId:catalog.massas[0]?.id||'',recheio:catalog.recheiosInclusos[0]||''}));
-    document.title=`${catalog.name} — Confeitaria Personalizada`;
+    document.title=confeitariaFullName(catalog.name);
     if(!document.querySelector('link[data-conf-fonts]')){
       const pre=document.createElement('link');pre.rel='preconnect';pre.href='https://fonts.googleapis.com';document.head.append(pre);
       const pre2=document.createElement('link');pre2.rel='preconnect';pre2.href='https://fonts.gstatic.com';pre2.crossOrigin='anonymous';document.head.append(pre2);
@@ -298,7 +300,7 @@ export function PublicCatalog(){
   return <main className="conf-public">
     <header className="conf-header">
       {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
-      <div className="conf-header-text"><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+      <div className="conf-header-text"><strong>{confeitariaShortName(data.name)}</strong><small>Confeitaria Personalizada</small></div>
       <nav className="conf-nav" aria-label="Navegação da página">
         <a href="#montar">Monte seu kit</a><a href="#catalogo">Catálogo</a><a href="#sabores">Sabores</a><a href="#como-encomendar">Como encomendar</a>
       </nav>
@@ -494,7 +496,7 @@ export function PublicCatalog(){
       <div className="conf-footer-grid">
         <div className="conf-footer-brand">
           {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
-          <div><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+          <div><strong>{confeitariaShortName(data.name)}</strong><small>Confeitaria Personalizada</small></div>
         </div>
         <nav className="conf-footer-nav" aria-label="Navegação da página">
           <h3>Navegação</h3>

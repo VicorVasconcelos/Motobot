@@ -4,12 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import {createStore,id,now} from '../server/db.js';
+import {EventEmitter} from 'node:events';
+import {createServer} from 'node:http';
+import {createApp} from '../server/app.js';
+import {createAuth} from '../server/auth.js';
 import {createCore,localClock} from '../server/core.js';
 import {addDays,brDate} from '../server/business-hours.js';
 import {
   DENISE_CONFIG,quoteConfeitaria,seedDeniseTenant,ensureConfeitaria,
   confeitariaConfig,publicCatalog,createConfeitariaOrder,dayAvailability,
-  createConfeitariaConversation,confeitariaFinance,confeitariaOrders,ordersOnDay
+  createConfeitariaConversation,confeitariaFinance,confeitariaOrders,ordersOnDay,confeitariaDisplayName
 } from '../server/confeitaria.js';
 import {scopedConfeitaria,confeitariaFinanceOf,confeitariaPeriod,ordersInPeriod,groupOrdersByDay} from '../src/confeitariaView.js';
 
@@ -97,14 +101,14 @@ test('Lara fecha encomenda vinda da página, com sinal, Pix e saldo antes da ret
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
   let answer=bot.respond(c,'Olá! Quero encomendar o Combo 20 pessoas com decoração (R$ 345). Pode me passar os detalhes?');
+  assert.match(answer.text,/tema/i,'tema vem antes de massa/recheio/data');
+  answer=bot.respond(c,'tema Carros, Matteo, 1 ano');
   assert.match(answer.text,/massa/i);
   answer=bot.respond(c,'chocolate');
   assert.match(answer.text,/recheio/i);
   answer=bot.respond(c,'ninho com nutella');
   assert.match(answer.text,/adicional/i);
   answer=bot.respond(c,'nenhum');
-  assert.match(answer.text,/tema/i);
-  answer=bot.respond(c,'tema Carros, Matteo, 1 ano');
   assert.match(answer.text,/data/i);
   const day=futureDay(12);
   answer=bot.respond(c,brDate(day));
@@ -128,7 +132,7 @@ test('Lara recusa data sem antecedência e agenda lotada, oferece outra data',t=
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
   bot.respond(c,'quero kit para 10 pessoas sem decoração');
-  bot.respond(c,'branca');bot.respond(c,'ninho');bot.respond(c,'nenhum');
+  bot.respond(c,'tema Carros');bot.respond(c,'branca');bot.respond(c,'ninho');bot.respond(c,'nenhum');
   const answer=bot.respond(c,brDate(futureDay(1)));
   assert.match(answer.text,/antecedência/);
   const day=futureDay(11),cli=customer(f.store);
@@ -339,7 +343,7 @@ test('Lara se apresenta na primeira fala e não repete na retomada',t=>{
   const c2=conversation(f.store);
   const order=bot.respond(c2,'Olá! Quero encomendar o Kit Completo 20 pessoas (R$ 345).');
   assert.match(order.text,/Eu sou a Lara/);
-  assert.match(order.text,/massa/i);
+  assert.match(order.text,/tema/i);
 });
 
 test('pergunta de preço responde o fechado sem avançar o fluxo',t=>{
@@ -350,21 +354,21 @@ test('pergunta de preço responde o fechado sem avançar o fluxo',t=>{
   assert.match(answer.text,/Quer montar esse kit/);
   assert.doesNotMatch(answer.text,/Qual massa/,'não pula para a massa como se fosse escolha');
   const next=bot.respond(c,'sim');
-  assert.match(next.text,/massa/i,'só avança depois do sim');
+  assert.match(next.text,/tema/i,'só avança depois do sim, para o tema');
   // No meio do pedido, preço não troca a etapa.
   const c2=conversation(f.store);
   bot.respond(c2,'quero kit para 10 pessoas sem decoração');
   const mid=bot.respond(c2,'quanto custa o Kit Completo para 40 pessoas?');
   assert.match(mid.text,/R\$ 550,00/);
-  assert.match(bot.respond(c2,'branca').text,/recheio/i,'etapa preservada após a pergunta');
+  assert.match(bot.respond(c2,'tema Carros').text,/massa/i,'etapa preservada após a pergunta');
 });
 
 test('pedido em andamento sobrevive ao handoff e à devolução ao bot',t=>{
   const f=fixture();t.after(()=>f.close());
   const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
   bot.respond(c,'quero o Kit Completo para 20 pessoas');
-  bot.respond(c,'chocolate');bot.respond(c,'ninho');bot.respond(c,'nenhum');
   bot.respond(c,'tema Carros, Matteo, 1 ano');
+  bot.respond(c,'chocolate');bot.respond(c,'ninho');bot.respond(c,'nenhum');
   const day=futureDay(12);
   bot.respond(c,brDate(day));bot.respond(c,'15:00');
   const summary=bot.respond(c,'retirada');
@@ -455,9 +459,139 @@ test('ajustes da Denise: hero sem sair de casa, topo fora do Kit Festa e embalag
   assert.match(price.text,/topo de bolo não incluído/);
   const c3=conversation(f.store);
   bot.respond(c3,'quero kit para 10 pessoas sem decoração');
-  bot.respond(c3,'branca');
+  bot.respond(c3,'tema Carros');bot.respond(c3,'branca');
   const extras=bot.respond(c3,'ninho');
   assert.match(extras.text,/Topo de bolo personalizado \(a partir de R\$ 25,00 — não incluído no Kit Festa\)/);
   assert.match(extras.text,/Embalagem fechada para viagem \(R\$ 10,00/);
   assert.match(extras.text,/cobrada uma vez só/);
+});
+
+test('nome da empresa nunca duplica o sufixo na apresentação, página ou cabeçalho',t=>{
+  assert.equal(confeitariaDisplayName({name:'Denise Fonseca',brand:{name:'Denise Fonseca',tagline:'Confeitaria Personalizada'}}),
+    'Denise Fonseca Confeitaria Personalizada');
+  assert.equal(confeitariaDisplayName({name:'Denise Fonseca Confeitaria Personalizada',brand:{name:'Denise Fonseca',tagline:'Confeitaria Personalizada'}}),
+    'Denise Fonseca Confeitaria Personalizada');
+  const f=fixture();t.after(()=>f.close());
+  f.store.saveSettings({name:'Denise Fonseca Confeitaria Personalizada'});
+  assert.equal(publicCatalog(f.store).name,'Denise Fonseca Confeitaria Personalizada');
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  const first=bot.respond(c,'Boa noite');
+  assert.match(first.text,/Eu sou a Lara, assistente da Denise Fonseca Confeitaria Personalizada\./);
+  assert.doesNotMatch(first.text,/Confeitaria Personalizada Confeitaria Personalizada/);
+  assert.doesNotMatch(first.text,/Boa noite! Eu sou a Lara/,'saudação segue o horário real, não espelha o cliente');
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  assert.match(jsx,/confeitariaShortName\(data\.name\)/,'cabeçalho e rodapé sem sufixo duplicado');
+  assert.match(jsx,/document\.title=confeitariaFullName\(catalog\.name\)/,'título da aba sem duplicar');
+});
+
+test('contexto da Denise: nome, tema e data não são perguntados de novo; escolhendo não entra em loop',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  bot.respond(c,'Oi');
+  assert.match(bot.respond(c,'Denise').text,/Prazer, Denise/);
+  assert.match(bot.respond(c,'Denise').text,/já tinha anotado seu nome/);
+  const day=futureDay(12);
+  const start=bot.respond(c,`quero kit para 10 pessoas sem decoração, tema Princesas, para ${brDate(day)}`);
+  assert.match(start.text,/massa/i,'tema e data voluntários são guardados e o fluxo segue');
+  assert.doesNotMatch(start.text,/Qual é o tema|Para qual data/);
+  const choosing=bot.respond(c,'Ainda estou escolhendo');
+  assert.match(choosing.text,/Sem pressa, Denise/);
+  assert.match(choosing.text,/tema Princesas/);
+  assert.match(choosing.text,new RegExp(brDate(day).replaceAll('/','\\/')));
+  assert.doesNotMatch(choosing.text,/Qual massa você prefere/,'pausa não repete a pergunta');
+  assert.match(bot.respond(c,'branca').text,/recheio/i,'retoma de onde parou');
+  bot.respond(c,'ninho');bot.respond(c,'nenhum');
+  assert.match(bot.respond(c,'15:00').text,/retirar|Uber/i,'data guardada não é pedida de novo');
+});
+
+test('produto fora do cadastro não ganha preço inventado e chama a Denise com contexto',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  for(const [message,pattern] of [
+    ['Quanto custa o bento cake de 4 fatias?',/bolinho pequeno/],
+    ['Quanto custa o bento cake de 6 fatias?',/não está no cadastro/],
+    ['Quero um bolo personalizado para 10 pessoas, quanto sai?',/não vou inventar valor/],
+    ['Vocês vendem docinhos avulsos? Quanto é a unidade?',/Nos kits já entram/]
+  ]){
+    const c=conversation(f.store),answer=bot.respond(c,message);
+    assert.match(answer.text,pattern,message);
+    assert.match(answer.text,/Vou chamar a Denise/,message);
+    assert.doesNotMatch(answer.text,/R\$ (65|75|85|2,50)/,message);
+    assert.equal(f.store.one('SELECT human FROM conversations WHERE id=?',c.id).human,1,message);
+  }
+});
+
+test('troca de produto confirma descarte, resumo vem antes de endereço e endereço incompleto não passa',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  bot.respond(c,'quero kit para 20 pessoas sem decoração');
+  bot.respond(c,'tema Princesas');bot.respond(c,'branca');
+  assert.match(bot.respond(c,'quero trocar para docinhos').text,/descartar o anterior/);
+  assert.match(bot.respond(c,'não').text,/mantive o pedido anterior/);
+  assert.match(bot.respond(c,'ninho').text,/adicional/i,'pedido anterior não ressuscita nem se perde');
+  bot.respond(c,'nenhum');
+  const day=futureDay(12);
+  bot.respond(c,brDate(day));bot.respond(c,'15:00');
+  const summary=bot.respond(c,'entrega');
+  assert.match(summary.text,/Total: R\$ 260,00/,'resumo antes do endereço');
+  assert.doesNotMatch(summary.text,/endereço completo/);
+  assert.match(bot.respond(c,'confirmar').text,/endereço completo/);
+  assert.match(bot.respond(c,'Rua das Flores').text,/incompleto/);
+  assert.match(bot.respond(c,'Quadra 103, lote 5, Santa Maria').text,/Confira sua encomenda/);
+  assert.match(bot.respond(c,'confirmar').text,/Encomenda registrada/);
+});
+
+class FakeClient extends EventEmitter { async initialize() {} async destroy() {} async logout() {} }
+
+test('simulador: nova conversa limpa, apagar só demonstração e loja real intacta',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  const auth=createAuth(f.store);
+  auth.createUser({name:'Gerente',email:'gerente@simulador.local',password:'senha-teste-123',role:'manager'});
+  const demo={id:id(),name:'Cliente simulador',phone:'550000000099'};
+  f.store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,1,?)',demo.id,demo.name,demo.phone,'',now());
+  const real=customer(f.store);
+  const realConversation={id:id(),customer_id:real.id};
+  f.store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,NULL,0,?,0,?)',
+    realConversation.id,real.id,'whatsapp','{}',now());
+  const runtime=createApp(f.store,{clientFactory:()=>new FakeClient()}),server=createServer(runtime.app);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${server.address().port}`;
+  t.after(async()=>{await runtime.wa.stop();await new Promise(resolve=>server.close(resolve));});
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({email:'gerente@simulador.local',password:'senha-teste-123'})});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const call=async(url,method='POST',body={})=>{
+    const response=await fetch(base+url,{method,headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(body)});
+    return {status:response.status,data:await response.json().catch(()=>({}))};
+  };
+  const first=await call('/api/simulator/new','POST',{customer_id:demo.id});
+  assert.equal(first.status,200);
+  await call('/api/simulator','POST',{customer_id:demo.id,conversation_id:first.data.conversation_id,text:'quero kit para 10 pessoas sem decoração'});
+  const second=await call('/api/simulator/new','POST',{customer_id:demo.id});
+  assert.notEqual(second.data.conversation_id,first.data.conversation_id,'nova conversa é outra conversa');
+  const clean=f.store.one('SELECT state_json FROM conversations WHERE id=?',second.data.conversation_id);
+  assert.equal(clean.state_json,'{}','estado zerado');
+  assert.equal(f.store.one('SELECT COUNT(*) n FROM messages WHERE conversation_id=?',second.data.conversation_id).n,0,'sem histórico contaminado');
+  const sent=await call('/api/simulator','POST',{customer_id:demo.id,conversation_id:second.data.conversation_id,text:'Oi'});
+  assert.equal(sent.data.conversation_id,second.data.conversation_id,'mensagem vai para a conversa selecionada');
+  const messages=f.store.all('SELECT body FROM messages WHERE conversation_id=? ORDER BY rowid',second.data.conversation_id);
+  assert.match(messages.at(-1).body,/Eu sou a Lara, assistente da Denise Fonseca Confeitaria Personalizada/,'apresentação na primeira fala da conversa nova');
+  assert.doesNotMatch(messages.at(-1).body,/Confeitaria Personalizada Confeitaria Personalizada/);
+  const deleted=await call('/api/simulator/conversations/'+first.data.conversation_id,'DELETE');
+  assert.equal(deleted.status,200);
+  assert.equal(f.store.one('SELECT id FROM conversations WHERE id=?',first.data.conversation_id),undefined);
+  assert.equal(f.store.one('SELECT COUNT(*) n FROM messages WHERE conversation_id=?',first.data.conversation_id).n,0);
+  const refused=await call('/api/simulator/conversations/'+realConversation.id,'DELETE');
+  assert.equal(refused.status,400,'conversa real não pode ser apagada pelo simulador');
+  assert.ok(f.store.one('SELECT id FROM conversations WHERE id=?',realConversation.id),'loja real intacta');
+  const inbox=fs.readFileSync(new URL('../src/Inbox.jsx',import.meta.url),'utf8');
+  const retail=fs.readFileSync(new URL('../src/Retail.jsx',import.meta.url),'utf8');
+  for(const ui of [inbox,retail]){
+    assert.match(ui,/Nova conversa/);
+    assert.match(ui,/Apagar conversa/);
+    assert.match(ui,/simulator\/new/);
+    assert.match(ui,/simulator\/conversations\//);
+  }
+  assert.doesNotMatch(inbox,/Preparar cenários|Abrir simulador/,'controles sem ambiguidade');
+  assert.match(inbox,/assistantName=retail\|\|confeitaria\?'Lara':'MotoBot'/,'cabeçalho da confeitaria chama Lara');
 });

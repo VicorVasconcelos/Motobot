@@ -41,6 +41,8 @@ const LABELS={
   retail_settings_saved:'Regras de entrega e retirada salvas',
   retail_order_created:'Pedido da drogaria criado',
   confeitaria_simulator_ready:'Simulador de encomendas preparado',
+  simulator_new_conversation:'Nova conversa do simulador iniciada',
+  simulator_conversation_deleted:'Conversa do simulador apagada',
   confeitaria_settings_saved:'Catálogo e regras da confeitaria salvos',
   confeitaria_order_created:'Encomenda da confeitaria criada',
   confeitaria_order_updated:'Encomenda da confeitaria atualizada',

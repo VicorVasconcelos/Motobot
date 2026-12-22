@@ -629,13 +629,24 @@ export function RetailInbox({d, act, mode = 'real'}) {
       .catch(e => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [selected, d.conversations?.length]);
-  async function start() {
+  async function start(fresh = false) {
     setBusy(true);
     setError('');
     try {
-      const ready = await act(() => api('/demo', {}), 'Simulador pronto');
-      const opened = await act(() => api('/simulator/open', {customer_id: ready.customer_id}), null);
+      const ready = await act(() => api('/demo', {}), 'Cliente de demonstração pronto');
+      const opened = await act(() => api(fresh ? '/simulator/new' : '/simulator/open', {customer_id: ready.customer_id}), fresh ? 'Nova conversa do simulador iniciada' : null);
       setSelected(opened.conversation_id);
+      setMessages([]);
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  async function deleteDemoConversation() {
+    if (!conversation || conversation.channel !== 'demo' || !window.confirm('Apagar esta conversa do simulador? As mensagens deste teste serão removidas. Conversas reais da loja não são afetadas.')) return;
+    setBusy(true);
+    setError('');
+    try {
+      await act(() => api('/simulator/conversations/' + conversation.id, {}, 'DELETE'), 'Conversa do simulador apagada');
+      setSelected('');
+      setMessages([]);
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   async function send(e) {
@@ -646,7 +657,7 @@ export function RetailInbox({d, act, mode = 'real'}) {
     const value = text;
     setText('');
     try {
-      if (conversation.channel === 'demo') await act(() => api('/simulator', {customer_id: conversation.customer_id, text: value}), 'Mensagem enviada no simulador');
+      if (conversation.channel === 'demo') await act(() => api('/simulator', {customer_id: conversation.customer_id, conversation_id: conversation.id, text: value}), 'Mensagem enviada no simulador');
       else await act(() => api(`/conversations/${conversation.id}/send`, {text: value}), 'Mensagem enviada');
       const result = await api(`/conversations/${conversation.id}/messages`);
       setMessages(result.messages || []);
@@ -654,7 +665,7 @@ export function RetailInbox({d, act, mode = 'real'}) {
   }
   return (
     <>
-      <Heading eyebrow="Mensagens" title="Atendimento" action={<Button className="retail-cta" busy={busy} onClick={start}>Abrir simulador</Button>}>
+      <Heading eyebrow="Mensagens" title="Atendimento" action={<><Button className="retail-cta" busy={busy} onClick={() => start(true)}>Nova conversa</Button><Button className="retail-cta" busy={busy} onClick={() => start(false)}>Abrir última conversa</Button></>}>
         Converse com clientes e experimente o atendimento da loja.
       </Heading>
       <div className="retail-inbox">
@@ -665,11 +676,11 @@ export function RetailInbox({d, act, mode = 'real'}) {
             <small>{c.human ? 'Com a equipe' : 'Atendimento automático'}</small>
           </button>
         ))}
-        {!conversations.length && <Empty>Abra o simulador para experimentar o atendimento.</Empty>}
+        {!conversations.length && <Empty>Inicie uma nova conversa no simulador para experimentar o atendimento do zero.</Empty>}
         <section className="retail-chat" aria-label="Conversa selecionada">
           {conversation ? (
             <>
-              <h2>{conversation.customer}</h2>
+              <h2>{conversation.customer}</h2>{conversation.channel === 'demo' && <div className="sim-actions"><Button small secondary busy={busy} onClick={() => start(true)}>Nova conversa</Button><Button small secondary busy={busy} onClick={deleteDemoConversation}>Apagar conversa</Button></div>}
               <div className="retail-messages">
                 {messages.map(m => <p key={m.id} className={m.direction === 'in' ? 'incoming' : 'outgoing'}>{m.body}</p>)}
               </div>
