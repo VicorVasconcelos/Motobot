@@ -595,3 +595,31 @@ test('simulador: nova conversa limpa, apagar só demonstração e loja real inta
   assert.doesNotMatch(inbox,/Preparar cenários|Abrir simulador/,'controles sem ambiguidade');
   assert.match(inbox,/assistantName=retail\|\|confeitaria\?'Lara':'MotoBot'/,'cabeçalho da confeitaria chama Lara');
 });
+
+test('simulador desktop: identidade sem quebra, ações agrupadas e sem resíduo de oficina na confeitaria',()=>{
+  const inbox=fs.readFileSync(new URL('../src/Inbox.jsx',import.meta.url),'utf8');
+  const css=fs.readFileSync(new URL('../src/kodex-theme.css',import.meta.url),'utf8');
+  // Identity keeps a minimum width and never breaks letter by letter; actions wrap as a group.
+  assert.match(inbox,/className="chat-identity"/);
+  assert.match(inbox,/className="chat-actions" role="group" aria-label="Ações da conversa"/);
+  assert.match(css,/\.chat-identity\{flex:1 1 220px;min-width:200px\}/);
+  assert.match(css,/\.chat-title \.demo-tag\{[^}]*white-space:nowrap/);
+  assert.match(css,/\.chat-actions\{[^}]*flex-wrap:wrap/);
+  assert.match(css,/\.chat-actions \.sim-delete\{color:var\(--danger\)/,'apagar diferenciado como destrutiva');
+  // Hierarchy: Nova conversa is the primary action in the header, same as the left panel.
+  assert.match(inbox,/chat-actions[\s\S]*?<Button small disabled=\{busy\} onClick=\{\(\)=>\{setDemoCustomer\(c\.customer_id\);simulate\(true,c\.customer_id\);\}\}><MessageSquarePlus size=\{15\}\/> Nova conversa/);
+  // Conectar does not compete on the Simulador tab; preparing a test client uses the button pattern.
+  assert.match(inbox,/tab==='whatsapp'&&d\.whatsapp\.status!=='ready'/);
+  assert.match(inbox,/className="sim-prepare"[^>]*>.*Preparar cliente de teste/);
+  // MENU quick action sits with the composer, not isolated inside the message list.
+  assert.ok(inbox.indexOf('quick-actions')>inbox.indexOf('className="messages"'),'MENU fora da lista de mensagens');
+  assert.ok(inbox.indexOf('quick-actions')<inbox.indexOf('className="composer"'),'MENU junto ao campo de digitação');
+  // State strip text cannot overlap: wrapped in its own span with normal wrapping.
+  assert.match(inbox,/className="chat-state-text"/);
+  assert.match(css,/\.chat-state-text\{min-width:0;overflow-wrap:normal;word-break:normal\}/);
+  // Confeitaria details panel shows segment orders, never workshop residue.
+  assert.match(inbox,/confeitaria\?<div className="details-card"><h3>Encomendas recentes<\/h3>/);
+  assert.match(inbox,/d\.confeitaria\?\.orders/);
+  // Mobile stays intact: identity floor and actions below it, full width.
+  assert.match(css,/@media\(max-width:767px\)\{[\s\S]*?\.chat-identity\{flex:1 1 150px;min-width:150px\}[\s\S]*?\.chat-actions\{flex:1 1 100%/);
+});
