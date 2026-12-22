@@ -30,6 +30,12 @@ SEGMENT_PROFILES.drogaria={
   navigation:{assets:false,maintenance:false,quotes:false,orders:true,stock:true,campaigns:true,insights:false},
   customerFields:[{key:'name',label:'Nome completo',required:true},{key:'phone',label:'WhatsApp (DDI + DDD)',required:true}]
 };
+SEGMENT_PROFILES.confeitaria={
+  label:'Confeitaria',assistant:{name:'Lara'},
+  vocab:{customer:'Cliente',customers:'Clientes',asset:'',assets:'',customersAndAssets:'Clientes',agenda:'Encomendas',maintenance:'',service:'Kit',orders:'Catálogo',quotes:'',stock:'',resource:'Entrega ou retirada',allResources:'Todas as encomendas',resourceExample:'Produção'},
+  navigation:{assets:false,maintenance:false,quotes:false,orders:true,stock:false,campaigns:true,insights:true},
+  customerFields:[{key:'name',label:'Nome completo',required:true},{key:'phone',label:'WhatsApp (DDI + DDD)',required:true}]
+};
 export const SEGMENT_IDS=Object.keys(SEGMENT_PROFILES);
 export const DEFAULT_SEGMENT='oficina';
 export const segmentOptions=()=>SEGMENT_IDS.map(id=>({id,label:SEGMENT_PROFILES[id].label}));

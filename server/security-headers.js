@@ -5,7 +5,7 @@ function headersForProductionRequest(isSecure){
     defaultSrc:["'self'"],
     scriptSrc:["'self'"],
     styleSrc:["'self'","'unsafe-inline'"],
-    imgSrc:["'self'",'data:'],
+    imgSrc:["'self'",'data:','https://fledxgbvurhugaswpxgu.supabase.co'],
     fontSrc:["'self'"],
     connectSrc:["'self'"],
     objectSrc:["'none'"],

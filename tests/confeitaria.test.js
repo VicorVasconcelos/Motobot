@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs';
+import {createStore,id,now} from '../server/db.js';
+import {createCore,localClock} from '../server/core.js';
+import {addDays,brDate} from '../server/business-hours.js';
+import {
+  DENISE_CONFIG,quoteConfeitaria,seedDeniseTenant,ensureConfeitaria,
+  confeitariaConfig,publicCatalog,createConfeitariaOrder,dayAvailability,
+  createConfeitariaConversation,confeitariaFinance
+} from '../server/confeitaria.js';
+
+function fixture(){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-confeitaria-'));
+  const store=createStore(dir,{env:{}});
+  store.saveSettings({name:'Denise Fonseca',business:{segment:'confeitaria'}});
+  seedDeniseTenant(store);
+  return {dir,store,close(){this.store.db.close();fs.rmSync(dir,{recursive:true,force:true});}};
+}
+function customer(store){
+  const c={id:id(),name:'Cliente',phone:'55619'+String(10000000+Math.floor(Math.random()*89999999))};
+  store.run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,0,?)',c.id,c.name,c.phone,'',now());
+  return c;
+}
+function conversation(store){
+  const c=customer(store),conv={id:id(),customer_id:c.id,channel:'demo',state_json:'{}'};
+  store.run('INSERT INTO conversations(id,customer_id,channel,external_id,human,state_json,unread,updated_at) VALUES(?,?,?,NULL,0,?,0,?)',
+    conv.id,c.id,'demo','{}',now());
+  return conv;
+}
+const futureDay=(n=10)=>addDays(localClock().day,n);
+
+test('seed da Denise grava cadastro real, marca e horários uma única vez',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const config=confeitariaConfig(f.store);
+  assert.equal(config.kits.length,4);
+  assert.equal(config.kits[1].completePrice,34500,'kit completo 20 mantém preço fechado com desconto');
+  assert.equal(config.regras.capacidadeDia,15);
+  assert.equal(config.regras.saldoAntesEntrega,true);
+  assert.equal(f.store.settings().brand.name,'Denise Fonseca');
+  assert.match(f.store.settings().brand.logo.src,/denise-fonseca/);
+  assert.equal(f.store.settings().businessHours[0].closing,720,'domingo até 12h');
+  const edited=structuredClone(config);edited.kits[0].price=16000;
+  f.store.saveSettings({confeitaria:edited});
+  seedDeniseTenant(f.store);
+  assert.equal(confeitariaConfig(f.store).kits[0].price,16000,'seed não sobrescreve edição da gerente');
+});
+
+test('cálculo: decoração fechada, massa, recheio especial por kg, embalagem e sinal',()=>{
+  const quote=quoteConfeitaria(DENISE_CONFIG,{
+    kitId:'kit-20',comDecoracao:true,massaId:'chocolate',
+    recheio:'Ninho com Nutella',adicionais:['topo'],fulfillment:'entrega'
+  });
+  assert.equal(quote.total,34500+1000+4000+1000,'topo incluso no kit completo não cobra de novo');
+  assert.equal(quote.deposit,20250);
+  assert.equal(quote.balance,20250);
+  const simples=quoteConfeitaria(DENISE_CONFIG,{kitId:'kit-30',comDecoracao:true,massaId:'branca',recheio:'Ninho'});
+  assert.equal(simples.total,45000,'kit 30 com decoração segue kit + R$ 100');
+});
+
+test('antecedência de 3 dias e capacidade de 15 encomendas por dia',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const config=confeitariaConfig(f.store),c=customer(f.store);
+  assert.equal(dayAvailability(f.store,config,futureDay(2)).ok,false);
+  assert.throws(()=>createConfeitariaOrder(f.store,{
+    customerId:c.id,selection:{kitId:'kit-10',massaId:'branca',recheio:'Ninho'},day:futureDay(2)
+  }),/antecedência/);
+  const day=futureDay(10);
+  for(let i=0;i<15;i++){
+    createConfeitariaOrder(f.store,{customerId:c.id,selection:{kitId:'kit-10',massaId:'branca',recheio:'Ninho'},day});
+  }
+  assert.equal(dayAvailability(f.store,config,day).reason,'lotado');
+  assert.throws(()=>createConfeitariaOrder(f.store,{
+    customerId:c.id,selection:{kitId:'kit-10',massaId:'branca',recheio:'Ninho'},day
+  }),/lotou/);
+  const finance=confeitariaFinance(f.store);
+  assert.equal(finance.encomendas,15);
+  assert.equal(finance.aReceber,15*15000);
+});
+
+test('página pública reflete preço editado e kit desativado some',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const config=confeitariaConfig(f.store);
+  config.kits[0].price=17000;config.kits[1].active=false;
+  f.store.saveSettings({confeitaria:config});
+  const catalog=publicCatalog(f.store);
+  assert.equal(catalog.kits[0].price,17000);
+  assert.equal(catalog.kits.some(k=>k.id==='kit-20'),false);
+  assert.equal(catalog.regras.saldoAntesEntrega,true);
+  assert.match(catalog.hoursText,/Seg a sex/);
+});
+
+test('Lara fecha encomenda vinda da página, com sinal, Pix e saldo antes da retirada',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  let answer=bot.respond(c,'Olá! Quero encomendar o Combo 20 pessoas com decoração (R$ 345). Pode me passar os detalhes?');
+  assert.match(answer.text,/massa/i);
+  answer=bot.respond(c,'chocolate');
+  assert.match(answer.text,/recheio/i);
+  answer=bot.respond(c,'ninho com nutella');
+  assert.match(answer.text,/adicional/i);
+  answer=bot.respond(c,'nenhum');
+  assert.match(answer.text,/tema/i);
+  answer=bot.respond(c,'tema Carros, Matteo, 1 ano');
+  assert.match(answer.text,/data/i);
+  const day=futureDay(12);
+  answer=bot.respond(c,brDate(day));
+  assert.match(answer.text,/horas/i);
+  answer=bot.respond(c,'15:00');
+  assert.match(answer.text,/retirar|Uber/i);
+  answer=bot.respond(c,'retirada');
+  assert.match(answer.text,/Total: R\$ 395,00/);
+  assert.match(answer.text,/antes da retirada ou da entrega/);
+  answer=bot.respond(c,'confirmar');
+  assert.match(answer.text,/Encomenda registrada! Código DF-/);
+  assert.match(answer.text,/Pix 61993453397/);
+  const order=f.store.one('SELECT * FROM confeitaria_orders');
+  assert.equal(order.status,'aguardando_sinal');
+  assert.equal(order.total,39500);
+  assert.equal(order.deposit,19750);
+  assert.equal(order.day,day);
+});
+
+test('Lara recusa data sem antecedência e agenda lotada, oferece outra data',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  bot.respond(c,'quero kit para 10 pessoas sem decoração');
+  bot.respond(c,'branca');bot.respond(c,'ninho');bot.respond(c,'nenhum');
+  const answer=bot.respond(c,brDate(futureDay(1)));
+  assert.match(answer.text,/antecedência/);
+  const day=futureDay(11),cli=customer(f.store);
+  for(let i=0;i<15;i++)createConfeitariaOrder(f.store,{customerId:cli.id,selection:{kitId:'kit-10',massaId:'branca',recheio:'Ninho'},day});
+  const lotado=bot.respond(c,brDate(day));
+  assert.match(lotado.text,/lotou/);
+});
+
+test('Lara encaminha para a Denise com handoff e não inventa desconto',t=>{
+  const f=fixture();t.after(()=>f.close());
+  const bot=createConfeitariaConversation(f.store,createCore(f.store)),c=conversation(f.store);
+  const answer=bot.respond(c,'você faz um desconto pra mim?');
+  assert.match(answer.text,/Denise/);
+  const conv=f.store.one('SELECT human,handoff_reason FROM conversations WHERE id=?',c.id);
+  assert.equal(conv.human,1);
+  assert.ok(conv.handoff_reason);
+});
+
+test('ensure não semeia dados da Denise em confeitaria genérica',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'motobot-confeitaria-generica-'));
+  const store=createStore(dir,{env:{}});
+  t.after(()=>{store.db.close();fs.rmSync(dir,{recursive:true,force:true});});
+  store.saveSettings({name:'Outra Confeitaria',business:{segment:'confeitaria'}});
+  assert.equal(ensureConfeitaria(store),null);
+  assert.equal(store.settings().confeitaria,undefined);
+});

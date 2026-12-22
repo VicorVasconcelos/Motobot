@@ -67,7 +67,7 @@ export function createPrivacy(store,{basePath='/',publicUrl=process.env.PUBLIC_U
     const expired='Este link expirou ou já foi utilizado. Envie uma nova mensagem à oficina para solicitar outro.';
     return store.transaction(()=>{
       if(!/^\d{10,15}$/.test(String(number))||one('SELECT 1 n FROM customers WHERE phone=?',number)||suppressed(number))throw Error(expired);
-      const customer=createCustomer?createCustomer({name:number,phone:number}):(()=>{const row={id:id(),name:number,phone:number,created_at:now()};run('INSERT INTO customers VALUES(?,?,?,?,?,?)',row.id,row.name,row.phone,'',0,row.created_at);return row;})();
+      const customer=createCustomer?createCustomer({name:number,phone:number}):(()=>{const row={id:id(),name:number,phone:number,created_at:now()};run('INSERT INTO customers(id,name,phone,notes,is_demo,created_at) VALUES(?,?,?,?,?,?)',row.id,row.name,row.phone,'',0,row.created_at);return row;})();
       run('INSERT INTO customer_consents(customer_id,status,terms_version,token_hash,token_cipher,expires_at,offered_at,accepted_at,memory_enabled,updated_at) VALUES(?,?,?,NULL,NULL,NULL,?,?,1,?)',customer.id,'accepted',TERMS_VERSION,now(),now(),now());
       store.audit('customer:'+customer.id,'privacy_consent_accepted',TERMS_VERSION);
       recordDecision(customer.id,true,['atendimento','memoria'],context);

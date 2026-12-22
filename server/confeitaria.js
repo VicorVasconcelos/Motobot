@@ -1,0 +1,511 @@
+import {z} from 'zod';
+import {id,now} from './db.js';
+import {markHandoff} from './handoff.js';
+import {cleanText} from './brand.js';
+import {describe,scheduleOf,addDays,dayDiff,brDate,isDay} from './business-hours.js';
+import {localClock} from './core.js';
+
+// Segmento confeitaria: um cadastro único (settings.confeitaria) alimenta a página
+// pública, o painel de gestão e a Lara. Nenhum preço ou regra vive duplicado em
+// código: os valores abaixo são apenas o cadastro inicial da Denise Fonseca,
+// gravado no tenant na criação e editável pela gerente no painel.
+// Dinheiro sempre em centavos (inteiro).
+
+const text=(max=200)=>z.preprocess(cleanText,z.string().min(1).max(max).refine(v=>!/[<>]/.test(v),'sem marcação HTML'));
+const optText=(max=500)=>z.preprocess(cleanText,z.string().max(max).refine(v=>!/[<>]/.test(v),'sem marcação HTML')).default('');
+const moneySchema=z.number().int().min(0).max(100000000);
+const slugId=z.string().regex(/^[a-z0-9][a-z0-9-]{0,60}$/);
+const photo=z.string().max(600).refine(v=>v===''||/^https:\/\//.test(v)||/^\/(brand|assets)\//.test(v),'foto deve ser URL https ou caminho /brand/...');
+
+const kitSchema=z.object({
+  id:slugId,name:text(80),people:z.number().int().min(1).max(1000),
+  cakeKg:z.number().min(0).max(100),description:optText(500),
+  price:moneySchema,completePrice:moneySchema.nullable().default(null),
+  completeDescription:optText(500),photo:photo.default(''),active:z.boolean().default(true)
+}).strict();
+const itemSchema=z.object({
+  id:slugId,name:text(100),description:optText(400),
+  price:moneySchema.nullable().default(null),note:optText(200),active:z.boolean().default(true)
+}).strict();
+const massaSchema=z.object({id:slugId,name:text(60),extra:moneySchema.default(0),active:z.boolean().default(true)}).strict();
+
+export const confeitariaSchema=z.object({
+  v:z.literal(1),
+  kits:z.array(kitSchema).max(50),
+  decoracaoAvulsa:z.array(itemSchema).max(30).default([]),
+  massas:z.array(massaSchema).max(20).default([]),
+  recheiosInclusos:z.array(text(80)).max(30).default([]),
+  recheiosEspeciais:z.array(text(80)).max(60).default([]),
+  recheioEspecialPorKg:moneySchema.default(0),
+  adicionais:z.array(itemSchema).max(40).default([]),
+  regras:z.object({
+    antecedenciaDias:z.number().int().min(0).max(90),
+    capacidadeDia:z.number().int().min(1).max(500),
+    sinalPercent:z.number().int().min(1).max(100),
+    pixKey:text(140),pixName:optText(120),
+    cartaoLinkPercent:z.number().min(0).max(100).default(0),
+    embalagemEntrega:moneySchema.default(0),
+    // Saldo restante: pago até a data, sempre antes da retirada/entrega.
+    saldoAntesEntrega:z.boolean().default(true),
+    remarcarDias:z.number().int().min(0).max(90).default(3),
+    cancelamentoVoluntario:z.boolean().default(false)
+  }).strict(),
+  contato:z.object({
+    whatsapp:optText(30),instagram:optText(80),enderecoRetirada:optText(300)
+  }).strict().default({whatsapp:'',instagram:'',enderecoRetirada:''}),
+  fotoDenise:photo.default(''),
+  textos:z.object({saudacao:optText(500)}).strict().default({saudacao:''})
+}).strict();
+
+export function parseConfeitaria(input){
+  const parsed=confeitariaSchema.safeParse(input);
+  if(!parsed.success){
+    const issue=parsed.error.issues[0];
+    throw Error(`Cadastro da confeitaria: ${issue.path.join('.')||'geral'} — ${issue.message}.`);
+  }
+  const data=parsed.data;
+  for(const list of ['kits','decoracaoAvulsa','massas','adicionais']){
+    const ids=data[list].map(item=>item.id);
+    if(new Set(ids).size!==ids.length)throw Error(`Cadastro da confeitaria: item repetido em ${list}.`);
+  }
+  if(JSON.stringify(data).length>65536)throw Error('Cadastro da confeitaria: conteúdo grande demais.');
+  return data;
+}
+
+// Fotos dos kits publicadas pela própria Denise no catálogo atual dela; a
+// gerente pode trocar a URL de cada foto no painel quando quiser.
+const KIT_PHOTOS={
+  10:'https://fledxgbvurhugaswpxgu.supabase.co/storage/v1/object/public/files/ee027856-5f37-46b4-8d17-6b65f23add26/catalogs/94dfbe42-bc5f-422c-b121-9b98dc57edfb/6XgUhOToPY6YFoFaBZyKl942q72yMH.webp',
+  20:'https://fledxgbvurhugaswpxgu.supabase.co/storage/v1/object/public/files/ee027856-5f37-46b4-8d17-6b65f23add26/catalogs/f6ad3cd1-3fb4-47e5-8246-aa33b54f2914/AkIpfQkpEHEeR7yqzEXec4in9fWNfR.webp',
+  30:'https://fledxgbvurhugaswpxgu.supabase.co/storage/v1/object/public/files/ee027856-5f37-46b4-8d17-6b65f23add26/catalogs/f3a99619-6046-4ec7-9965-59d9967648fd/fQf5YpjN7hzMYUNzR46cQVjRkOSm68.webp',
+  40:'https://fledxgbvurhugaswpxgu.supabase.co/storage/v1/object/public/files/ee027856-5f37-46b4-8d17-6b65f23add26/catalogs/1cfa2ec3-2c76-4199-824e-883738273425/WN64VNcDUqvXmqO9yvOCYcH92SO2K5.webp'
+};
+
+// Cadastro inicial com os dados reais enviados pela Denise (21 e 22/12/2026).
+export const DENISE_CONFIG=Object.freeze({
+  v:1,
+  kits:[
+    {id:'kit-10',name:'Combo 10 pessoas',people:10,cakeKg:1.5,description:'Bolo de 1,5 kg, 10 brigadeiros e 10 cupcakes.',price:15000,completePrice:23000,completeDescription:'Bolo de 1,5 kg, topo de bolo personalizado, 10 doces, 10 cupcakes e decoração Mini Festa na Mesa (pegue e monte).',photo:KIT_PHOTOS[10],active:true},
+    {id:'kit-20',name:'Combo 20 pessoas',people:20,cakeKg:2,description:'Bolo de 2 kg, 25 brigadeiros, 25 beijinhos e 20 cupcakes.',price:25000,completePrice:34500,completeDescription:'Bolo de 2 kg, 20 cupcakes, 25 brigadeiros, 25 beijinhos, topo personalizado (tema, nome e idade) e decoração de mesa.',photo:KIT_PHOTOS[20],active:true},
+    {id:'kit-30',name:'Combo 30 pessoas',people:30,cakeKg:3,description:'Bolo de 3 kg, 40 brigadeiros, 40 beijinhos e 20 cupcakes.',price:35000,completePrice:45000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[30],active:true},
+    {id:'kit-40',name:'Combo 40 pessoas',people:40,cakeKg:4,description:'Bolo de 4 kg, 50 brigadeiros, 50 beijinhos e 20 cupcakes.',price:45000,completePrice:55000,completeDescription:'Kit festa com decoração Mini Festa na Mesa (pegue e monte) e topo de bolo personalizado.',photo:KIT_PHOTOS[40],active:true}
+  ],
+  decoracaoAvulsa:[
+    {id:'decoracao-mesa',name:'Decoração de mesa',description:'Mini Festa na Mesa, pegue e monte, todos os temas.',price:7000,note:'',active:true},
+    {id:'decoracao-com-mesa',name:'Decoração com a mesa',description:'Decoração Mini Festa na Mesa com a mesa inclusa.',price:11000,note:'',active:true},
+    {id:'decoracao-arco',name:'Decoração com arco de balões',description:'Decoração com arco de balões no chão.',price:15000,note:'',active:true}
+  ],
+  massas:[
+    {id:'branca',name:'Branca',extra:0,active:true},
+    {id:'chocolate',name:'Chocolate',extra:1000,active:true}
+  ],
+  recheiosInclusos:['Ninho','Chocolate'],
+  recheiosEspeciais:['Prestígio','Maracujá','Ninho com morango','Chocolate com morango','Doce de leite com ameixa','Abacaxi','Sonho de Valsa','Ferrero Rocher','Ninho com Nutella','Chocolate com Nutella','Rafaello','Crocante'],
+  recheioEspecialPorKg:2000,
+  adicionais:[
+    {id:'topo',name:'Topo de bolo personalizado',description:'Com tema, nome e idade.',price:2500,note:'a partir de',active:true},
+    {id:'embalagem-viagem',name:'Embalagem fechada para viagem',description:'',price:1000,note:'',active:true},
+    {id:'glitter',name:'Glitter',description:'',price:null,note:'consultar disponibilidade e valor',active:true},
+    {id:'rose-gold',name:'Rose gold',description:'',price:null,note:'consultar disponibilidade e valor',active:true},
+    {id:'lacos',name:'Laços',description:'',price:null,note:'consultar disponibilidade e valor',active:true},
+    {id:'velas',name:'Velas',description:'',price:null,note:'consultar disponibilidade e valor',active:true}
+  ],
+  regras:{
+    antecedenciaDias:3,capacidadeDia:15,sinalPercent:50,
+    pixKey:'61993453397',pixName:'Denise da Silva Fonseca',
+    cartaoLinkPercent:5,embalagemEntrega:1000,
+    saldoAntesEntrega:true,remarcarDias:3,cancelamentoVoluntario:false
+  },
+  contato:{whatsapp:'5561993453397',instagram:'@k.festas',enderecoRetirada:'Quadra 103 do Total Ville, Santa Maria/DF'},
+  fotoDenise:'/brand/denise-fonseca/denise-foto.svg',
+  textos:{saudacao:''}
+});
+
+export const DENISE_BRAND=Object.freeze({
+  name:'Denise Fonseca',tagline:'Confeitaria Personalizada',
+  logo:{src:'/brand/denise-fonseca/logo-denise-fonseca-quadrada.svg',alt:'Logo da Denise Fonseca Confeitaria Personalizada',width:512,height:512},
+  colors:{primary:'#A4133C',onPrimary:'#FFFFFF',accent:'#F7CAD9',accentOn:'#4A2C2A',ink:'#4A2C2A',bg:'#FFF9F4',link:'#A4133C',focus:'#7A0C2E'}
+});
+
+// Horários de atendimento informados pela Denise: seg-sex 10h-18h, sáb 8h-14h, dom 8h-12h.
+export const DENISE_HOURS=Object.freeze([
+  {day:0,open:true,opening:480,closing:720,lunchStart:null,lunchEnd:null},
+  {day:1,open:true,opening:600,closing:1080,lunchStart:null,lunchEnd:null},
+  {day:2,open:true,opening:600,closing:1080,lunchStart:null,lunchEnd:null},
+  {day:3,open:true,opening:600,closing:1080,lunchStart:null,lunchEnd:null},
+  {day:4,open:true,opening:600,closing:1080,lunchStart:null,lunchEnd:null},
+  {day:5,open:true,opening:600,closing:1080,lunchStart:null,lunchEnd:null},
+  {day:6,open:true,opening:480,closing:840,lunchStart:null,lunchEnd:null}
+]);
+
+export const money=cents=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format((cents||0)/100).replace(/\u00a0/g,' ');
+export const fold=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').trim();
+
+export const confeitariaTenant=store=>store.publicSettings().profile.segment==='confeitaria';
+
+export function confeitariaConfig(store){
+  const raw=store.settings().confeitaria;
+  if(!raw)return null;
+  try{return parseConfeitaria(raw);}catch{return null;}
+}
+
+// Grava o cadastro inicial da Denise uma única vez (tenant novo ou recém-criado
+// no mestre com o slug dela). Nunca sobrescreve cadastro já editado.
+export function seedDeniseTenant(store){
+  const current=store.settings();
+  const patch={};
+  if(!current.confeitaria)patch.confeitaria=structuredClone(DENISE_CONFIG);
+  if(!current.brand)patch.brand=structuredClone(DENISE_BRAND);
+  if(!current.businessHours)patch.businessHours=structuredClone(DENISE_HOURS);
+  if(current.business?.segment!=='confeitaria')patch.business={...(current.business||{}),segment:'confeitaria'};
+  if(!current.name||/oficina/i.test(current.name))patch.name='Denise Fonseca';
+  if(!current.phone)patch.phone='5561993453397';
+  if(!current.address)patch.address=DENISE_CONFIG.contato.enderecoRetirada;
+  if(!current.welcome||/oficina/i.test(current.welcome))patch.welcome='Olá! Sou a Lara, atendente virtual da Denise Fonseca Confeitaria Personalizada. Como posso ajudar?';
+  if(Object.keys(patch).length)store.saveSettings(patch);
+  ensureConfeitariaSchema(store);
+  return confeitariaConfig(store);
+}
+
+export function ensureConfeitaria(store){
+  ensureConfeitariaSchema(store);
+  if(!confeitariaTenant(store))return null;
+  if(!confeitariaConfig(store)&&/denise/i.test(store.settings().name||''))return seedDeniseTenant(store);
+  return confeitariaConfig(store);
+}
+
+export function ensureConfeitariaSchema(store){
+  store.db.exec(`CREATE TABLE IF NOT EXISTS confeitaria_orders (
+    id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+    customer_id TEXT NOT NULL REFERENCES customers(id),
+    status TEXT NOT NULL DEFAULT 'aguardando_sinal'
+      CHECK(status IN ('aguardando_sinal','confirmada','em_producao','pronta','entregue','cancelada')),
+    day TEXT NOT NULL, time TEXT NOT NULL DEFAULT '',
+    kit_name TEXT NOT NULL DEFAULT '', details_json TEXT NOT NULL DEFAULT '{}',
+    total INTEGER NOT NULL, deposit INTEGER NOT NULL DEFAULT 0, paid INTEGER NOT NULL DEFAULT 0,
+    fulfillment TEXT NOT NULL DEFAULT 'retirada' CHECK(fulfillment IN ('retirada','entrega')),
+    address TEXT NOT NULL DEFAULT '', theme TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL DEFAULT 'whatsapp',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS confeitaria_orders_day ON confeitaria_orders(day,status);`);
+}
+
+export const confeitariaStatusLabels={
+  aguardando_sinal:'Aguardando sinal',confirmada:'Confirmada',em_producao:'Em produção',
+  pronta:'Pronta',entregue:'Entregue',cancelada:'Cancelada'
+};
+
+// Cálculo único de preço/sinal, compartilhado por página pública, painel e Lara.
+export function quoteConfeitaria(config,selection={}){
+  const kit=config.kits.find(k=>k.id===selection.kitId&&k.active!==false);
+  if(!kit)throw Error('Kit não encontrado no cadastro.');
+  const comDecoracao=selection.comDecoracao===true&&kit.completePrice!=null;
+  const lines=[{label:comDecoracao?`${kit.name} com decoração`:kit.name,amount:comDecoracao?kit.completePrice:kit.price}];
+  const massa=config.massas.find(m=>m.id===selection.massaId&&m.active!==false);
+  if(massa&&massa.extra>0)lines.push({label:`Massa de ${massa.name.toLocaleLowerCase('pt-BR')}`,amount:massa.extra});
+  const recheio=String(selection.recheio||'').trim();
+  const especial=config.recheiosEspeciais.some(r=>fold(r)===fold(recheio));
+  if(recheio&&especial&&config.recheioEspecialPorKg>0){
+    lines.push({label:`Recheio especial ${recheio} (${String(kit.cakeKg).replace('.',',')} kg)`,amount:Math.round(config.recheioEspecialPorKg*kit.cakeKg)});
+  }
+  for(const extraId of selection.adicionais||[]){
+    const extra=config.adicionais.find(a=>a.id===extraId&&a.active!==false);
+    if(!extra||extra.price==null)continue;
+    if(comDecoracao&&extra.id==='topo')continue; // topo já incluso no kit completo
+    lines.push({label:extra.name,amount:extra.price});
+  }
+  if(selection.fulfillment==='entrega'&&config.regras.embalagemEntrega>0){
+    lines.push({label:'Embalagem para entrega',amount:config.regras.embalagemEntrega});
+  }
+  const total=lines.reduce((sum,line)=>sum+line.amount,0);
+  const deposit=Math.ceil(total*config.regras.sinalPercent/100);
+  return {kit,comDecoracao,lines,total,deposit,balance:total-deposit};
+}
+
+export function ordersOnDay(store,day){
+  ensureConfeitariaSchema(store);
+  return store.one("SELECT COUNT(*) n FROM confeitaria_orders WHERE day=? AND status<>'cancelada'",day).n;
+}
+
+export function dayAvailability(store,config,day,today=localClock().day){
+  if(!isDay(day))return {ok:false,reason:'data_invalida'};
+  if(dayDiff(today,day)<config.regras.antecedenciaDias)return {ok:false,reason:'antecedencia',minDay:addDays(today,config.regras.antecedenciaDias)};
+  const count=ordersOnDay(store,day);
+  if(count>=config.regras.capacidadeDia)return {ok:false,reason:'lotado',count};
+  return {ok:true,count,remaining:config.regras.capacidadeDia-count};
+}
+
+function orderCode(store){
+  for(let i=0;i<50;i++){
+    const code='DF-'+String(Math.floor(1000+Math.random()*9000));
+    if(!store.one('SELECT id FROM confeitaria_orders WHERE code=?',code))return code;
+  }
+  return 'DF-'+Date.now().toString(36).toUpperCase();
+}
+
+export function createConfeitariaOrder(store,{customerId,selection,day,time='',fulfillment='retirada',address='',theme='',origin='whatsapp',today}){
+  const config=confeitariaConfig(store);
+  if(!config)throw Error('Cadastro da confeitaria não configurado.');
+  const availability=dayAvailability(store,config,day,today);
+  if(!availability.ok){
+    if(availability.reason==='antecedencia')throw Error(`Precisamos de pelo menos ${config.regras.antecedenciaDias} dias de antecedência. A primeira data possível é ${brDate(availability.minDay)}.`);
+    if(availability.reason==='lotado')throw Error('A agenda desse dia já lotou. Pode ser outra data?');
+    throw Error('Data inválida.');
+  }
+  const quote=quoteConfeitaria(config,{...selection,fulfillment});
+  const order={
+    id:id(),code:orderCode(store),customer_id:customerId,status:'aguardando_sinal',
+    day,time,kit_name:quote.lines[0].label,
+    details_json:JSON.stringify({selection,lines:quote.lines,comDecoracao:quote.comDecoracao}),
+    total:quote.total,deposit:quote.deposit,paid:0,fulfillment,address,theme,origin,
+    created_at:now(),updated_at:now()
+  };
+  store.run(`INSERT INTO confeitaria_orders(id,code,customer_id,status,day,time,kit_name,details_json,total,deposit,paid,fulfillment,address,theme,origin,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    order.id,order.code,order.customer_id,order.status,order.day,order.time,order.kit_name,order.details_json,
+    order.total,order.deposit,order.paid,order.fulfillment,order.address,order.theme,order.origin,order.created_at,order.updated_at);
+  return {...order,quote};
+}
+
+export function confeitariaOrders(store){
+  ensureConfeitariaSchema(store);
+  return store.all(`SELECT o.*,c.name customer,c.phone,c.is_demo FROM confeitaria_orders o
+    JOIN customers c ON c.id=o.customer_id ORDER BY o.day,o.time,o.created_at DESC`)
+    .map(o=>({...o,status_label:confeitariaStatusLabels[o.status],details:(()=>{try{return JSON.parse(o.details_json);}catch{return{};}})()}));
+}
+
+export function confeitariaFinance(store){
+  const orders=confeitariaOrders(store).filter(o=>o.status!=='cancelada');
+  return {
+    encomendas:orders.length,
+    total:orders.reduce((s,o)=>s+o.total,0),
+    recebido:orders.reduce((s,o)=>s+o.paid,0),
+    aReceber:orders.reduce((s,o)=>s+Math.max(0,o.total-o.paid),0),
+    aguardandoSinal:orders.filter(o=>o.status==='aguardando_sinal').length
+  };
+}
+
+// Página pública: somente o cadastro ativo, sem dado interno.
+export function publicCatalog(store){
+  const config=ensureConfeitaria(store);
+  if(!config)return null;
+  const settings=store.settings();
+  return {
+    name:settings.name,brand:settings.brand||null,
+    hoursText:describe(scheduleOf(settings)),
+    kits:config.kits.filter(k=>k.active!==false),
+    decoracaoAvulsa:config.decoracaoAvulsa.filter(i=>i.active!==false),
+    massas:config.massas.filter(m=>m.active!==false),
+    recheiosInclusos:config.recheiosInclusos,
+    recheiosEspeciais:config.recheiosEspeciais,
+    recheioEspecialPorKg:config.recheioEspecialPorKg,
+    adicionais:config.adicionais.filter(a=>a.active!==false),
+    regras:{
+      antecedenciaDias:config.regras.antecedenciaDias,
+      sinalPercent:config.regras.sinalPercent,
+      cartaoLinkPercent:config.regras.cartaoLinkPercent,
+      embalagemEntrega:config.regras.embalagemEntrega,
+      saldoAntesEntrega:config.regras.saldoAntesEntrega,
+      remarcarDias:config.regras.remarcarDias
+    },
+    contato:config.contato,fotoDenise:config.fotoDenise
+  };
+}
+
+// ---------------------------------------------------------------- Lara
+const reply=text=>({text,engine:'confeitaria'});
+
+function parseDay(text,today){
+  let n=fold(text);
+  if(/\bhoje\b/.test(n))return today;
+  if(/\bamanha\b/.test(n))return addDays(today,1);
+  const m=n.match(/(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2,4}))?/);
+  if(!m)return null;
+  let year=m[3]?Number(m[3]):Number(today.slice(0,4));
+  if(year<100)year+=2000;
+  const day=`${year}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`;
+  if(!isDay(day))return null;
+  if(!m[3]&&day<today)return `${year+1}-${day.slice(5)}`;
+  return day;
+}
+
+export function createConfeitariaConversation(store,core){
+  ensureConfeitariaSchema(store);
+  const save=(c,state)=>store.run('UPDATE conversations SET state_json=? WHERE id=?',JSON.stringify(state),c.id);
+  const config=()=>confeitariaConfig(store)||structuredClone(DENISE_CONFIG);
+  const activeKits=()=>config().kits.filter(k=>k.active!==false);
+  const kitList=()=>activeKits().map(k=>`• ${k.name} — ${money(k.price)}${k.completePrice!=null?` (com decoração ${money(k.completePrice)})`:''}`).join('\n');
+  const saldoText=cfg=>cfg.regras.saldoAntesEntrega
+    ? 'O restante pode ser pago até a data da festa, mas precisa estar pago antes da retirada ou da entrega.'
+    : 'O restante é combinado com a Denise.';
+  const summary=(cfg,sel,quote)=>{
+    const lines=quote.lines.map(l=>`• ${l.label} — ${money(l.amount)}`).join('\n');
+    return `${lines}\nTotal: ${money(quote.total)}\nSinal de ${cfg.regras.sinalPercent}% para reservar a data: ${money(quote.deposit)}\nSaldo: ${money(quote.balance)}. ${saldoText(cfg)}`;
+  };
+
+  function askKit(state){
+    return reply(`Temos estes kits 🎂\n${kitList()}\n\nPara quantas pessoas é a festa? Se quiser, já me diz se é com decoração.`);
+  }
+
+  function respond(c,rawText){
+    const cfg=config(),text=String(rawText||'').trim();let n=fold(text);
+    const fresh=store.one('SELECT state_json FROM conversations WHERE id=?',c.id);
+    let state={};
+    try{state=JSON.parse(fresh?.state_json||c.state_json||'{}');}catch{state={};}
+    const flow=state.confeitaria||null;
+    const today=localClock().day;
+
+    if(/\b(atendente|pessoa|humano)\b/.test(n)){
+      markHandoff(store,c.id,'atendente');
+      return reply('Vou chamar a Denise para continuar seu atendimento por aqui. 💬');
+    }
+    if(flow&&/^(cancelar|cancela|desisti|desistir)$/.test(n.replace(/[!?.]/g,''))){
+      save(c,{});
+      return reply('Tudo bem, cancelei esse pedido por aqui e nenhum código foi gerado. Quando quiser, é só chamar. 🎂');
+    }
+    if(/\b(desconto|descontinho|promocao)\b/.test(n)){
+      markHandoff(store,c.id,'atendente');
+      return reply('Sobre desconto, prefiro que a Denise mesma veja com você. Vou chamar ela para continuar por aqui. 💬');
+    }
+    if(/\b(remarcar|reagendar|cancelar).*\b(encomenda|pedido|festa)\b/.test(n)||/\bminha encomenda\b/.test(n)){
+      markHandoff(store,c.id,'atendente');
+      return reply(`Para remarcar, pedimos pelo menos ${cfg.regras.remarcarDias} dias de antecedência da data agendada. Vou chamar a Denise para tratar da sua encomenda com você. 💬`);
+    }
+    if(!flow&&/\b(horario|funcionamento|abre|fecha|aberto)\b/.test(n)){
+      return reply(`Nosso atendimento é ${describe(scheduleOf(store.settings()))}. 🎂 Quer ver os kits?`);
+    }
+    if(!flow&&/\b(endereco|onde fica|retirada|retirar)\b/.test(n)){
+      return reply(`A retirada é na ${cfg.contato.enderecoRetirada}. Também dá para pedir entrega pelo Uber Entregas, chamado e pago por você, com ${money(cfg.regras.embalagemEntrega)} de embalagem. 🎂`);
+    }
+    if(!flow&&/\b(preco|precos|valor|valores|cardapio|catalogo|kits|combo)\b/.test(n)&&!/\b(quero|encomendar|pedir)\b/.test(n)){
+      return askKit(state);
+    }
+
+    // Início ou continuação do fluxo de encomenda.
+    const sel=flow?.sel||{};
+    let step=flow?.step||'kit';
+
+    // Detecta kit/tamanho e decoração em qualquer mensagem (inclusive a da página pública).
+    const peopleMatch=n.match(/\b(10|20|30|40)\s*(pessoas)?\b/);
+    if(peopleMatch){
+      const kit=activeKits().find(k=>k.people===Number(peopleMatch[1]));
+      if(kit)sel.kitId=kit.id;
+    }
+    if(/\b(com decoracao|kit completo|completo|mini festa)\b/.test(n))sel.comDecoracao=true;
+    if(/\b(sem decoracao|so o kit|kit festa)\b/.test(n))sel.comDecoracao=false;
+
+    const entering=step;
+    const next=(nextStep,message)=>{
+      save(c,{confeitaria:{step:nextStep,sel}});
+      return reply(message);
+    };
+
+    if(step==='kit'){
+      if(!sel.kitId)return askKit(state);
+      const kit=activeKits().find(k=>k.id===sel.kitId);
+      if(sel.comDecoracao===undefined&&kit.completePrice!=null){
+        return next('decoracao',`${kit.name}: ${kit.description}\nSem decoração: ${money(kit.price)} · Com decoração Mini Festa na Mesa: ${money(kit.completePrice)}\n\nQuer com decoração? Responda SIM ou NÃO.`);
+      }
+      step='massa';if(entering==='kit')n='';
+    }
+    if(step==='decoracao'){
+      if(/^(sim|s|quero|com decoracao)\b/.test(n))sel.comDecoracao=true;
+      else if(/^(nao|n|sem decoracao)\b/.test(n))sel.comDecoracao=false;
+      else return next('decoracao','Quer o kit com decoração Mini Festa na Mesa? Responda SIM ou NÃO.');
+      step='massa';if(entering==='decoracao')n='';
+    }
+    if(step==='massa'&&!sel.massaId){
+      const massa=cfg.massas.filter(m=>m.active!==false).find(m=>n.includes(fold(m.name)));
+      if(massa)sel.massaId=massa.id;
+      else{
+        const options=cfg.massas.filter(m=>m.active!==false)
+          .map(m=>m.extra>0?`${m.name} (+${money(m.extra)})`:m.name).join(' ou ');
+        return next('massa',`Qual massa você prefere: ${options}?`);
+      }
+      step='recheio';if(entering==='massa')n='';
+    }
+    if(step==='recheio'&&!sel.recheio){
+      const all=[...cfg.recheiosInclusos,...cfg.recheiosEspeciais].sort((a,b)=>b.length-a.length);
+      const found=all.find(r=>n.includes(fold(r)));
+      if(found)sel.recheio=found;
+      else{
+        return next('recheio',`Os recheios inclusos são ${cfg.recheiosInclusos.join(' e ')}. Recheio especial (${cfg.recheiosEspeciais.join(', ')}) custa +${money(cfg.recheioEspecialPorKg)} por kg de bolo. Qual recheio você quer?`);
+      }
+      step='adicionais';if(entering==='recheio')n='';
+    }
+    if(step==='adicionais'&&sel.adicionais===undefined){
+      if(/\b(nenhum|nada|sem adicional|nao quero)\b/.test(n)||/^(nao|n)$/.test(n))sel.adicionais=[];
+      else{
+        const chosen=cfg.adicionais.filter(a=>a.active!==false&&a.price!=null&&n.includes(fold(a.name.split(' ')[0])));
+        if(chosen.length)sel.adicionais=chosen.map(a=>a.id);
+        else{
+          const options=cfg.adicionais.filter(a=>a.active!==false)
+            .map(a=>a.price!=null?`${a.name} (${a.note?a.note+' ':''}${money(a.price)})`:`${a.name} (${a.note||'consultar'})`).join('\n• ');
+          return next('adicionais',`Quer algum adicional?\n• ${options}\n\nMe diz o nome do adicional ou responda NENHUM.`);
+        }
+      }
+      step=(sel.comDecoracao||(sel.adicionais||[]).includes('topo'))?'tema':'data';if(entering==='adicionais')n='';
+    }
+    if(step==='tema'&&!sel.tema){
+      if(entering!=='tema')return next('tema','Para o topo personalizado, me passa o tema da festa e, se quiser, o nome e a idade. Ex.: tema Carros, Matteo, 1 ano.');
+      if(text.length>=3&&!/^(sim|nao)$/i.test(n)){sel.tema=text.slice(0,200);step='data';if(entering==='tema')n='';}
+      else return next('tema','Para o topo personalizado, me passa o tema da festa e, se quiser, o nome e a idade. Ex.: tema Carros, Matteo, 1 ano.');
+    }
+    if(step==='data'&&!sel.day){
+      if(entering!=='data')return next('data',`Para qual data é a festa? Precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. Me passa no formato DD/MM/AAAA.`);
+      const day=parseDay(text,today);
+      if(!day)return next('data',`Para qual data é a festa? Precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. Me passa no formato DD/MM/AAAA.`);
+      const availability=dayAvailability(store,cfg,day,today);
+      if(!availability.ok){
+        if(availability.reason==='antecedencia')return next('data',`Para ${brDate(day)} não dá tempo: precisamos de pelo menos ${cfg.regras.antecedenciaDias} dias de antecedência. A primeira data possível é ${brDate(availability.minDay)}. Qual data você prefere?`);
+        return next('data',`A agenda de ${brDate(day)} já lotou. 😔 Pode ser outra data? Me passa no formato DD/MM/AAAA.`);
+      }
+      sel.day=day;step='horario';if(entering==='data')n='';
+    }
+    if(step==='horario'&&!sel.time){
+      if(entering!=='horario')return next('horario',`Que horas você quer retirar ou receber no dia ${brDate(sel.day)}? Ex.: 15:00.`);
+      const m=n.match(/\b(\d{1,2})(?::|h)(\d{2})?\b/);
+      if(m&&Number(m[1])>=0&&Number(m[1])<=23){sel.time=`${String(m[1]).padStart(2,'0')}:${m[2]||'00'}`;step='entrega';if(entering==='horario')n='';}
+      else return next('horario',`Que horas você quer ${'retirar ou receber'} no dia ${brDate(sel.day)}? Ex.: 15:00.`);
+    }
+    if(step==='entrega'&&!sel.fulfillment){
+      if(entering!=='entrega')return next('entrega',`Você prefere retirar na ${cfg.contato.enderecoRetirada} ou entrega pelo Uber Entregas (você chama e paga o transporte, mais ${money(cfg.regras.embalagemEntrega)} de embalagem)?`);
+      if(/\b(entrega|entregar|uber)\b/.test(n))sel.fulfillment='entrega';
+      else if(/\b(retirada|retirar|buscar|pegar)\b/.test(n))sel.fulfillment='retirada';
+      else return next('entrega',`Você prefere retirar na ${cfg.contato.enderecoRetirada} ou entrega pelo Uber Entregas (você chama e paga o transporte, mais ${money(cfg.regras.embalagemEntrega)} de embalagem)?`);
+      if(sel.fulfillment==='entrega')step='endereco';
+      else step='confirmar';
+      if(entering==='entrega')n='';if(entering==='endereco')n='';
+    }
+    if(step==='endereco'&&!sel.address){
+      if(entering!=='endereco')return next('endereco','Me passa o endereço de entrega, por favor. Você chama o Uber Entregas no dia e paga o transporte direto no aplicativo.');
+      if(text.length>=8){sel.address=text.slice(0,300);step='confirmar';}
+      else return next('endereco','Me passa o endereço de entrega, por favor. Você chama o Uber Entregas no dia e paga o transporte direto no aplicativo.');
+    }
+    if(step==='confirmar'){
+      const quote=quoteConfeitaria(cfg,sel);
+      const kit=quote.kit;
+      const head=`Confira sua encomenda 🎂\n${quote.comDecoracao?kit.name+' com decoração':kit.name} · massa ${cfg.massas.find(m=>m.id===sel.massaId)?.name||''} · recheio ${sel.recheio||''}${sel.tema?`\nTema: ${sel.tema}`:''}\nData: ${brDate(sel.day)} às ${sel.time} · ${sel.fulfillment==='entrega'?'Entrega pelo Uber Entregas (você chama e paga o transporte)':'Retirada na '+cfg.contato.enderecoRetirada}`;
+      if(!/^(confirmar|confirmo|sim|ok|pode confirmar)\b/.test(n)){
+        return next('confirmar',`${head}\n${summary(cfg,sel,quote)}\n\nDigite CONFIRMAR para reservar ou CANCELAR para encerrar.`);
+      }
+      let order;
+      try{
+        order=createConfeitariaOrder(store,{
+          customerId:c.customer_id,selection:sel,day:sel.day,time:sel.time,
+          fulfillment:sel.fulfillment,address:sel.address||'',theme:sel.tema||'',today
+        });
+      }catch(e){
+        save(c,{confeitaria:{step:'data',sel:{...sel,day:undefined}}});
+        return reply(`${e.message} Me passa outra data no formato DD/MM/AAAA.`);
+      }
+      save(c,{});
+      return reply(`Encomenda registrada! Código ${order.code} 🎂\n${summary(cfg,sel,order.quote)}\n\nPara confirmar e reservar a data, pague o sinal de ${money(order.deposit)} no Pix ${cfg.regras.pixKey}${cfg.regras.pixName?` (${cfg.regras.pixName})`:''} e me envie o comprovante por aqui. ${saldoText(cfg)}`);
+    }
+
+    // Sem fluxo e sem intenção reconhecida: acolhe e oferece o caminho.
+    save(c,{});
+    return reply(`Olá! Sou a Lara, atendente virtual da ${store.settings().name}. 🎂 Posso te mostrar os kits e montar sua encomenda por aqui. Para quantas pessoas é a festa? Se preferir falar com a Denise, envie ATENDENTE.`);
+  }
+  return {respond};
+}

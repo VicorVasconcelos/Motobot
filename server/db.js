@@ -33,7 +33,7 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
     CREATE TABLE IF NOT EXISTS password_resets (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires_at TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS password_resets_user ON password_resets(user_id);
     CREATE TABLE IF NOT EXISTS calendar_links (appointment_id TEXT PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, remote_updated TEXT NOT NULL DEFAULT '', synced_at TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE, notes TEXT NOT NULL DEFAULT '', is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS customers (id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE, notes TEXT NOT NULL DEFAULT '', is_demo INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, origin TEXT NOT NULL DEFAULT 'cadastro', imported_at TEXT);
     CREATE TABLE IF NOT EXISTS vehicles (id TEXT PRIMARY KEY, customer_id TEXT NOT NULL REFERENCES customers(id), model TEXT NOT NULL, plate TEXT NOT NULL DEFAULT '', year TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS customer_profiles (customer_id TEXT PRIMARY KEY REFERENCES customers(id), status TEXT NOT NULL CHECK(status IN ('offered','declined','confirmed')), confirmed_at TEXT);
     CREATE TABLE IF NOT EXISTS resources (id TEXT PRIMARY KEY, name TEXT NOT NULL, capacity INTEGER NOT NULL CHECK(capacity>0));
@@ -77,6 +77,9 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
   if(!db.prepare('PRAGMA table_info(products)').all().some(c=>c.name==='complements_json'))db.exec("ALTER TABLE products ADD COLUMN complements_json TEXT NOT NULL DEFAULT '[]'");
   if(!db.prepare('PRAGMA table_info(retail_orders)').all().some(c=>c.name==='rating')){db.exec('ALTER TABLE retail_orders ADD COLUMN rating INTEGER');db.exec('ALTER TABLE retail_orders ADD COLUMN rated_at TEXT');}
   db.exec("CREATE TABLE IF NOT EXISTS retail_followups (id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES retail_orders(id), customer_id TEXT NOT NULL REFERENCES customers(id), due_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', body TEXT NOT NULL, created_at TEXT NOT NULL, sent_at TEXT, error TEXT)");
+  // Origem do cliente: cadastro normal ou importação de contatos (com data), para a regra anti-lista-fria das campanhas.
+  if(!db.prepare('PRAGMA table_info(customers)').all().some(c=>c.name==='origin'))db.exec("ALTER TABLE customers ADD COLUMN origin TEXT NOT NULL DEFAULT 'cadastro'");
+  if(!db.prepare('PRAGMA table_info(customers)').all().some(c=>c.name==='imported_at'))db.exec('ALTER TABLE customers ADD COLUMN imported_at TEXT');
   if(!db.prepare('PRAGMA table_info(parts)').all().some(c=>c.name==='is_demo'))db.exec('ALTER TABLE parts ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0'); if(!db.prepare('PRAGMA table_info(services)').all().some(c=>c.name==='requires_stock_check')){db.exec('BEGIN IMMEDIATE');try{db.exec('ALTER TABLE services ADD COLUMN requires_stock_check INTEGER NOT NULL DEFAULT 0');db.exec("UPDATE services SET requires_stock_check=1 WHERE id NOT IN ('wash','estimate')");db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}}
   if(!db.prepare('PRAGMA table_info(orders)').all().some(c=>c.name==='delivered_at')){db.exec('ALTER TABLE orders ADD COLUMN delivered_at TEXT');db.exec("UPDATE orders SET delivered_at=updated_at WHERE status='delivered'");}
   // Random id of this database, created once: it salts the keys derived from the master key, so a key shared by several databases
@@ -100,7 +103,7 @@ export function createStore(directory, { env = process.env, keyName } = {}) {
   function saveSettings(value) { const current=settings(); const next=migrateSettings({...current,...value}); const stored={...next,aiKey:encrypt(next.aiKey)}; run('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','workshop',JSON.stringify(stored)); return next; }
   function publicSettings() { const {aiKey,...value}=settings(); return {...value,hasApiKey:!!aiKey,profile:resolveProfile(value.business)}; }
   function audit(actor,action,entity='') { run('INSERT INTO audit VALUES(?,?,?,?,?)',id(),actor,action,entity,now()); }
-  if (!one('SELECT id FROM resources LIMIT 1')&&settings().business?.segment!=='drogaria') transaction(()=>{
+  if (!one('SELECT id FROM resources LIMIT 1')&&!['drogaria','confeitaria'].includes(settings().business?.segment)) transaction(()=>{
     for (const row of [['mechanics','Bancadas de manutenção',2],['wash','Lavagem',1],['reception','Recepção / diagnóstico',1]]) run('INSERT INTO resources VALUES(?,?,?)',...row);
     for (const row of [['oil','Troca de óleo',60,8000,'mechanics',1],['review','Revisão',120,45000,'mechanics',1],['maintenance','Manutenção simples',60,15000,'mechanics',1],['complex','Manutenção complexa',180,35000,'mechanics',1],['wash','Lavagem',30,4500,'wash',0],['estimate','Avaliação para orçamento',30,8000,'reception',0],['tires','Troca de pneus',60,9000,'mechanics',1]]) run('INSERT INTO services(id,name,duration,price,resource_id,requires_stock_check) VALUES(?,?,?,?,?,?)',...row);
   });

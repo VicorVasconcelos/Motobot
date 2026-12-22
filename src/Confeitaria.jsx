@@ -1,0 +1,355 @@
+import React,{useEffect,useMemo,useRef,useState} from 'react';
+import {api,brl,date,APP_BASE} from './api';
+import {Button,Panel,Table,Empty,Field} from './components';
+import ContactImport from './ContactImport';
+import './confeitaria.css';
+
+// Painel e página pública da confeitaria leem o mesmo cadastro do tenant
+// (settings.confeitaria). O cálculo abaixo espelha server/confeitaria.js;
+// quem fecha o pedido é sempre o servidor.
+
+export function quoteLocal(config,sel){
+  const kit=config.kits.find(k=>k.id===sel.kitId);
+  if(!kit)return null;
+  const comDecoracao=sel.comDecoracao&&kit.completePrice!=null;
+  const lines=[{label:comDecoracao?`${kit.name} com decoração`:kit.name,amount:comDecoracao?kit.completePrice:kit.price}];
+  const massa=config.massas.find(m=>m.id===sel.massaId);
+  if(massa&&massa.extra>0)lines.push({label:`Massa de ${massa.name.toLocaleLowerCase('pt-BR')}`,amount:massa.extra});
+  if(sel.recheio&&config.recheiosEspeciais.includes(sel.recheio)){
+    lines.push({label:`Recheio especial ${sel.recheio} (${String(kit.cakeKg).replace('.',',')} kg)`,amount:Math.round(config.recheioEspecialPorKg*kit.cakeKg)});
+  }
+  for(const extraId of sel.adicionais||[]){
+    const extra=config.adicionais.find(a=>a.id===extraId);
+    if(!extra||extra.price==null)continue;
+    if(comDecoracao&&extra.id==='topo')continue;
+    lines.push({label:extra.name,amount:extra.price});
+  }
+  if(sel.fulfillment==='entrega'&&config.regras.embalagemEntrega>0){
+    lines.push({label:'Embalagem para entrega',amount:config.regras.embalagemEntrega});
+  }
+  const total=lines.reduce((s,l)=>s+l.amount,0);
+  const deposit=Math.ceil(total*config.regras.sinalPercent/100);
+  return {kit,comDecoracao,lines,total,deposit,balance:total-deposit};
+}
+
+const STATUS=[['aguardando_sinal','Aguardando sinal'],['confirmada','Confirmada'],['em_producao','Em produção'],['pronta','Pronta'],['entregue','Entregue'],['cancelada','Cancelada']];
+const statusLabel=value=>STATUS.find(([id])=>id===value)?.[1]||value;
+
+function Heading({title,children,action}){
+  return <div className="page-heading"><div><span className="eyebrow">Confeitaria</span><h1>{title}</h1>{children&&<p>{children}</p>}</div>{action}</div>;
+}
+
+export function ConfeitariaOverview({d,go}){
+  const conf=d.confeitaria||{},finance=conf.finance||{},orders=conf.orders||[];
+  const today=orders.filter(o=>o.day===d.today&&o.status!=='cancelada');
+  const upcoming=orders.filter(o=>o.day>=d.today&&o.status!=='cancelada').slice(0,8);
+  return <>
+    <Heading title="Operação" action={go&&<Button onClick={()=>go('agenda')}>Abrir encomendas</Button>}>
+      Encomendas, agenda do dia e faturamento da confeitaria.
+    </Heading>
+    <div className="retail-stats">
+      {[['Encomendas hoje',today.length],['Aguardando sinal',finance.aguardandoSinal||0],['Recebido',brl(finance.recebido)],['A receber',brl(finance.aReceber)]].map(([label,value])=>
+        <section className="retail-stat" key={label}><span className="retail-stat-text"><b>{value}</b><small>{label}</small></span></section>)}
+    </div>
+    <Panel title="Próximas encomendas">
+      <Table rows={upcoming} empty="Nenhuma encomenda próxima." columns={[
+        ['Código',o=><b>{o.code}</b>],['Cliente',o=>o.customer],['Kit',o=>o.kit_name],
+        ['Data',o=>`${date(o.day)}${o.time?' às '+o.time:''}`],['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)]
+      ]}/>
+    </Panel>
+  </>;
+}
+
+export function ConfeitariaOrders({d,mutate,canManage}){
+  const conf=d.confeitaria||{},orders=conf.orders||[],config=conf.config;
+  const [day,setDay]=useState(d.today);
+  const rows=orders.filter(o=>o.day===day);
+  const capacity=config?.regras?.capacidadeDia||0;
+  const active=rows.filter(o=>o.status!=='cancelada').length;
+  return <>
+    <Heading title="Encomendas">Agenda por data, com capacidade de {capacity} encomendas por dia.</Heading>
+    <div className="toolbar">
+      <Field label="Data"><input type="date" value={day} onChange={e=>setDay(e.target.value)}/></Field>
+      <p className="muted">{active} de {capacity} encomendas{active>=capacity?' — agenda lotada':''}</p>
+    </div>
+    <Panel title={`Encomendas de ${date(day)}`}>
+      <Table rows={rows} empty="Nenhuma encomenda nesta data." columns={[
+        ['Código',o=><b>{o.code}</b>],
+        ['Cliente',o=><>{o.customer}<small>{o.phone}</small></>],
+        ['Kit',o=><>{o.kit_name}{o.theme&&<small>{o.theme}</small>}</>],
+        ['Horário',o=>o.time||'—'],
+        ['Entrega',o=>o.fulfillment==='entrega'?'Uber Entregas (cliente chama)':'Retirada'],
+        ['Total / pago',o=><>{brl(o.total)}<small>pago {brl(o.paid)} · saldo {brl(Math.max(0,o.total-o.paid))} antes da {o.fulfillment==='entrega'?'entrega':'retirada'}</small></>],
+        ['Situação',o=>canManage
+          ? <select aria-label={`Situação da encomenda ${o.code}`} value={o.status} onChange={e=>mutate(`/confeitaria-orders/${o.id}`,{status:e.target.value},'PATCH')}>
+              {STATUS.map(([id,label])=><option key={id} value={id}>{label}</option>)}
+            </select>
+          : statusLabel(o.status)],
+        ['Pagamento',o=>canManage&&<span className="row-actions">
+            <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.deposit,status:o.status==='aguardando_sinal'?'confirmada':o.status},'PATCH')}>Sinal recebido</Button>
+            <Button small secondary onClick={()=>mutate(`/confeitaria-orders/${o.id}`,{paid:o.total},'PATCH')}>Pago total</Button>
+          </span>]
+      ]}/>
+    </Panel>
+  </>;
+}
+
+const reais=cents=>String((cents||0)/100).replace('.',',');
+const cents=value=>Math.round(Number(String(value).replace(/\./g,'').replace(',','.'))*100)||0;
+
+export function ConfeitariaCatalog({d,mutate,canManage}){
+  const config=d.confeitaria?.config;
+  const [draft,setDraft]=useState(null);
+  const configKey=JSON.stringify(config);
+  useEffect(()=>{setDraft(configKey==='null'?null:JSON.parse(configKey));},[configKey]);
+  if(!config||!draft)return <Empty title="Cadastro não configurado">O cadastro da confeitaria ainda não foi criado.</Empty>;
+  const setKit=(i,patch)=>setDraft(current=>({...current,kits:current.kits.map((k,j)=>j===i?{...k,...patch}:k)}));
+  const setRule=(key,value)=>setDraft(current=>({...current,regras:{...current.regras,[key]:value}}));
+  const setExtra=(i,patch)=>setDraft(current=>({...current,adicionais:current.adicionais.map((a,j)=>j===i?{...a,...patch}:a)}));
+  return <>
+    <Heading title="Catálogo e regras" action={canManage&&<Button onClick={()=>mutate('/confeitaria-settings',draft,'PATCH')}>Salvar cadastro</Button>}>
+      O que mudar aqui aparece na página pública e a Lara já responde com o valor novo.
+    </Heading>
+    <Panel title="Kits">
+      <div className="conf-edit-list">
+        {draft.kits.map((kit,i)=><fieldset key={kit.id} className="conf-edit">
+          <legend>{kit.name}</legend>
+          <Field label="Preço do kit (R$)"><input inputMode="decimal" disabled={!canManage} value={reais(kit.price)} onChange={e=>setKit(i,{price:cents(e.target.value)})}/></Field>
+          <Field label="Preço com decoração (R$)"><input inputMode="decimal" disabled={!canManage} value={kit.completePrice==null?'':reais(kit.completePrice)} onChange={e=>setKit(i,{completePrice:e.target.value===''?null:cents(e.target.value)})}/></Field>
+          <Field label="Descrição"><input disabled={!canManage} value={kit.description} onChange={e=>setKit(i,{description:e.target.value})}/></Field>
+          <Field label="Foto (URL)"><input disabled={!canManage} value={kit.photo} onChange={e=>setKit(i,{photo:e.target.value})}/></Field>
+          <label className="toggle"><input type="checkbox" disabled={!canManage} checked={kit.active} onChange={e=>setKit(i,{active:e.target.checked})}/><span>Kit ativo na página e na Lara</span></label>
+        </fieldset>)}
+      </div>
+    </Panel>
+    <Panel title="Adicionais">
+      <div className="conf-edit-list">
+        {draft.adicionais.map((extra,i)=><fieldset key={extra.id} className="conf-edit">
+          <legend>{extra.name}</legend>
+          <Field label="Preço (R$, vazio = consultar)"><input inputMode="decimal" disabled={!canManage} value={extra.price==null?'':reais(extra.price)} onChange={e=>setExtra(i,{price:e.target.value===''?null:cents(e.target.value)})}/></Field>
+          <label className="toggle"><input type="checkbox" disabled={!canManage} checked={extra.active} onChange={e=>setExtra(i,{active:e.target.checked})}/><span>Adicional ativo</span></label>
+        </fieldset>)}
+      </div>
+    </Panel>
+    <Panel title="Regras da encomenda">
+      <div className="form-grid">
+        <Field label="Antecedência mínima (dias)"><input type="number" min="0" disabled={!canManage} value={draft.regras.antecedenciaDias} onChange={e=>setRule('antecedenciaDias',Number(e.target.value))}/></Field>
+        <Field label="Capacidade por dia"><input type="number" min="1" disabled={!canManage} value={draft.regras.capacidadeDia} onChange={e=>setRule('capacidadeDia',Number(e.target.value))}/></Field>
+        <Field label="Sinal (%)"><input type="number" min="1" max="100" disabled={!canManage} value={draft.regras.sinalPercent} onChange={e=>setRule('sinalPercent',Number(e.target.value))}/></Field>
+        <Field label="Chave Pix"><input disabled={!canManage} value={draft.regras.pixKey} onChange={e=>setRule('pixKey',e.target.value)}/></Field>
+        <Field label="Nome no Pix"><input disabled={!canManage} value={draft.regras.pixName} onChange={e=>setRule('pixName',e.target.value)}/></Field>
+        <Field label="Recheio especial (R$/kg)"><input inputMode="decimal" disabled={!canManage} value={reais(draft.recheioEspecialPorKg)} onChange={e=>setDraft(c=>({...c,recheioEspecialPorKg:cents(e.target.value)}))}/></Field>
+        <Field label="Embalagem de entrega (R$)"><input inputMode="decimal" disabled={!canManage} value={reais(draft.regras.embalagemEntrega)} onChange={e=>setRule('embalagemEntrega',cents(e.target.value))}/></Field>
+        <Field label="Cartão por link (+%)"><input type="number" min="0" disabled={!canManage} value={draft.regras.cartaoLinkPercent} onChange={e=>setRule('cartaoLinkPercent',Number(e.target.value))}/></Field>
+      </div>
+      <p className="muted">Saldo restante: pode ser pago até a data, sempre antes da retirada ou da entrega. Remarcação com {draft.regras.remarcarDias} dias de antecedência.</p>
+    </Panel>
+  </>;
+}
+
+export function ConfeitariaCustomers({d,canManage,load}){
+  const [search,setSearch]=useState('');
+  const rows=d.customers.filter(c=>!c.is_demo&&(c.name+c.phone).toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')));
+  return <>
+    <Heading title="Clientes" action={canManage&&<ContactImport onImported={load}/>}>
+      Base de clientes da confeitaria. Contato importado só entra em campanha depois de comprar, conversar ou autorizar.
+    </Heading>
+    <div className="toolbar"><Field label="Buscar"><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Nome ou telefone"/></Field></div>
+    <Panel title="Clientes cadastrados">
+      <Table rows={rows} empty="Nenhum cliente ainda." columns={[
+        ['Nome',c=><b>{c.name}</b>],['WhatsApp',c=>c.phone],
+        ['Origem',c=>c.origin==='importado'?'Importado':'Cadastro']
+      ]}/>
+    </Panel>
+  </>;
+}
+
+export function ConfeitariaFinance({d}){
+  const conf=d.confeitaria||{},finance=conf.finance||{},orders=(conf.orders||[]).filter(o=>o.status!=='cancelada');
+  return <>
+    <Heading title="Faturamento">Sinais recebidos e saldos a receber das encomendas.</Heading>
+    <div className="retail-stats">
+      {[['Encomendas',finance.encomendas||0],['Total vendido',brl(finance.total)],['Recebido',brl(finance.recebido)],['A receber',brl(finance.aReceber)]].map(([label,value])=>
+        <section className="retail-stat" key={label}><span className="retail-stat-text"><b>{value}</b><small>{label}</small></span></section>)}
+    </div>
+    <Panel title="Encomendas">
+      <Table rows={orders} empty="Nenhuma encomenda ainda." columns={[
+        ['Código',o=><b>{o.code}</b>],['Data',o=>date(o.day)],['Cliente',o=>o.customer],
+        ['Situação',o=>statusLabel(o.status)],['Total',o=>brl(o.total)],['Recebido',o=>brl(o.paid)],['Saldo',o=>brl(Math.max(0,o.total-o.paid))]
+      ]}/>
+    </Panel>
+  </>;
+}
+
+export function ConfeitariaCompany({d,mutate,canManage}){
+  const config=d.confeitaria?.config;
+  const [draft,setDraft]=useState(null);
+  const configKey=JSON.stringify(config);
+  useEffect(()=>{setDraft(configKey==='null'?null:JSON.parse(configKey));},[configKey]);
+  if(!config||!draft)return <Empty title="Cadastro não configurado"/>;
+  const setContact=(key,value)=>setDraft(c=>({...c,contato:{...c.contato,[key]:value}}));
+  return <>
+    <Heading title="Empresa" action={canManage&&<Button onClick={()=>mutate('/confeitaria-settings',draft,'PATCH')}>Salvar</Button>}>
+      Dados que a página pública e a Lara mostram para os clientes.
+    </Heading>
+    <Panel title="Contato e retirada">
+      <div className="form-grid">
+        <Field label="WhatsApp do negócio"><input disabled={!canManage} value={draft.contato.whatsapp} onChange={e=>setContact('whatsapp',e.target.value)}/></Field>
+        <Field label="Instagram"><input disabled={!canManage} value={draft.contato.instagram} onChange={e=>setContact('instagram',e.target.value)}/></Field>
+        <Field label="Endereço de retirada"><input disabled={!canManage} value={draft.contato.enderecoRetirada} onChange={e=>setContact('enderecoRetirada',e.target.value)}/></Field>
+      </div>
+      <p className="muted">Horários de atendimento: {d.settings.hoursText||'conforme cadastro da empresa'}. Página pública: <a href={`${APP_BASE}/catalogo`} target="_blank" rel="noreferrer">{APP_BASE}/catalogo</a></p>
+    </Panel>
+  </>;
+}
+
+// ------------------------------------------------------------ página pública
+export function PublicCatalog(){
+  const [data,setData]=useState(null),[error,setError]=useState('');
+  const [slide,setSlide]=useState(0),[paused,setPaused]=useState(false),[progress,setProgress]=useState(0);
+  const [filter,setFilter]=useState('kits');
+  const [sel,setSel]=useState({kitId:'',comDecoracao:false,massaId:'',recheio:'',adicionais:[],fulfillment:'retirada'});
+  const started=useRef(null),elapsed=useRef(0);
+  useEffect(()=>{api('/public/catalogo').then(catalog=>{
+    setData(catalog);
+    setSel(s=>({...s,kitId:catalog.kits[0]?.id||'',massaId:catalog.massas[0]?.id||'',recheio:catalog.recheiosInclusos[0]||''}));
+    document.title=`${catalog.name} — Confeitaria Personalizada`;
+    if(catalog.brand?.logo?.src){
+      let link=document.querySelector('link[rel="icon"]');
+      if(!link){link=document.createElement('link');link.rel='icon';document.head.append(link);}
+      link.href=catalog.brand.logo.src;
+    }
+  }).catch(e=>setError(e.message));},[]);
+  const kits=data?.kits||[];
+  // Carrossel: um único ciclo por slide, inclusive no primeiro acesso.
+  useEffect(()=>{
+    if(!kits.length||paused)return undefined;
+    let frame;started.current=null;
+    const tick=timestamp=>{
+      if(started.current==null)started.current=timestamp-elapsed.current;
+      const done=timestamp-started.current;
+      setProgress(Math.min(1,done/5200));
+      if(done>=5200){elapsed.current=0;setProgress(0);setSlide(s=>(s+1)%kits.length);return;}
+      frame=requestAnimationFrame(tick);
+    };
+    frame=requestAnimationFrame(tick);
+    return ()=>{cancelAnimationFrame(frame);elapsed.current=progress*5200;};
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[kits.length,paused,slide]);
+  const quote=useMemo(()=>data&&sel.kitId?quoteLocal(data,sel):null,[data,sel]);
+  if(error)return <main className="conf-public"><p role="alert">{error}</p></main>;
+  if(!data)return <main className="conf-public"><p>Carregando o catálogo…</p></main>;
+  const kit=kits[slide%Math.max(1,kits.length)];
+  const whatsapp=String(data.contato.whatsapp||'').replace(/\D/g,'');
+  const orderLink=quote?`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${quote.lines[0].label} (${brl(quote.total)}). Pode me passar os detalhes?`)}`:`https://wa.me/${whatsapp}`;
+  const toggleExtra=id=>setSel(s=>({...s,adicionais:s.adicionais.includes(id)?s.adicionais.filter(x=>x!==id):[...s.adicionais,id]}));
+  return <main className="conf-public">
+    <header className="conf-header">
+      {data.brand?.logo?.src&&<img className="conf-logo" src={data.brand.logo.src} alt={data.brand.logo.alt||''} width="52" height="52"/>}
+      <div><strong>{data.name}</strong><small>Confeitaria Personalizada</small></div>
+      <a className="conf-cta" href={orderLink} target="_blank" rel="noreferrer">Pedir agora</a>
+    </header>
+
+    <section className="conf-hero">
+      <h1>Kits de festa <em>em um toque</em></h1>
+      <p>Selecione o tipo de kit, o tamanho da festa, a massa e os adicionais. O valor e o sinal atualizam na hora — e a mensagem já chega prontinha no WhatsApp.</p>
+      <p className="conf-rules">Antecedência mínima de {data.regras.antecedenciaDias} dias · Retirada na {data.contato.enderecoRetirada} · {data.hoursText}</p>
+    </section>
+
+    {kit&&<section className="conf-carousel" aria-label="Kits em destaque"
+      onMouseEnter={()=>setPaused(true)} onMouseLeave={()=>setPaused(false)}
+      onTouchStart={()=>setPaused(true)} onTouchEnd={()=>setPaused(false)}>
+      <div className="conf-slide" key={kit.id}>
+        {kit.photo&&<img src={kit.photo} alt={kit.name}/>}
+        <div className="conf-slide-card"><h2>{kit.name}</h2><p>{kit.description}</p><strong>{brl(kit.price)}</strong></div>
+      </div>
+      <div className="conf-progress" aria-hidden="true"><span style={{width:`${progress*100}%`}}/></div>
+      <div className="conf-dots">
+        {kits.map((k,i)=><button key={k.id} type="button" aria-label={`Ver ${k.name}`} aria-current={i===slide} className={i===slide?'active':''} onClick={()=>{elapsed.current=0;setProgress(0);setSlide(i);}}/>)}
+      </div>
+      <button type="button" className="conf-arrow prev" aria-label="Kit anterior" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide-1+kits.length)%kits.length);}}>‹</button>
+      <button type="button" className="conf-arrow next" aria-label="Próximo kit" onClick={()=>{elapsed.current=0;setProgress(0);setSlide((slide+1)%kits.length);}}>›</button>
+    </section>}
+
+    <section className="conf-builder" aria-label="Monte seu kit">
+      <h2>Monte seu kit</h2>
+      {quote?.kit?.photo&&<div className="conf-builder-photo"><img src={quote.kit.photo} alt={quote.kit.name}/><span>{quote.kit.name}</span></div>}
+      <div className="conf-group" role="group" aria-label="Tipo de kit">
+        <button type="button" aria-pressed={!sel.comDecoracao} className={!sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:false}))}>Kit Festa · bolo e doces</button>
+        <button type="button" aria-pressed={sel.comDecoracao} className={sel.comDecoracao?'active':''} onClick={()=>setSel(s=>({...s,comDecoracao:true}))}>Kit Completo · com decoração</button>
+      </div>
+      <div className="conf-group" role="group" aria-label="Para quantas pessoas">
+        {kits.map(k=><button key={k.id} type="button" aria-pressed={sel.kitId===k.id} className={sel.kitId===k.id?'active':''} onClick={()=>setSel(s=>({...s,kitId:k.id}))}>{k.people} pessoas</button>)}
+      </div>
+      <div className="conf-group" role="group" aria-label="Massa">
+        {data.massas.map(m=><button key={m.id} type="button" aria-pressed={sel.massaId===m.id} className={sel.massaId===m.id?'active':''} onClick={()=>setSel(s=>({...s,massaId:m.id}))}>Massa {m.name.toLocaleLowerCase('pt-BR')}{m.extra>0?` (+${brl(m.extra)})`:''}</button>)}
+      </div>
+      <label className="conf-field">Recheio
+        <select value={sel.recheio} onChange={e=>setSel(s=>({...s,recheio:e.target.value}))}>
+          {data.recheiosInclusos.map(r=><option key={r} value={r}>{r} (incluso)</option>)}
+          {data.recheiosEspeciais.map(r=><option key={r} value={r}>{r} (+{brl(data.recheioEspecialPorKg)}/kg)</option>)}
+        </select>
+      </label>
+      <div className="conf-group" role="group" aria-label="Adicionais">
+        {data.adicionais.filter(a=>a.price!=null).map(a=>
+          <button key={a.id} type="button" aria-pressed={sel.adicionais.includes(a.id)} className={sel.adicionais.includes(a.id)?'active':''} onClick={()=>toggleExtra(a.id)}>{a.name} · {a.note?`${a.note} `:''}{brl(a.price)}</button>)}
+      </div>
+      <div className="conf-group" role="group" aria-label="Entrega ou retirada">
+        <button type="button" aria-pressed={sel.fulfillment==='retirada'} className={sel.fulfillment==='retirada'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'retirada'}))}>Retirada</button>
+        <button type="button" aria-pressed={sel.fulfillment==='entrega'} className={sel.fulfillment==='entrega'?'active':''} onClick={()=>setSel(s=>({...s,fulfillment:'entrega'}))}>Entrega Uber Entregas</button>
+      </div>
+      {quote&&<div className="conf-total">
+        {quote.lines.map(line=><p key={line.label}><span>{line.label}</span><b>{brl(line.amount)}</b></p>)}
+        <p className="conf-total-main"><span>Total</span><b>{brl(quote.total)}</b></p>
+        <p><span>Sinal de {data.regras.sinalPercent}% para reservar</span><b>{brl(quote.deposit)}</b></p>
+        <p className="conf-note">Saldo de {brl(quote.balance)} pode ser pago até a data, sempre antes da retirada ou da entrega.{sel.fulfillment==='entrega'?' Você chama e paga o Uber Entregas no aplicativo.':''}</p>
+        <a className="conf-cta big" href={orderLink} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+      </div>}
+    </section>
+
+    <section className="conf-catalog" aria-label="Catálogo">
+      <div className="conf-group" role="group" aria-label="Filtrar catálogo">
+        {[['kits','Kits Festa'],['completos','Com decoração'],['decoracao','Decoração avulsa']].map(([id,label])=>
+          <button key={id} type="button" aria-pressed={filter===id} className={filter===id?'active':''} onClick={()=>setFilter(id)}>{label}</button>)}
+      </div>
+      <div className="conf-grid">
+        {filter==='kits'&&kits.map(k=><article key={k.id} className="conf-card">
+          {k.photo&&<img src={k.photo} alt={k.name}/>}
+          <h3>{k.name}</h3><p>{k.description}</p><strong>{brl(k.price)}</strong>
+          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${k.name} (${brl(k.price)}). Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+        </article>)}
+        {filter==='completos'&&kits.filter(k=>k.completePrice!=null).map(k=><article key={k.id} className="conf-card">
+          {k.photo&&<img src={k.photo} alt={k.name}/>}
+          <h3>{k.name} com decoração</h3><p>{k.completeDescription||k.description}</p><strong>{brl(k.completePrice)}</strong>
+          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero encomendar o ${k.name} com decoração (${brl(k.completePrice)}). Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+        </article>)}
+        {filter==='decoracao'&&data.decoracaoAvulsa.map(item=><article key={item.id} className="conf-card">
+          <h3>{item.name}</h3><p>{item.description}</p><strong>{item.price!=null?brl(item.price):'Consultar'}</strong>
+          <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent(`Olá! Quero a ${item.name}${item.price!=null?` (${brl(item.price)})`:''}. Pode me passar os detalhes?`)}`} target="_blank" rel="noreferrer">Pedir pelo WhatsApp</a>
+        </article>)}
+      </div>
+    </section>
+
+    <section className="conf-how">
+      <h2>Como encomendar</h2>
+      <ul>
+        <li>Antecedência mínima de {data.regras.antecedenciaDias} dias, conforme a agenda.</li>
+        <li>Sinal de {data.regras.sinalPercent}% para confirmar e reservar a data; o saldo pode ser pago até a data, sempre antes da retirada ou da entrega.</li>
+        <li>Pagamento: Pix, dinheiro, débito ou crédito à vista por link (+{data.regras.cartaoLinkPercent}%).</li>
+        <li>Retirada na {data.contato.enderecoRetirada} ou entrega pelo Uber Entregas, chamado e pago por você, com {brl(data.regras.embalagemEntrega)} de embalagem.</li>
+        <li>Remarcação com pelo menos {data.regras.remarcarDias} dias de antecedência.</li>
+      </ul>
+    </section>
+
+    {data.fotoDenise&&<figure className="conf-denise">
+      <img src={data.fotoDenise} alt="Denise"/>
+      <figcaption>Denise</figcaption>
+    </figure>}
+
+    <footer className="conf-footer">
+      <p>{data.name} — Confeitaria Personalizada{data.contato.instagram?` · Instagram ${data.contato.instagram}`:''}</p>
+      <small>tecnologia KodeX</small>
+    </footer>
+    <a className="conf-float" href={orderLink} target="_blank" rel="noreferrer" aria-label="Pedir pelo WhatsApp">WhatsApp</a>
+  </main>;
+}

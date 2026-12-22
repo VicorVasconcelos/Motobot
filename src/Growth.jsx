@@ -3,7 +3,7 @@ import {Plus,ArrowUpRight,Check} from 'lucide-react';
 import {api,date,stamp} from './api';import {Button,Panel,Table,Field,Form,Empty,Modal,LoadingScreen} from './components';import {ActivityChart} from './Overview';
 const status={draft:'Rascunho',queued:'Na fila',completed:'Concluída',cancelled:'Cancelada',pending:'Pendente',sent:'Enviado',failed:'Falhou',uncertain:'Conferir conversa'};
 export default function GrowthPage({kind,d,filter,mode,setMode,go,canManage}){
-  const drogaria=d?.settings?.profile?.segment==='drogaria',biz=drogaria?'loja':'oficina';
+  const drogaria=['drogaria','confeitaria'].includes(d?.settings?.profile?.segment),biz=drogaria?'loja':'oficina';
   const [data,setData]=useState(null),[error,setError]=useState(''),[modal,setModal]=useState(null),[busy,setBusy]=useState(false);
   const endpoint=kind==='maintenance'?'/oil-changes':kind==='insights'?'/insights':'/campaigns';
   const load=useCallback(async()=>{try{setData(await api(endpoint));setError('');}catch(e){setError(e.message);}},[endpoint]);

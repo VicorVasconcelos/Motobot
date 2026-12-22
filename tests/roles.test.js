@@ -410,6 +410,9 @@ const ROUTES=[
   ['POST /api/products/import',MANAGEMENT,400,()=>({url:'/api/products/import',body:{csv:'name,sku,price,stock,minimum\nProduto,SKU-TEST,1.00,2,1'}})],
   ['PATCH /api/retail-settings',MANAGEMENT,400,()=>({url:'/api/retail-settings',body:{deliveryEnabled:true,deliveryFeeAmount:500,pickupEnabled:true}})],
   ['PATCH /api/retail-orders/:id',MANAGEMENT,400,()=>({url:'/api/retail-orders/inexistente',body:{status:'separating'}})],
+  ['PATCH /api/confeitaria-settings',MANAGEMENT,400,()=>({url:'/api/confeitaria-settings',body:{}})],
+  ['POST /api/confeitaria-orders',MANAGEMENT,400,()=>({url:'/api/confeitaria-orders',body:{}})],
+  ['PATCH /api/confeitaria-orders/:id',MANAGEMENT,400,()=>({url:'/api/confeitaria-orders/inexistente',body:{status:'confirmada'}})],
   ['POST /api/reservations',FRONT,200,f=>({url:'/api/reservations',body:{part_id:f.part().id,customer_id:f.customer().id,quantity:1}})],
   ['PATCH /api/reservations/:id',FRONT,200,f=>({url:'/api/reservations/'+f.reservation().id,body:{}})],
   ['POST /api/appointments',FRONT,200,f=>{const s=f.nextSlot();return {url:'/api/appointments',body:{customer_id:s.customer.id,vehicle_id:s.vehicle.id,service_id:'oil',day:s.day,time:s.time}};}],
@@ -441,14 +444,16 @@ const ROUTES=[
   ['POST /api/campaigns/:id/launch',MANAGEMENT,400,()=>({url:'/api/campaigns/inexistente/launch',body:{}})],
   ['POST /api/campaigns/:id/cancel',MANAGEMENT,400,()=>({url:'/api/campaigns/inexistente/cancel',body:{}})],
   ['PATCH /api/contact-preferences/:id',MANAGEMENT,400,()=>({url:'/api/contact-preferences/inexistente',body:{}})],
+  ['POST /api/customers/import/preview',MANAGEMENT,200,()=>({url:'/api/customers/import/preview',body:{content:'nome;telefone\nMatriz;61988881111',format:'csv'}})],
+  ['POST /api/customers/import',MANAGEMENT,200,()=>({url:'/api/customers/import',body:{content:'nome;telefone\nMatriz;619'+String(10000000+Math.floor(Math.random()*89999999)),format:'csv'}})],
   ['POST /api/orders/:id/payment',MANAGEMENT,200,f=>({url:'/api/orders/'+f.order().id+'/payment',body:{method:'pix'}})],
   ['GET /api/export',MANAGEMENT,200,()=>({url:'/api/export'})],
   ['POST /api/whatsapp/disconnect',KODEX_ONLY,200,()=>({url:'/api/whatsapp/disconnect',body:{}})],
   ['POST /api/demo',FRONT,200,()=>({url:'/api/demo',body:{}})]
 ];
 // Rotas /api que não pedem perfil: públicas, de sessão ou de leitura do estado (o conteúdo do /api/state por perfil é testado à parte).
-const OPEN_ROUTES=['GET /api/health','GET /api/session','POST /api/setup','POST /api/login','POST /api/logout','POST /api/password/forgot','POST /api/password/reset','POST /api/support/accept','GET /api/state'];
-const GESTAO=ROUTES.filter(([route])=>/\/(settings|insights|campaigns|contact-preferences|payment|export|products\/import|retail-orders|retail-settings)\b/.test(route)).map(([route])=>route);
+const OPEN_ROUTES=['GET /api/health','GET /api/session','POST /api/setup','POST /api/login','POST /api/logout','POST /api/password/forgot','POST /api/password/reset','POST /api/support/accept','GET /api/state','GET /api/public/catalogo'];
+const GESTAO=ROUTES.filter(([route])=>/\/(settings|insights|campaigns|contact-preferences|payment|export|products\/import|customers\/import|retail-orders|retail-settings|confeitaria-orders|confeitaria-settings)\b/.test(route)).map(([route])=>route);
 
 async function runMatrix(t,routes){
   const world=await boot(t),f=fixtures(world),callers={};

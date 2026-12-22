@@ -257,7 +257,7 @@ test('tenant identity: login, navigation, title and loading use the Drogaria bra
   const read=name=>fs.readFileSync(new URL('../src/'+name,import.meta.url),'utf8');
   const auth=read('Auth.jsx'),shell=read('AppShell.jsx'),components=read('components.jsx'),main=read('main.jsx');
   assert.ok(auth.includes('tenant.brand')&&auth.includes('brandLogo'),'login consumes the configured company logo');
-  assert.ok(auth.includes('Acesso da ${tenant.name||\'drogaria\'}')&&auth.includes("retail?'Entrar':'Entrar na oficina'"),'login labels follow tenant segment and company name');
+  assert.ok(auth.includes("Acesso da ${tenant.name||(tenant.profile?.segment==='confeitaria'?'confeitaria':'drogaria')}")&&auth.includes("retail?'Entrar':'Entrar na oficina'"),'login labels follow tenant segment and company name');
   assert.ok(auth.includes('pedidos')||auth.includes('Pedidos, entrega e clientes'),'login copy is retail-specific');
   assert.ok(shell.includes("applyBrand({name:data.settings.name,profile,brand},{base:APP_BASE,title:`${data.settings.name}"),'tenant title updates on every page (and caches the brand for the first paint)');
   assert.ok(shell.includes('brand?.colors?.primary')&&shell.includes('brand?.colors?.accent'),'tenant palette drives the operation theme');

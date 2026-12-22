@@ -10,6 +10,7 @@ import {Button, Demo, Empty, Field, Form, Panel} from './components';
 import BusinessHoursFields,{HoursProblems,HoursReadOnly} from './BusinessHours';
 import {hoursForm,hoursPayload,validateHours} from './companyForm';
 import {can} from './permissions';
+import ContactImport from './ContactImport';
 
 // Telas da drogaria (segmento retail). Todas recebem o contexto inteiro do main.jsx
 // ({d, go, mutate, setModal, act, ...}); cada tela usa só o que precisa.
@@ -550,7 +551,8 @@ function CustomerHistory({customer, orders}) {
   );
 }
 
-export function RetailCustomers({d, setModal, mode = 'real'}) {
+export function RetailCustomers({d, setModal, mode = 'real', load}) {
+  const canManage = can(d.user, 'management');
   const [search, setSearch] = useState('');
   const {customers, orders} = scopedRetail(d, mode);
   const rows = useMemo(() => customers.map(customer => {
@@ -571,7 +573,7 @@ export function RetailCustomers({d, setModal, mode = 'real'}) {
     !term || norm(customer.name).includes(term) || (termDigits && digits(customer.phone).includes(termDigits)));
   return (
     <>
-      <Heading eyebrow="Relacionamento" title="Clientes">
+      <Heading eyebrow="Relacionamento" title="Clientes" action={canManage && setModal && <Button secondary onClick={() => setModal({title: 'Importar contatos', body: <ContactImport onImported={load} />})}>Importar contatos</Button>}>
         Quem já comprou ou conversou com a loja, com o histórico de pedidos de cada um.
       </Heading>
       <div className="retail-toolbar">

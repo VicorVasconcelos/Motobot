@@ -132,7 +132,7 @@ test('schema: the LGPD tables are additive and idempotent, existing tables keep 
   t.after(()=>{try{store.db.close();}catch{}fs.rmSync(dir,{recursive:true,force:true});});
   const columns=table=>store.all('PRAGMA table_info('+table+')').map(c=>c.name).join(',');
   for(const table of ['consents','lgpd_requests','lgpd_gate'])assert.ok(store.one("SELECT name FROM sqlite_master WHERE type='table' AND name=?",table),table);
-  assert.equal(columns('customers'),'id,name,phone,notes,is_demo,created_at');
+  assert.equal(columns('customers'),'id,name,phone,notes,is_demo,created_at,origin,imported_at');
   assert.equal(columns('messages'),'id,conversation_id,external_id,direction,body,media_id,engine,status,created_at');
   assert.equal(columns('customer_consents'),'customer_id,status,terms_version,token_hash,token_cipher,expires_at,offered_at,accepted_at,memory_enabled,updated_at');
   assert.equal(columns('audit'),'id,actor,action,entity,created_at');
@@ -142,7 +142,7 @@ test('schema: the LGPD tables are additive and idempotent, existing tables keep 
   store=createStore(dir);
   assert.equal(countOf(store,'consents'),1,'reabrir não recria nem apaga linhas');
   assert.equal(store.one("SELECT name FROM customers WHERE id='c1'").name,'Alguém');
-  assert.equal(columns('customers'),'id,name,phone,notes,is_demo,created_at');
+  assert.equal(columns('customers'),'id,name,phone,notes,is_demo,created_at,origin,imported_at');
   for(const table of ['consents','lgpd_requests','lgpd_gate'])assert.equal(store.one('SELECT COUNT(*) n FROM '+table).n,table==='consents'?1:0,table+' não é escrita pelo esquema');
 });
 

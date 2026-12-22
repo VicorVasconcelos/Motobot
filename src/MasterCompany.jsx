@@ -108,7 +108,7 @@ function SummaryTab({detail,ctx}){
         <div><dt>Mensalidade</dt><dd>{brl(w.monthly)}</dd></div>
         <div><dt>Situação</dt><dd><Badge value={life.badge}>{life.label}</Badge></dd></div>
         <div><dt>Teste gratuito</dt><dd>{w.trial_ends_on?'até '+date(w.trial_ends_on):'Sem prazo de teste'}</dd></div>
-        <div><dt>Módulos</dt><dd>{w.modules.filter(m=>w.segment!=='drogaria'||!['workshop','maintenance','insights'].includes(m)).map(m=>w.segment==='drogaria'&&m==='agenda'?'Pedidos':MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
+        <div><dt>Módulos</dt><dd>{w.modules.filter(m=>w.segment==='drogaria'?!['workshop','maintenance','insights'].includes(m):w.segment==='confeitaria'?!['workshop','maintenance'].includes(m):true).map(m=>w.segment==='drogaria'&&m==='agenda'?'Pedidos':w.segment==='confeitaria'&&m==='agenda'?'Encomendas':MODULE_LABELS[m]||m).join(', ')||'—'}</dd></div>
         <div><dt>Limites</dt><dd>{w.plan?`${w.plan.limits.users??'sem limite'} usuários · ${w.plan.limits.bots??'sem limite'} bots`:'—'}</dd></div>
         <div><dt>Acesso</dt><dd>{w.access?<span role="alert">Bloqueado: {w.access}</span>:'Liberado'}</dd></div>
       </dl>
@@ -269,9 +269,9 @@ function UsersTab({id,ctx,segment='oficina'}){
     {key:'name',label:'Nome',autoComplete:'off',maxLength:200},
     {key:'email',label:'E-mail',type:'email',autoComplete:'off',maxLength:254},
     {key:'password',label:'Senha provisória',type:'password',autoComplete:'new-password',hint:'Mínimo de 12 caracteres. Informe-a à pessoa por um canal seguro.'},
-    {key:'role',label:'Perfil',options:roleOptions(segment),hint:segment==='drogaria'?'Gerente \u00e9 o respons\u00e1vel pela drogaria. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}
+    {key:'role',label:'Perfil',options:roleOptions(segment),hint:['drogaria','confeitaria'].includes(segment)?'Gerente \u00e9 o respons\u00e1vel pela loja. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}
   ]} initial={{role:'attendant'}} label="Criar usuário" onSubmit={v=>apply(()=>api(base,{name:v.name.trim(),email:v.email.trim(),password:v.password,role:v.role}),'Usuário criado')}/>});
-  const changeRole=u=>setModal({title:'Alterar perfil · '+u.name,body:<Form fields={[{key:'role',label:'Perfil',options:roleOptions(segment),hint:segment==='drogaria'?'Gerente \u00e9 o respons\u00e1vel pela drogaria. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}]} initial={{role:u.role}} label="Salvar perfil" onSubmit={v=>{
+  const changeRole=u=>setModal({title:'Alterar perfil · '+u.name,body:<Form fields={[{key:'role',label:'Perfil',options:roleOptions(segment),hint:['drogaria','confeitaria'].includes(segment)?'Gerente \u00e9 o respons\u00e1vel pela loja. Administrador \u00e9 exclusivo da equipe KodeX.':ROLE_HINT}]} initial={{role:u.role}} label="Salvar perfil" onSubmit={v=>{
     if(v.role===u.role)throw Error('Escolha um perfil diferente do atual.');
     return apply(()=>api(`${base}/${seg(u.id)}`,{role:v.role},'PATCH'),'Perfil atualizado');
   }}/>});

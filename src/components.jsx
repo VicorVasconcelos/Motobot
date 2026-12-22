@@ -67,7 +67,7 @@ export function Modal({title,children,close,locked=false,segment='oficina'}){
   // `locked` (one-time secrets): Esc and a click on the backdrop do not dismiss it; only the buttons do.
   // If the browser closes a locked dialog anyway (a second Esc), it is opened again.
   const reopen=()=>{const dialog=ref.current;if(locked&&dialog?.isConnected&&!dialog.open)dialog.showModal();};
-  return <dialog ref={ref} aria-labelledby={titleId} aria-modal="true" onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen}><header><div><span className="eyebrow">{segment==='drogaria'?'Drogaria Nacional':'MotoBot · Oficina'}</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
+  return <dialog ref={ref} aria-labelledby={titleId} aria-modal="true" onCancel={e=>{if(locked){e.preventDefault();return;}close();}} onClose={reopen}><header><div><span className="eyebrow">{segment==='drogaria'?'Drogaria Nacional':segment==='confeitaria'?'Denise Fonseca · Confeitaria':'MotoBot · Oficina'}</span><h2 id={titleId}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar janela"><X size={20}/></button></header>{children}</dialog>;
 }
 export function Form({fields,initial={},onSubmit,label='Salvar',children}){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -98,7 +98,7 @@ export function LoadingScreen({error,retry,tenant}){
   // tenant slug) already names the company: no generic brand flash.
   const cached=React.useMemo(()=>typeof localStorage==='undefined'?null:readBrandCache(localStorage,APP_BASE),[]);
   const known=normalizeBrand(tenant),brand=known||cached;
-  const retail=brand?.segment==='drogaria',name=brand?.name||slugDisplayName(typeof location==='undefined'?'':location.pathname),logo=brand?.logo?.src,colors=brand?.colors;
+  const retail=['drogaria','confeitaria'].includes(brand?.segment),name=brand?.name||slugDisplayName(typeof location==='undefined'?'':location.pathname),logo=brand?.logo?.src,colors=brand?.colors;
   const knownName=known?.name,knownLogo=known?.logo?.src,knownColors=known?.colors;useEffect(()=>{if(knownName)applyBrand({name:knownName,segment:brand?.segment,logo:knownLogo?{src:knownLogo}:null,colors:knownColors},{base:APP_BASE,title:`${knownName} · Painel`});else if(name&&document.title==='Painel')document.title=`${name} · Painel`;},[knownName,knownLogo,knownColors,brand?.segment,name]);
   return <div className={"loading"+(retail?' loading-retail':'')} style={colors?{'--tenant-primary':colors.primary||'#094606','--tenant-accent':colors.accent||'#FCC705','--tenant-focus':colors.focus||'#092B7A'}:undefined}><div className="loading-card" role={error?'alert':'status'} aria-busy={!error}>{logo?<img className="loading-logo" src={logo} alt={`Logo da ${name}`} width="160" height="160" fetchPriority="high" decoding="sync"/>:name?<span className="eyebrow">{name}</span>:null}<h2>{error?'Não foi possível carregar':name?`Preparando ${name}`:'Carregando'}</h2><p>{error||'Estamos organizando os dados da sua operação.'}</p>{error?<Button onClick={retry}>Tentar novamente</Button>:<div className="skeleton-stack" aria-hidden="true"><i/><i/><i/></div>}</div></div>;
 }

@@ -93,7 +93,7 @@ export function registerMasterAdmin(master,{masterStore,getRuntime,workshop,plan
     return user;
   }
   function assertRoleForSegment(runtime,role){
-    if(role==='mechanic'&&runtime.store.publicSettings().profile.segment==='drogaria')throw Error('O perfil Mecânico não está disponível para empresas do segmento Drogaria.');
+    if(role==='mechanic'&&['drogaria','confeitaria'].includes(runtime.store.publicSettings().profile.segment))throw Error('O perfil Mecânico não está disponível para empresas deste segmento.');
   }
 
   master.get('/api/workshops/:id/users',wrap(req=>{

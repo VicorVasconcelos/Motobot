@@ -14,7 +14,7 @@ export const today=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/
 // Profiles of a company's people. "Administrador" is KodeX staff only; the owner and the people in charge are Gerentes.
 export const ROLE_LABELS={manager:'Gerente (dono/responsável)',attendant:'Atendente',mechanic:'Mecânico',stock:'Estoque',admin:'Administrador (equipe KodeX)'};
 const ROLE_ORDER=['manager','attendant','mechanic','stock','admin'];
-export const roleOptions=(segment='oficina')=>ROLE_ORDER.filter(role=>!(segment==='drogaria'&&role==='mechanic')).map(role=>Option(role,role==='admin'?'Administrador (exclusivo da equipe KodeX)':ROLE_LABELS[role]));
+export const roleOptions=(segment='oficina')=>ROLE_ORDER.filter(role=>!(['drogaria','confeitaria'].includes(segment)&&role==='mechanic')).map(role=>Option(role,role==='admin'?'Administrador (exclusivo da equipe KodeX)':ROLE_LABELS[role]));
 // The server reports effective_role: the profile the person really has inside the company (a stored "admin" outside the
 // KodeX list acts as Gerente). role stays as stored; counts_seat is only the plan-seat indicator.
 export const roleKey=user=>user.effective_role||user.role;
@@ -38,7 +38,7 @@ export function WorkshopForm({data,workshop,onSubmit}){
   const fields=[
     {key:'name',label:'Nome da empresa'},
     ...(workshop?[]:[{key:'slug',label:'Endereço (letras minúsculas e hífens)',placeholder:'minha-oficina',hint:'Fica em /w/endereço. Não pode ser alterado depois.'}]),
-    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label)),hint:workshop?'O segmento é definido ao criar a empresa.':'Oficina: atendimento, agenda, serviços e estoque. Drogaria: catálogo, pedidos e atendimento pelo WhatsApp.'},
+    {key:'segment',label:'Segmento',options:data.segments.map(s=>Option(s.id,s.label)),hint:workshop?'O segmento é definido ao criar a empresa.':'Oficina: atendimento, agenda, serviços e estoque. Drogaria: catálogo, pedidos e atendimento pelo WhatsApp. Confeitaria: catálogo público, encomendas e atendimento pelo WhatsApp.'},
     {key:'plan_id',label:'Plano do catálogo',required:!workshop||!!workshop.plan_id,options:[...(workshop&&!workshop.plan_id?[Option('','Sem plano do catálogo (acesso mantido)')]:[]),...plans.map(p=>Option(p.id,`${p.name}${p.active?'':' (inativo)'}`))]},
     ...(workshop?[{key:'status',label:'Situação',options:[Option('active','Ativa'),Option('suspended','Suspensa'),Option('canceled','Cancelada')]}]:[]),
     {key:'trial_ends_on',label:'Teste gratuito até',type:'date',required:false,hint:'Vazio usa o período de teste do plano. Depois da data, o acesso é bloqueado até haver um plano ativo.'},
@@ -80,7 +80,7 @@ const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 function settingValues(settings){
   const business=settings.business||{};
   return {
-    name:settings.name??'',phone:settings.phone??'',address:settings.address??'',welcome:(settings.profile?.segment==='drogaria'&&/assistente da oficina/i.test(settings.welcome||''))?`Olá! Sou a Lara, atendente virtual da ${settings.name||'drogaria'}. Como posso ajudar?`:(settings.welcome??''),
+    name:settings.name??'',phone:settings.phone??'',address:settings.address??'',welcome:(['drogaria','confeitaria'].includes(settings.profile?.segment)&&/assistente da oficina/i.test(settings.welcome||''))?`Olá! Sou a Lara, atendente virtual da ${settings.name||'loja'}. Como posso ajudar?`:(settings.welcome??''),
     hours:hoursForm(settings,{today:today()}),
     reminderHours:settings.reminderHours,followupDays:settings.followupDays,automations:!!settings.automations,
     stockCheckTimeoutMinutes:settings.stockCheckTimeoutMinutes??STOCK_TIMEOUT_DEFAULT,
@@ -137,8 +137,8 @@ export function SettingsForm({settings,segments,onSubmit}){
     </fieldset>
     <fieldset className="form-section"><legend>Atendimento e avisos</legend>
       <Field label="Mensagem de boas-vindas" hint="É a primeira mensagem que o cliente recebe no WhatsApp."><textarea rows={4} value={v.welcome} onChange={e=>set('welcome',e.target.value)} required minLength={2} maxLength={1500}/></Field>
-      <label className="toggle"><input type="checkbox" checked={v.automations} onChange={e=>set('automations',e.target.checked)}/><span><b>Enviar lembretes e avisos automáticos</b><small>{v.segment==='drogaria'?'Avisos de status do pedido para o cliente. Respeita o alcance do bot principal e a pausa para atendimento humano.':'Lembrete antes do agendamento, moto pronta e acompanhamento depois da entrega. Respeita o alcance do bot principal e a pausa para atendimento humano.'}</small></span></label>
-      {v.segment!=='drogaria'&&<div className="form-grid">
+      <label className="toggle"><input type="checkbox" checked={v.automations} onChange={e=>set('automations',e.target.checked)}/><span><b>Enviar lembretes e avisos automáticos</b><small>{['drogaria','confeitaria'].includes(v.segment)?'Avisos de status do pedido para o cliente. Respeita o alcance do bot principal e a pausa para atendimento humano.':'Lembrete antes do agendamento, moto pronta e acompanhamento depois da entrega. Respeita o alcance do bot principal e a pausa para atendimento humano.'}</small></span></label>
+      {!['drogaria','confeitaria'].includes(v.segment)&&<div className="form-grid">
         <Field label="Lembrar o agendamento com antecedência (horas)" hint="De 1 a 72 horas."><input type="number" min={1} max={72} step={1} value={v.reminderHours} onChange={number('reminderHours')} required/></Field>
         <Field label="Acompanhamento depois da entrega (dias)" hint="De 1 a 30 dias."><input type="number" min={1} max={30} step={1} value={v.followupDays} onChange={number('followupDays')} required/></Field>
         <Field label="Prazo da conferência de estoque (minutos)" hint={`De ${STOCK_TIMEOUT_MIN} a ${STOCK_TIMEOUT_MAX} minutos (padrão ${STOCK_TIMEOUT_DEFAULT}). ${STOCK_TIMEOUT_HINT}`}><input type="number" min={STOCK_TIMEOUT_MIN} max={STOCK_TIMEOUT_MAX} step={1} value={v.stockCheckTimeoutMinutes} onChange={number('stockCheckTimeoutMinutes')} required/></Field>
@@ -148,7 +148,7 @@ export function SettingsForm({settings,segments,onSubmit}){
     <fieldset className="form-section"><legend>Segmento e assistente</legend>
       <div className="form-grid">
         <Field label="Segmento do negócio"><select value={v.segment} onChange={e=>set('segment',e.target.value)}>{segmentOptions.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></Field>
-        <Field label="Nome da assistente" hint="Usado nas conversas e nas instruções da IA. Vazio usa o nome padrão do segmento."><input placeholder={v.segment==='drogaria'?'Lara':''} value={v.assistantName} onChange={e=>set('assistantName',e.target.value)} maxLength={40} autoComplete="off"/></Field>
+        <Field label="Nome da assistente" hint="Usado nas conversas e nas instruções da IA. Vazio usa o nome padrão do segmento."><input placeholder={['drogaria','confeitaria'].includes(v.segment)?'Lara':''} value={v.assistantName} onChange={e=>set('assistantName',e.target.value)} maxLength={40} autoComplete="off"/></Field>
       </div>
       <Field label="Melhorias desejadas na implantação"><textarea rows={3} value={v.desiredImprovements} onChange={e=>set('desiredImprovements',e.target.value)} maxLength={3000}/></Field>
     </fieldset>

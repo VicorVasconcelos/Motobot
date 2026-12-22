@@ -10,12 +10,14 @@ import {workshopPhone} from './contact.js';
 import {AI_NOTICE_SHORT,identityReply,isIdentityQuestion} from './ai-notice.js';
 import {createHoursReply} from './hours-reply.js';import {guardInbound,nextOpenNote} from './reply-guard.js';
 import {createRetailConversation} from './retail.js';
+import {createConfeitariaConversation} from './confeitaria.js';
 export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memory){
   const {one,all,run}=store;const hours=createHoursReply(store);
   const serviceFlow=createServiceFlow(store,core);
   const registration=createRegistration(store,core,ai,growth);
   const assistant=createAssistant(store,core,ai,registration,hasFeature,serviceFlow,memory,privacy,{marketingPrompt:c=>registration.marketingPrompt(c),handoffNote:()=>hours.handoff()});
   const retail=createRetailConversation(store,core,ai);
+  const confeitaria=createConfeitariaConversation(store,core);
   const menuBody='1 · 🔧 Manutenção ou revisão\n2 · 📝 Orçamento de serviços\n3 · 🏍️ Informações sobre sua moto\n4 · 📅 Agendamento de atendimento\n5 · 🧼 Lavagem\n6 · 💬 Outras dúvidas';
   const command=text=>normalize(String(text).replace(/\p{Cf}/gu,'')).replace(/[!?,.]+/g,' ').replace(/\s+/g,' ').trim();
   const isGreeting=text=>/^(?:(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai|hello)(?:\s+(?:oi|ola|bom dia|boa tarde|boa noite|opa|e ai))*)(?:\s+lara)?(?:\s+tudo bem(?: com voce)?)?$/.test(command(text));
@@ -60,6 +62,10 @@ export function createBot(store,core,ai,growth,hasFeature=()=>true,privacy,memor
   }
   async function compose(conversationId,text){
     const c=core.required('conversations',conversationId),firstResponse=!one("SELECT id FROM messages WHERE conversation_id=? AND direction='out' AND COALESCE(engine,'') NOT IN ('equipe','privacidade') LIMIT 1",c.id);
+    if(store.publicSettings().profile.segment==='confeitaria'){
+      if(c.human)return null;
+      return confeitaria.respond(c,text);
+    }
     if(store.publicSettings().profile.segment==='drogaria'){
       if(c.human)return null;
       const answer=await retail.respond(c,text);
