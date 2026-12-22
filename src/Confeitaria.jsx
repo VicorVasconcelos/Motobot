@@ -3,6 +3,8 @@ import {api,brl,date,APP_BASE} from './api';
 import {Button,Panel,Table,Empty,Field,Demo} from './components';
 import {scopedConfeitaria,confeitariaFinanceOf,confeitariaPeriod,ordersInPeriod,groupOrdersByDay,addDays,addMonths} from './confeitariaView';
 import ContactImport from './ContactImport';
+import BusinessHoursFields,{HoursProblems,HoursReadOnly} from './BusinessHours';
+import {hoursForm,hoursPayload,validateHours} from './companyForm';
 import './confeitaria.css';
 const confeitariaShortName=name=>String(name||'').replace(/\s+Confeitaria Personalizada$/i,'').trim()||name;
 const confeitariaFullName=name=>/Confeitaria Personalizada$/i.test(String(name||''))?name:`${name} — Confeitaria Personalizada`;
@@ -202,13 +204,37 @@ export function ConfeitariaFinance({d,mode='real'}){
   </>;
 }
 
-export function ConfeitariaCompany({d,mutate,canManage}){
+export function ConfeitariaCompany({d,mutate,act,canManage}){
   const config=d.confeitaria?.config;
   const [draft,setDraft]=useState(null);
+  const [editingHours,setEditingHours]=useState(false),[hours,setHours]=useState(null);
+  const [showHoursErrors,setShowHoursErrors]=useState(false),[hoursError,setHoursError]=useState(''),[savingHours,setSavingHours]=useState(false);
+  const hoursRoot=useRef(null);
   const configKey=JSON.stringify(config);
   useEffect(()=>{setDraft(configKey==='null'?null:JSON.parse(configKey));},[configKey]);
   if(!config||!draft)return <Empty title="Cadastro não configurado"/>;
   const setContact=(key,value)=>setDraft(c=>({...c,contato:{...c.contato,[key]:value}}));
+  const startEditingHours=()=>{
+    // Ponto de partida é sempre o horário vigente do tenant, sem sobrescrever
+    // edição anterior da gerente com os valores iniciais do cadastro.
+    setHours(hoursForm(d.settings,{today:d.today}));
+    setShowHoursErrors(false);setHoursError('');setEditingHours(true);
+  };
+  const saveHours=async e=>{
+    e.preventDefault();
+    const problems=validateHours(hours,{today:d.today});
+    if(problems.count){
+      setShowHoursErrors(true);
+      requestAnimationFrame(()=>hoursRoot.current?.querySelector('[aria-invalid="true"]')?.focus());
+      return;
+    }
+    setSavingHours(true);setHoursError('');
+    try{
+      await act(()=>api('/settings',hoursPayload(hours),'PATCH'),'Horário de funcionamento atualizado');
+      setEditingHours(false);
+    }catch(err){setHoursError(err.message);}
+    finally{setSavingHours(false);}
+  };
   return <>
     <Heading title="Empresa" action={canManage&&<Button onClick={()=>mutate('/confeitaria-settings',draft,'PATCH')}>Salvar</Button>}>
       Dados que a página pública e a Lara mostram para os clientes.
@@ -219,7 +245,20 @@ export function ConfeitariaCompany({d,mutate,canManage}){
         <Field label="Instagram"><input disabled={!canManage} value={draft.contato.instagram} onChange={e=>setContact('instagram',e.target.value)}/></Field>
         <Field label="Endereço de retirada"><input disabled={!canManage} value={draft.contato.enderecoRetirada} onChange={e=>setContact('enderecoRetirada',e.target.value)}/></Field>
       </div>
-      <p className="muted">Horários de atendimento: {d.settings.hoursText||'conforme cadastro da empresa'}. Página pública: <a href={`${APP_BASE}/catalogo`} target="_blank" rel="noreferrer">{APP_BASE}/catalogo</a></p>
+      <p className="muted">Página pública: <a href={`${APP_BASE}/catalogo`} target="_blank" rel="noreferrer">{APP_BASE}/catalogo</a></p>
+    </Panel>
+    <Panel title="Horário de funcionamento" detail={canManage?'Abertura, fechamento, pausa de almoço e feriados. A página pública e a Lara usam estes horários.':'Somente a gerente altera o horário. A página pública e a Lara usam estes horários.'} action={canManage&&!editingHours&&<Button small secondary onClick={startEditingHours}>Editar horários e feriados</Button>}>
+      {editingHours&&hours?(
+        <form onSubmit={saveHours} ref={hoursRoot} noValidate aria-label="Horário de funcionamento">
+          <BusinessHoursFields value={hours} onChange={setHours} errors={showHoursErrors?validateHours(hours,{today:d.today}):null} today={d.today}/>
+          <HoursProblems problems={showHoursErrors?validateHours(hours,{today:d.today}):null}/>
+          {hoursError&&<p role="alert" className="error">{hoursError}</p>}
+          <div className="form-actions">
+            <Button type="submit" busy={savingHours}>Salvar horário de funcionamento</Button>
+            <Button type="button" secondary disabled={savingHours} reason="Aguarde o salvamento terminar." onClick={()=>setEditingHours(false)}>Cancelar</Button>
+          </div>
+        </form>
+      ):<HoursReadOnly settings={d.settings}/>}
     </Panel>
   </>;
 }

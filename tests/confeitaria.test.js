@@ -686,3 +686,65 @@ test('IA da confeitaria: preço inventado é barrado, falha e sem chave caem no 
   assert.equal(offCalls,0,'IA desligada não chama');
   assert.equal(off.engine,'confeitaria');
 });
+
+test('horários da confeitaria: gerente edita em Empresa e página/Lara refletem; atendente não edita',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  const auth=createAuth(f.store);
+  auth.createUser({name:'Gerente',email:'gerente@horarios.local',password:'senha-teste-123',role:'manager'});
+  auth.createUser({name:'Atendente',email:'atendente@horarios.local',password:'senha-teste-123',role:'attendant'});
+  const runtime=createApp(f.store,{clientFactory:()=>new FakeClient()}),server=createServer(runtime.app);
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const base=`http://127.0.0.1:${server.address().port}`;
+  t.after(async()=>{await runtime.wa.stop();await new Promise(resolve=>server.close(resolve));});
+  const login=async email=>{
+    const response=await fetch(base+'/api/login',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({email,password:'senha-teste-123'})});
+    assert.equal(response.status,200);
+    return response.headers.get('set-cookie').split(';')[0];
+  };
+  const call=async(cookie,url,method='GET',body)=>{
+    const response=await fetch(base+url,{method,headers:{Cookie:cookie,Origin:base,'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(body)});
+    return {status:response.status,data:await response.json().catch(()=>({}))};
+  };
+  const manager=await login('gerente@horarios.local'),attendant=await login('atendente@horarios.local');
+  // Valores vigentes são o ponto de partida do editor, sem voltar ao genérico.
+  const state=await call(manager,'/api/state');
+  assert.equal(state.status,200);
+  assert.match(state.data.settings.hoursText,/Seg a sex, 10:00–18:00; sáb 08:00–14:00; dom 08:00–12:00/);
+  assert.equal(state.data.settings.businessHours.find(day=>day.day===1).opening,600);
+  const edited=structuredClone(state.data.settings.businessHours);
+  for(const day of edited){
+    if(day.day===0)Object.assign(day,{open:false,opening:null,closing:null,lunchStart:null,lunchEnd:null});
+    else if(day.day===6)Object.assign(day,{open:true,opening:540,closing:780,lunchStart:null,lunchEnd:null});
+    else Object.assign(day,{open:true,opening:540,closing:1020,lunchStart:null,lunchEnd:null});
+  }
+  // Atendente vê, mas o servidor recusa a edição.
+  const refused=await call(attendant,'/api/settings','PATCH',{businessHours:edited,closedDates:[]});
+  assert.equal(refused.status,403,'atendente sem permissão de edição');
+  assert.match(publicCatalog(f.store).hoursText,/10:00–18:00/,'recusa não altera o cadastro');
+  // Horário incoerente é recusado com erro claro e nada muda.
+  const incoherent=structuredClone(edited);
+  incoherent.find(day=>day.day===1).closing=480;
+  const invalid=await call(manager,'/api/settings','PATCH',{businessHours:incoherent,closedDates:[]});
+  assert.equal(invalid.status,400);
+  assert.match(invalid.data.error,/abertura|fechamento|horário/i);
+  assert.match(publicCatalog(f.store).hoursText,/10:00–18:00/,'erro não altera o cadastro');
+  // Gerente salva: página pública e Lara passam a responder o horário novo.
+  const saved=await call(manager,'/api/settings','PATCH',{businessHours:edited,closedDates:[]});
+  assert.equal(saved.status,200);
+  assert.match(saved.data.hoursText,/Seg a sex, 09:00–17:00; sáb 09:00–13:00; dom fechado/);
+  assert.match(publicCatalog(f.store).hoursText,/Seg a sex, 09:00–17:00; sáb 09:00–13:00; dom fechado/,'página pública reflete a edição');
+  const bot=createConfeitariaConversation(f.store,createCore(f.store));
+  const answer=await bot.respond(conversation(f.store),'Qual o horário de funcionamento?');
+  assert.match(answer.text,/09:00–17:00/,'Lara reflete a edição');
+  assert.match(answer.text,/dom fechado/);
+  // A tela de Empresa volta a oferecer a edição no padrão oficina/drogaria.
+  const jsx=fs.readFileSync(new URL('../src/Confeitaria.jsx',import.meta.url),'utf8');
+  assert.match(jsx,/title="Horário de funcionamento"/);
+  assert.match(jsx,/Editar horários e feriados/);
+  assert.match(jsx,/BusinessHoursFields value=\{hours\}/);
+  assert.match(jsx,/hoursForm\(d\.settings,\{today:d\.today\}\)/,'editor parte dos valores vigentes');
+  assert.match(jsx,/api\('\/settings',hoursPayload\(hours\),'PATCH'\)/);
+  assert.match(jsx,/canManage&&!editingHours/,'botão de edição só para gerente');
+  assert.match(jsx,/HoursReadOnly settings=\{d\.settings\}/,'atendente vê somente leitura');
+  assert.doesNotMatch(jsx,/Horários de atendimento: \{d\.settings\.hoursText/,'sem horário só em texto corrido');
+});
