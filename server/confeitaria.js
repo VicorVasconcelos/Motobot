@@ -505,7 +505,7 @@ export function createConfeitariaConversation(store,core,ai,options={}){
   const firstNameOf=value=>{
     const first=String(value||'').trim().split(/\s+/)[0]||'';
     if(!/^[\p{L}][\p{L}'-]{1,39}$/u.test(first))return '';
-    if(['cliente','simulador','desconhecido','desconhecida','whatsapp','lara'].includes(fold(first)))return '';
+    if(['cliente','simulador','desconhecido','desconhecida','whatsapp','lara','ola','oi','opa','eai','salve','fala','hello','hi','hey','bom','boa','dia','tarde','noite'].includes(fold(first)))return '';
     return capFirst(first);
   };
   const escapeRegExp=value=>String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -1359,8 +1359,12 @@ export function createConfeitariaConversation(store,core,ai,options={}){
 
     // Sem fluxo e sem intenção reconhecida: pergunta natural fora do fluxo é
     // o único ponto da IA (igual à drogaria); o acolhimento fixo é o fallback.
+    // Saudação pura nunca espera a IA: produção 23/12, "Bom dia" levou
+    // ~2 minutos até a apresentação (guarda/fila + IA com retry). Resposta
+    // de saudação é determinística e imediata; tempo alvo é segundos.
     save(c,{});
     const fallback=first?`${intro()}\n\n${optionsText}`:`🎂 ${optionsText}`;
+    if(/^(oi|ola|opa|eai|salve|bom dia|boa tarde|boa noite|hello|hi|hey)[!. ]*$/i.test(fold(text)))return reply(fallback);
     return aiOrFallback(c,text,cfg,fallback,first,null,turn);
   }
   // Porta única da alternância: decide pelo estado da conversa, deixa o

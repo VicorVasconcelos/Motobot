@@ -38,7 +38,7 @@ export function createApp(store,options={}){
   // The AI endpoints spend the company's provider credit: they are limited per signed-in user, not only per address.
   const perUser=(limit,message)=>rateLimit({validate:{creationStack:false},windowMs:60*1000,limit,standardHeaders:'draft-8',legacyHeaders:false,keyGenerator:req=>'user:'+(req.user?.id||'anonymous'),message:{error:message}});
   const simulatorLimited=perUser(40,'Muitas mensagens de teste em pouco tempo. Aguarde um minuto.'),suggestLimited=perUser(10,'Muitas sugestões em pouco tempo. Aguarde um minuto.');
-  const wrap=fn=>async(req,res,next)=>{try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});}catch(e){next(e);}};
+  const wrap=fn=>async(req,res,next)=>{const startedAt=Date.now();try{const value=await fn(req,res);if(!res.headersSent)res.json(value??{ok:true});const elapsedMs=Date.now()-startedAt;if(elapsedMs>=1000&&['/state','/whatsapp','/session'].includes(req.path))try{console.log(JSON.stringify({ts:new Date().toISOString(),component:'panel',event:'state_slow',path:req.path,elapsedMs,whatsappStatus:wa.status().status}));}catch{}}catch(e){next(e);}};
   const audit=(req,action,key='')=>store.audit(req.user?.id||'setup',action,key);
   app.get('/api/health',(_,res)=>res.json({ok:true,service:'motobot'}));
   const mailer=options.mailer||createMailer();

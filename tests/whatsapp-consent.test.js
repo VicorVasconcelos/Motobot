@@ -614,17 +614,19 @@ test('repeated ready from the reloading page keeps counters, baseline and seen i
   assert.equal(client.sent.length,0,'zero respostas para o histórico recarregado');
   client.emit('message',incoming('reload-genuine',{body:'Quero um kit festas',phone:'5511922220030'}));
   assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Quero um kit festas');
-  // A page reload while attendance is active re-enters the quarantine and
-  // resumes alone after the silence, holding anything replayed meanwhile.
+  // A page reload while attendance is active re-enters the guard and
+  // resumes alone after it. A genuine message arriving during the guard
+  // is HELD, never marked as history, and attended on resume (production
+  // 23/12: genuine messages after activation were swallowed silently).
   client.emit('ready');
   await sleep(20);
-  assert.equal(whatsapp.status().status,'syncing','reload com atendimento ativo volta para a quarentena');
-  client.emit('message',incoming('reload-replay-unseen',{body:'antiga tardia',phone:'5511922220040'}));
+  assert.equal(whatsapp.status().status,'syncing','reload com atendimento ativo volta para a guarda');
+  assert.equal(whatsapp.status().attendanceReason,'reload-guard','tela/log nomeiam a guarda');
+  client.emit('message',incoming('reload-genuine-held',{body:'Boa Tarde',phone:'5511922220040'}));
   await waitStatus(whatsapp,'ready');
+  assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Boa Tarde','genuína segurada na guarda é atendida ao retomar');
   await sleep(60);
-  assert.equal(client.sent.length,1,'replay durante o reload não foi respondido');
-  client.emit('message',incoming('reload-genuine-2',{body:'Boa Tarde',phone:'5511922220040'}));
-  assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Boa Tarde');
+  assert.equal(client.sent.length,2,'genuína da guarda respondida uma única vez');
 });
 
 test('auth failure destroys the client so a tenant never accumulates Chromiums',async t=>{
@@ -1113,4 +1115,88 @@ test('sparse system/no-text pings and ready_again do not knock down a legitimate
     const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
     assert.match(settings,/activateRejected/,'tela mostra o motivo da rejeição do clique');
   }finally{console.log=originalLog;}
+});
+
+
+// Production 23/12 ~10:51 BRT: force-activated after the long-loading cap,
+// screen "Conectado", then genuine new messages in existing chats got no
+// reply and no log named why. Force activation must attend a genuine
+// message in a baselined chat exactly once; replay stays unanswered.
+test('force activation after long loading attends genuine message in existing chat once, replay never',async t=>{
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  t.after(()=>{console.log=originalLog;});
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:5000,syncSnapshotMs:10,syncMaxMs:120,syncMinMs:100}});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('force2-history',{body:'antiga'}));
+  await sleep(160);
+  assert.equal(whatsapp.status().syncLong,true);
+  await whatsapp.activate(true);
+  assert.equal(whatsapp.status().status,'ready');
+  assert.equal(whatsapp.status().attendanceActive,true,'atendimento ativo de verdade após força');
+  assert.equal(whatsapp.status().attendanceReason,'active');
+  client.emit('message',incoming('force2-history',{body:'antiga'}));
+  client.emit('message',incoming('force2-genuine',{body:'Bom dia'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Bom dia','genuína em conversa existente respondida');
+  client.emit('message',incoming('force2-genuine',{body:'Bom dia'}));
+  await sleep(100);
+  assert.equal(client.sent.length,1,'duplicada não responde duas vezes e replay não responde');
+  const parsed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(Boolean);
+  assert.ok(parsed.some(e=>e.event==='message_attended'),'mensagem atendida logada');
+  assert.ok(parsed.some(e=>e.event==='message_replied'),'resposta logada');
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='seen-duplicate'),'descarte pós-ativação logado com motivo');
+});
+
+// The silent killer: master-panel defaults (autoReply off, test scope with
+// no test phone) made "Conectado" lie. Status must name it, the screen must
+// show it, and every discarded genuine message must log the reason.
+test('auto-reply off and empty test scope are named in status, screen and discard log',async t=>{
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  t.after(()=>{console.log=originalLog;});
+  const off=world(t,{settings:{autoReply:false,replyScope:'all'}});
+  await off.whatsapp.start();
+  await activateManually(off.whatsapp);
+  assert.equal(off.whatsapp.status().attendanceActive,false);
+  assert.equal(off.whatsapp.status().attendanceReason,'auto-reply-off');
+  off.clients[0].emit('message',incoming('off-genuine',{body:'Bom dia'}));
+  await sleep(100);
+  assert.equal(off.clients[0].sent.length,0);
+  const scoped=world(t,{settings:{autoReply:true,replyScope:'test',testPhone:''}});
+  await scoped.whatsapp.start();
+  await activateManually(scoped.whatsapp);
+  assert.equal(scoped.whatsapp.status().attendanceActive,false);
+  assert.equal(scoped.whatsapp.status().attendanceReason,'test-scope-empty');
+  scoped.clients[0].emit('message',incoming('scoped-genuine',{body:'Bom dia'}));
+  await sleep(100);
+  assert.equal(scoped.clients[0].sent.length,0);
+  const parsed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(Boolean);
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='auto-reply-off'),'descarte por autoReply desligado nomeado');
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='test-scope-empty'),'descarte por escopo de teste vazio nomeado');
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  assert.match(settings,/Conectado sem atendimento/,'badge não diz só Conectado quando não atende');
+  assert.match(settings,/respostas automáticas estão desativadas/,'tela explica autoReply desligado');
+  assert.match(settings,/nenhum telefone de teste está configurado/,'tela explica escopo de teste vazio');
+});
+
+// Reload guard judgement: a large unknown burst during the guard is replay
+// and is quarantined; attendance resumes only by the full criterion.
+test('large burst during reload guard is quarantined as replay, not attended',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10}});
+  await whatsapp.start();
+  const client=clients[0];
+  await activateManually(whatsapp);
+  client.emit('message',incoming('guard-genuine-0',{body:'Boa Tarde'}));
+  await nextSent(client);
+  client.emit('ready');
+  await sleep(20);
+  assert.equal(whatsapp.status().attendanceReason,'reload-guard');
+  for(let i=0;i<10;i++)client.emit('message',incoming('guard-replay-'+i,{body:'antiga',phone:'551194444000'+i}));
+  await sleep(150);
+  assert.equal(client.sent.length,1,'rajada de replay na guarda não é respondida');
+  assert.equal(whatsapp.status().status,'syncing','rajada grande volta ao critério completo');
+  await waitStatus(whatsapp,'ready',3000);
+  await sleep(60);
+  assert.equal(client.sent.length,1,'replay quarentenado continua sem resposta após retomar');
+  client.emit('message',incoming('guard-genuine-1',{body:'Bom dia'}));
+  assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Bom dia');
 });

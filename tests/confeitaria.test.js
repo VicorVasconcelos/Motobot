@@ -1021,3 +1021,18 @@ test('IA da confeitaria respeita a alternância do nome',async t=>{
   assert.equal([...third.text.matchAll(/\bCamila\b/g)].length,1,'nome repetido pelo modelo é barrado');
   assert.equal(calls,5,'duas rejeições com retry corretivo');
 });
+
+test('saudação pura responde na hora sem IA e saudação nunca vira nome da cliente',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  f.store.saveSettings({aiEnabled:true,aiKey:'chave-teste',aiModel:'modelo-teste'});
+  let calls=0;
+  const ai={complete:async()=>{calls++;await new Promise(r=>setTimeout(r,5000));return 'resposta lenta';}};
+  const bot=createConfeitariaConversation(f.store,createCore(f.store),ai);
+  const c=namedConversation(f.store,'Olá');
+  const startedAt=Date.now();
+  const answer=await bot.respond(c,'Bom dia');
+  assert.ok(Date.now()-startedAt<1000,'saudação em segundos, não minutos');
+  assert.equal(calls,0,'saudação não chama a IA');
+  assert.match(answer.text,/Eu sou a Lara/,'apresentação determinística');
+  assert.doesNotMatch(answer.text,/,\s*Olá[!,.]/,'não chama a pessoa de Olá');
+});
