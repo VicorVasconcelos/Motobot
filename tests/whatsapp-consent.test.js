@@ -586,24 +586,27 @@ test('repeated ready from the reloading page keeps counters, baseline and seen i
   await whatsapp.start();
   const client=clients[0];
   for(let index=0;index<3;index++)client.emit('message',incoming('reload-old-'+index,{body:'antiga',phone:'551192222003'+index}));
-  await sleep(30);
+  for(let i=0;i<200&&whatsapp.status().syncStats.quarantine<3;i++)await sleep(10);
   assert.equal(whatsapp.status().syncStats.quarantine,3);
   client.emit('ready');
   await sleep(20);
   assert.equal(whatsapp.status().status,'syncing','ready repetido continua em quarentena');
   assert.equal(whatsapp.status().syncStats.quarantine,3,'contador não zera no ready repetido');
   for(let index=3;index<5;index++)client.emit('message',incoming('reload-old-'+index,{body:'antiga',phone:'551192222003'+index}));
-  await sleep(30);
+  for(let i=0;i<200&&whatsapp.status().syncStats.quarantine<5;i++)await sleep(10);
   client.emit('ready');
   await sleep(20);
   assert.equal(whatsapp.status().syncStats.quarantine,5,'contador acumula na sessão, nunca anda para trás');
   assert.ok(whatsapp.status().baselineChats>=5,'linha de base preservada');
+  for(let i=0;i<300&&store.one('SELECT COUNT(*) n FROM whatsapp_seen_messages').n<5;i++)await sleep(10);
   assert.ok(store.one('SELECT COUNT(*) n FROM whatsapp_seen_messages').n>=5,'vistos persistidos preservados');
   await waitStatus(whatsapp,'awaiting_activation');
-  // Duplicate of an already-seen old message replayed after stability:
-  // loading resumed, back to syncing, not counted again as held history.
+  // Duplicate of an already-seen old message replayed after stability is
+  // identity-proven history: counted as seen, but it must NOT knock down
+  // a legitimate pronto (production 23/12 sparse pings).
   client.emit('message',incoming('reload-old-0',{body:'antiga',phone:'5511922220030'}));
-  await waitStatus(whatsapp,'syncing');
+  for(let i=0;i<200&&whatsapp.status().syncStats.seen<1;i++)await sleep(10);
+  assert.equal(whatsapp.status().status,'awaiting_activation','duplicada vista não derruba o pronto');
   assert.equal(whatsapp.status().syncStats.quarantine,5,'duplicada não conta de novo');
   assert.ok(whatsapp.status().syncStats.seen>=1,'duplicada contada como vista');
   await activateManually(whatsapp);
@@ -987,15 +990,20 @@ test('minimum sync time holds ready even with total silence; loading progress is
   assert.match(settings,/syncLong&&!\(wa\.syncMinRemainingMs>0\)/,'Ativar mesmo assim só depois do mínimo');
 });
 
-test('attested same-number reconnect and late event both respect the full minimum again',async t=>{
+test('attested reconnect respects the minimum; late relevant event resets silence, not elapsed minimum',async t=>{
   const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10,syncMinMs:400,syncQuietLongMs:300,syncBurstGapMs:10000}});
   const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
   try{await whatsapp.start();clients[0].emit('authenticated');clients[0].emit('authenticated');clients[0].emit('authenticated');}finally{console.log=originalLog;}
   assert.equal(logs.filter(line=>line.includes('client_authenticated')).length,1,'client_authenticated repetido é deduplicado no log');
   await waitStatus(whatsapp,'awaiting_activation',3000);
   clients[0].emit('message',incoming('late-after-ready',{body:'antiga tardia',phone:'5511933332001'}));
-  await sleep(320); // long silence satisfied, reset minimum not yet
-  assert.equal(whatsapp.status().status,'syncing','evento tardio após pronto reinicia o critério completo');
+  await sleep(60);
+  assert.equal(whatsapp.status().status,'syncing','texto desconhecido tardio derruba o pronto');
+  const rejected=await whatsapp.activate();
+  assert.equal(rejected.activateRejected?.reason,'late-relevant-event','clique na transição é rejeitado com motivo');
+  assert.match(rejected.activateRejected.message,/Voltou a sincronizar/,'tela recebe a verdade e quanto falta');
+  await sleep(320); // long silence satisfied; elapsed minimum was already met and is not restarted by one event
+  assert.equal(whatsapp.status().status,'awaiting_activation','silêncio longo libera de novo sem reiniciar o mínimo já cumprido');
   await activateManually(whatsapp);
   await whatsapp.stop();
   await whatsapp.start('restore');
@@ -1010,8 +1018,8 @@ test('attested same-number reconnect and late event both respect the full minimu
   const client2=clients[clients.length-1];
   await waitStatus(whatsapp,'ready',3000);
   client2.emit('ready');
-  await sleep(150);
-  assert.equal(whatsapp.status().status,'syncing','reload não libera antes do mínimo do novo ciclo');
+  await sleep(20);
+  assert.equal(whatsapp.status().status,'syncing','reload com atendimento ativo entra na janela curta de guarda');
   await waitStatus(whatsapp,'ready',3000);
   assert.equal(client.sent.length+client2.sent.length,0,'zero respostas em todos os ciclos');
 });
@@ -1059,4 +1067,50 @@ test('destroying a client reaps the browser process instead of leaving a zombie'
   assert.equal(clients[0].destroyed,true);
   assert.ok(clients[0].browserProc.kills.includes('SIGTERM'),'browser encerrado com espera de saída');
   assert.equal(clients[0].browserProc.exitCode,0,'processo filho reaproveitado/reaped, não zumbi');
+});
+
+// Production 23/12 10:14 BRT (d523bed): pronto legítimo aos 271s com
+// loadingPercent travado em 99 foi derrubado 5s depois por 1 evento
+// esparso, o clique em ativar caiu na transição sem efeito nem explicação,
+// e client_ready_again zerou todos os relógios. Eventos system/noText e
+// vistos não podem reiniciar critério; ready_again da mesma sessão
+// preserva elapsed/quiet com só uma janela curta de guarda.
+test('sparse system/no-text pings and ready_again do not knock down a legitimate pronto at loading 99',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10,syncMinMs:180,syncQuietLongMs:180,syncBurstGapMs:30}});
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{
+    await whatsapp.start();
+    const client=clients[0];
+    client.emit('loading_screen',99);
+    client.emit('message',incoming('sparse-old-1',{body:'antiga',phone:'5511933333001'}));
+    await sleep(80);
+    client.emit('message',incoming('sparse-old-2',{body:'antiga',phone:'5511933333002'}));
+    await waitStatus(whatsapp,'awaiting_activation',3000);
+    assert.equal(whatsapp.status().syncLoadingPercent,99,'loading travado em 99 não bloqueia após mínimo+silêncio');
+    // The exact production knockdown candidates: system + no-text pings.
+    client.emit('message',incoming('sparse-sys-1',{body:'',type:'e2e_notification',phone:'5511933333003'}));
+    client.emit('message',incoming('sparse-notext-1',{body:'',type:'chat',phone:'5511933333004'}));
+    await sleep(40);
+    assert.equal(whatsapp.status().status,'awaiting_activation','ping system/noText não derruba o pronto');
+    assert.ok(whatsapp.status().syncIrrelevantEvents>=2,'pings irrelevantes contados sem reset');
+    // Reload of the same session: clocks preserved, short guard only.
+    const elapsedBefore=whatsapp.status().syncElapsedMs;
+    client.emit('ready');
+    await sleep(20);
+    assert.equal(whatsapp.status().status,'awaiting_activation','ready_again da mesma sessão preserva o pronto');
+    assert.ok(whatsapp.status().syncElapsedMs>=elapsedBefore,'elapsed não zera no ready_again');
+    const guarded=await whatsapp.activate();
+    assert.equal(guarded.activateRejected?.reason,'reload-guard','clique durante a guarda é rejeitado com motivo visível');
+    client.emit('message',incoming('sparse-sys-2',{body:'',type:'protocol',phone:'5511933333005'}));
+    await sleep(90); // guard (60) expires; irrelevant ping did not extend silence
+    await whatsapp.activate();
+    assert.equal(whatsapp.status().status,'ready','ativa após a guarda sem novo ciclo completo');
+    assert.equal(client.sent.length,0,'zero respostas para histórico e pings');
+    const parsed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(Boolean);
+    assert.ok(parsed.some(entry=>entry.event==='sync_event_ignored'),'ping ignorado nomeado no log');
+    assert.ok(parsed.some(entry=>entry.event==='client_ready_again_preserved'),'ready_again preservado nomeado no log');
+    assert.ok(parsed.some(entry=>entry.event==='activate_rejected'&&entry.reason==='reload-guard'),'activate_rejected com motivo no log');
+    const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+    assert.match(settings,/activateRejected/,'tela mostra o motivo da rejeição do clique');
+  }finally{console.log=originalLog;}
 });
