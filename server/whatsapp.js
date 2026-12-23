@@ -853,6 +853,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     }
     if(state.status==='paused'){holdPaused(message);logSync('message_held',{reason:'paused',held:pausedHeld.length});return;}
     if(state.status!=='ready'){logMessageDiscarded('attendance-not-ready',{eventClass:attendable.reason});return;}
+    logSync('message_received',{eventClass:attendable.reason,attendance:attendanceInfo().reason,queueMs:message._receivedAtMs?Date.now()-message._receivedAtMs:null});
     intake(message);
   }
   let eventsSinceYield=0;
