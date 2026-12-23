@@ -1200,3 +1200,49 @@ test('large burst during reload guard is quarantined as replay, not attended',as
   client.emit('message',incoming('guard-genuine-1',{body:'Bom dia'}));
   assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Bom dia');
 });
+
+// Production 23/12 11:07 BRT: restore without QR, ~3min sync,
+// auto-activation (attendance active on screen), genuine message in an
+// existing chat, and NO log line at all. Entry must be instrumented
+// before the serial chain, 'message_create' must rescue a genuine
+// message whose 'message' emission is lost/mislabelled after restore,
+// the create+message pair must answer exactly once, replay never.
+test('restore auto-activation attends genuine via message_create once, with entry logs; replay never',async t=>{
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  t.after(()=>{console.log=originalLog;});
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:40,syncSnapshotMs:10}});
+  await whatsapp.start();
+  clients[0].emit('message',incoming('restore-history',{body:'antiga'}));
+  await activateManually(whatsapp);
+  await whatsapp.stop();
+  await whatsapp.start('restore');
+  const client=clients[1];
+  client.emit('message',incoming('restore-history',{body:'antiga'}));
+  await waitStatus(whatsapp,'ready');
+  assert.equal(whatsapp.status().attendanceActive,true,'auto-ativação após restore com atendimento ativo');
+  await sleep(60);
+  assert.equal(client.sent.length,0,'replay da restauração sem resposta');
+  // Genuine arrives ONLY as message_create (lost 'message' emission).
+  client.emit('message_create',incoming('restore-genuine',{body:'Olá'}));
+  assert.equal((await nextSent(client)).content,'Recebi sua mensagem: Olá','genuína via message_create respondida');
+  // The library pair (create then message, same id) answers once.
+  client.emit('message_create',incoming('restore-pair',{body:'Bom dia'}));
+  client.emit('message',incoming('restore-pair',{body:'Bom dia'}));
+  assert.equal((await nextSent(client,1)).content,'Recebi sua mensagem: Bom dia');
+  await sleep(80);
+  assert.equal(client.sent.length,2,'par create+message responde uma única vez');
+  // Own/group events are named discards, never silent, never answered.
+  const own=incoming('restore-own',{body:'eu mesmo'});own.fromMe=true;
+  client.emit('message_create',own);
+  client.emit('message',incoming('restore-group',{body:'grupo',from:'120363000000000000@g.us'}));
+  await sleep(60);
+  assert.equal(client.sent.length,2,'própria e grupo sem resposta');
+  const parsed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(Boolean);
+  assert.ok(parsed.some(e=>e.event==='client_listeners_attached'&&e.messageCreateListeners>=1),'listeners nomeados no log');
+  assert.ok(parsed.some(e=>e.event==='message_event'&&e.source==='message_create'),'entrada bruta logada antes da fila');
+  assert.ok(parsed.some(e=>e.event==='message_received'),'recebimento logado');
+  assert.ok(parsed.some(e=>e.event==='message_replied'&&typeof e.latencyMs==='number'),'resposta com latência logada');
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='seen-duplicate'),'duplicada do par nomeada');
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='own-message'),'própria nomeada, não silenciosa');
+  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='group-message'),'grupo nomeado, não silencioso');
+});

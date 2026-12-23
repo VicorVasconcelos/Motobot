@@ -781,7 +781,16 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     enqueue(message);
   }
   async function handleMessage(message){
-    if(message.fromMe||message.id?.fromMe===true||(typeof message.id==='string'&&message.id.startsWith('true_'))||message.isStatus||message.broadcast||message.from?.endsWith('@g.us')||message.from?.includes('broadcast')||message.from==='status@broadcast')return;
+    const ownMessage=message.fromMe||message.id?.fromMe===true||(typeof message.id==='string'&&message.id.startsWith('true_'));
+    const groupMessage=message.from?.endsWith('@g.us');
+    const broadcastMessage=message.isStatus||message.broadcast||message.from?.includes('broadcast')||message.from==='status@broadcast';
+    if(ownMessage||groupMessage||broadcastMessage){
+      // Named, never silent (production 23/12 11:07: genuine message after
+      // restore auto-activation produced no log at all, so this filter
+      // could not be ruled out). Groups/status/broadcast/own stay ignored.
+      if(['ready','paused','awaiting_activation'].includes(state.status)&&!isSeenMessage(message))logMessageDiscarded(ownMessage?'own-message':groupMessage?'group-message':'broadcast-message',{eventClass:attendableMessage(message).reason});
+      return;
+    }
     const key=messageKey(message);
     if(!key){store.audit('system','whatsapp_message_id_unresolved',JSON.stringify({type:typeof message.id,keys:message.id&&typeof message.id==='object'?Object.keys(message.id).slice(0,12):[]}));return;}
     if(isSeenMessage(message)||pausedIds.has(key)||guardHeldIds.has(key)){
@@ -857,12 +866,39 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     intake(message);
   }
   let eventsSinceYield=0;
-  function onMessage(message){
+  // Raw entry instrumentation + dual-source dedupe. Production 23/12
+  // 11:07: attendance active after restore, genuine message in an
+  // existing chat, and NO log line at all — impossible to tell whether
+  // the library never emitted, the serial chain was stuck, or a silent
+  // filter ate it. Now: (a) every event arriving while attendance is
+  // live logs message_event immediately, before the chain; (b) we also
+  // listen to 'message_create' (library emits it for every created
+  // message, then 'message' only when not fromMe), so a genuine message
+  // still enters if the 'message' emission is lost after restore/reload
+  // or mislabelled fromMe — identity dedupe below collapses the pair;
+  // (c) chain wait/handle over 5s logs by name. No content, no number.
+  const recentEventIds=new Map();
+  function onMessage(message,source='message'){
     if(!message._receivedAtMs)message._receivedAtMs=Date.now();
+    const key=messageKey(message);
+    const fromKind=message.from?.endsWith('@g.us')?'group':message.from?.endsWith('@lid')?'lid':message.from?.includes('broadcast')||message.isStatus?'broadcast':'individual';
+    if(['ready','paused','awaiting_activation'].includes(state.status))logSync('message_event',{source,eventClass:attendableMessage(message).reason,fromKind,fromMe:!!(message.fromMe||message.id?.fromMe===true),attendance:attendanceInfo().reason});
+    if(key){
+      const seenEntry=recentEventIds.get(key);
+      if(seenEntry&&seenEntry.source!==source&&Date.now()-seenEntry.at<10000){
+        if(['ready','paused'].includes(state.status))logMessageDiscarded('seen-duplicate',{source});
+        return eventChain;
+      }
+      recentEventIds.set(key,{source,at:Date.now()});
+      if(recentEventIds.size>5000)for(const [k,entry] of recentEventIds)if(Date.now()-entry.at>=10000)recentEventIds.delete(k);
+    }
+    const queuedAt=Date.now();
     eventChain=eventChain.then(async()=>{
       const startedAt=Date.now();
+      if(startedAt-queuedAt>5000)logSync('message_event_delayed',{source,waitMs:startedAt-queuedAt});
       await handleMessage(message);
       const elapsedMs=Date.now()-startedAt;
+      if(elapsedMs>5000)logSync('message_event_slow',{source,handleMs:elapsedMs});
       syncHandleMsTotal+=elapsedMs;if(elapsedMs>syncHandleMsMax)syncHandleMsMax=elapsedMs;
       // History loading can deliver thousands of events back to back; yield
       // regularly so panel HTTP requests are not starved behind the chain.
@@ -1050,7 +1086,9 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
         }
       });
       client.on('disconnected',reason=>{if(current===epoch){clearSyncTimer();if(state.status==='qr')logSync('client_qr_expired',{startId,qrRefreshes,elapsedMs:Date.now()-startedAtMs});logSync('disconnected',{reason:String(reason||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40),startId});update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null,syncLong:false});starting=false;if(!stopping){const old=client;client=null;destroyClient(old);}}});
-      client.on('message',onMessage);
+      client.on('message',message=>onMessage(message,'message'));
+      client.on('message_create',message=>onMessage(message,'message_create'));
+      logSync('client_listeners_attached',{reason,startId,messageListeners:typeof client.listenerCount==='function'?client.listenerCount('message'):null,messageCreateListeners:typeof client.listenerCount==='function'?client.listenerCount('message_create'):null});
       client.initialize().catch(e=>failStart(e));return state;
     }catch(e){await failStart(e);return state;}
   }
