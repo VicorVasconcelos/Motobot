@@ -100,6 +100,7 @@ const LABELS={
   whatsapp_disconnect:'WhatsApp desconectado',
   whatsapp_init_failed:'WhatsApp: falha ao preparar a conexão',
   whatsapp_start_failed:'WhatsApp: falha ao conectar',
+  whatsapp_seen_flush_failed:'WhatsApp: falha ao gravar mensagens antigas ignoradas',
   whatsapp_restore_failed:'WhatsApp: não foi possível restaurar a sessão salva',
   whatsapp_receive_failed:'WhatsApp: falha ao receber uma mensagem',
   whatsapp_phone_unresolved:'Número de WhatsApp não identificado',

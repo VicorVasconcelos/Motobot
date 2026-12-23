@@ -571,7 +571,7 @@ test('starved timer: status read applies the silence deadline from the clock',as
     await whatsapp.start();
     clients[0].emit('message',incoming('starved-old',{body:'antiga'}));
   }finally{globalThis.setTimeout=realSetTimeout;}
-  await sleep(120);
+  await sleep(240);
   const status=whatsapp.status();
   assert.equal(status.status,'awaiting_activation','leitura de status aplica o deadline sem depender do timer');
   assert.ok(status.syncQuietMs>=50,'silêncio real reportado');
@@ -944,4 +944,81 @@ test('duplicate runtime for same session coalesces into live QR owner',async t=>
   assert.equal(whatsapp.status().qr,qrBefore,'QR visível e estável na tela');
   assert.ok(logs.some(line=>line.includes('client_start_coalesced')&&line.includes('duplicateRuntime')),'coalescência registrada com motivo');
   assert.ok(logs.every(line=>{try{return !!JSON.parse(line).segment;}catch{return true;}}),'log traz segmento para separar tenants sem id');
+});
+
+// Production 23/12: "Pronto para ativar" ~1 minute after the QR scan on a
+// large account, while old messages kept arriving in bursts minutes later.
+// 60s of silence alone must not release the quarantine anymore.
+test('bursts with pauses longer than the base silence do not release ready early',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10,syncMinMs:120,syncQuietLongMs:300,syncBurstGapMs:40}});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('message',incoming('burst-1',{body:'antiga',phone:'5511933331001'}));
+  await sleep(90); // pause longer than the 60ms base silence, still syncing time
+  client.emit('message',incoming('burst-2',{body:'antiga',phone:'5511933331002'}));
+  await sleep(150); // > base silence and > minimum time, but burst evidence demands the long silence
+  assert.equal(whatsapp.status().status,'syncing','rajada com pausa longa não libera pronto pelo silêncio base');
+  assert.ok(whatsapp.status().syncBursts>=1,'rajada detectada e exposta para a tela');
+  assert.equal(whatsapp.status().syncQuietTargetMs,300,'silêncio exigido sobe após rajada');
+  assert.equal(client.sent.length,0);
+  await waitStatus(whatsapp,'awaiting_activation',3000);
+  assert.equal(client.sent.length,0,'zero respostas durante as rajadas');
+});
+
+test('minimum sync time holds ready even with total silence; loading progress is evidence, not proof alone',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10,syncMinMs:400,syncQuietLongMs:300,syncBurstGapMs:10000}});
+  await whatsapp.start();
+  const client=clients[0];
+  client.emit('loading_screen',40);
+  await sleep(150);
+  assert.equal(whatsapp.status().status,'syncing','silêncio total não libera antes do tempo mínimo');
+  assert.equal(whatsapp.status().syncLoadingPercent,40,'progresso exposto para a tela');
+  client.emit('loading_screen',100);
+  await waitStatus(whatsapp,'awaiting_activation',3000);
+  assert.equal(client.sent.length,0);
+});
+
+test('history seen/baseline writes are batched, dedupe still immediate, panel status stays cheap',async t=>{
+  const {store,clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:500,syncSnapshotMs:10,syncMinMs:0,seenFlushMs:60000,seenFlushBatch:1000}});
+  await whatsapp.start();
+  const client=clients[0];
+  for(let index=0;index<300;index++)client.emit('message',incoming('batch-old-'+index,{body:'antiga',phone:'551193333'+String(index).padStart(4,'0')}));
+  await sleep(120);
+  assert.equal(client.sent.length,0,'zero respostas no carregamento em lote');
+  const during=whatsapp.status();
+  assert.equal(during.syncStats.quarantine,300,'descartes contados sem escrever um a um');
+  assert.ok(during.syncPendingSeen>0,'escrita de vistos em lote pendente, não por evento');
+  assert.equal(store.one('SELECT COUNT(*) n FROM whatsapp_seen_messages').n,0,'nenhuma transação por mensagem descartada');
+  // Duplicate inside the pending batch is still deduped from memory.
+  client.emit('message',incoming('batch-old-0',{body:'antiga',phone:'5511933330000'}));
+  await sleep(30);
+  assert.equal(whatsapp.status().syncStats.quarantine,300,'duplicada em lote não conta de novo');
+  await activateManually(whatsapp);
+  assert.equal(store.one('SELECT COUNT(*) n FROM whatsapp_seen_messages').n,300,'lote persistido ao concluir a sincronização');
+  assert.ok(store.one('SELECT COUNT(*) n FROM whatsapp_chat_baseline').n>=300,'linha de base persistida em lote');
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  const main=fs.readFileSync(new URL('../src/main.jsx',import.meta.url),'utf8');
+  assert.match(settings,/syncLoadingPercent/,'tela mostra progresso honesto da sincronização');
+  assert.match(settings,/última mensagem antiga há/,'tela mostra há quanto tempo chegou a última antiga');
+  assert.doesNotMatch(settings,/passaram 60 segundos sem chegar mensagem antiga/,'tela não promete pronto por 60s sozinho');
+  assert.match(main,/syncing&&Date\.now\(\)-lastHeavyLoad<60000/,'estado pesado do painel espaçado durante a sincronização');
+});
+
+// VPS banner 23/12: 32 zombie processes with low load/memory. Browser
+// teardown must wait for the child exit (reap), not kill and forget.
+test('destroying a client reaps the browser process instead of leaving a zombie',async t=>{
+  const {clients,whatsapp}=world(t,{clientSetup:client=>{
+    const proc=new EventEmitter();
+    proc.exitCode=null;proc.kills=[];
+    proc.kill=signal=>{proc.kills.push(signal);proc.exitCode=0;proc.emit('exit',0,signal);return true;};
+    client.pupBrowser={process:()=>proc};
+    client.browserProc=proc;
+    client.destroy=async()=>{client.destroyed=true;};
+  }});
+  await whatsapp.start();
+  await activateManually(whatsapp);
+  await whatsapp.stop();
+  assert.equal(clients[0].destroyed,true);
+  assert.ok(clients[0].browserProc.kills.includes('SIGTERM'),'browser encerrado com espera de saída');
+  assert.equal(clients[0].browserProc.exitCode,0,'processo filho reaproveitado/reaped, não zumbi');
 });

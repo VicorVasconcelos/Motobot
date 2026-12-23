@@ -237,14 +237,14 @@ test('workshop screens: no leftovers of what moved to the master panel, and ever
     // WhatsApp status truth: the screen polls the backend, surfaces poll
   // failures instead of silently going stale, accepts fresher app-state
   // status, and names every backend state explicitly.
-  for(const kept of ['delay=Math.min(delay*2,15000)','pollError','pode estar desatualizado','d.whatsapp?.updatedAt','WhatsApp desconectado','Falha na conexão','Aguardando leitura do QR','Sincronizando conversas','60 segundos sem chegar nenhuma mensagem antiga','mensagens antigas já ignoradas','conversas reconhecidas'])assert.ok(settings.includes(kept),'settings.jsx perdeu status vivo: '+kept);
+  for(const kept of ['delay=Math.min(delay*2,15000)','pollError','pode estar desatualizado','d.whatsapp?.updatedAt','WhatsApp desconectado','Falha na conexão','Aguardando leitura do QR','Sincronizando conversas','tempo mínimo de sincronização','mensagens antigas já ignoradas','conversas reconhecidas'])assert.ok(settings.includes(kept),'settings.jsx perdeu status vivo: '+kept);
 const apiSource=read('api.js'),mainSource=read('main.jsx');
   assert.ok(apiSource.includes('Não foi possível falar com o servidor agora'),'api.js traduz falha de rede, sem Failed to fetch cru');
   // One true message per sync path (production 22/12: the cap screen said
   // loading had finished and was still arriving at the same time), force
   // activation only as an explicit warned choice, and polling requests
   // with deadlines so a busy server cannot freeze the screen.
-  for(const kept of ['syncLong','Ativar mesmo assim','force:true','continuam chegando','passaram 60 segundos sem chegar mensagem antiga','Mantenha o WhatsApp aberto no celular até terminar de sincronizar'])assert.ok(settings.includes(kept),'settings.jsx perdeu caminho de sincronização: '+kept);
+  for(const kept of ['syncLong','Ativar mesmo assim','force:true','continuam chegando','critério de sincronização foi cumprido','Mantenha o WhatsApp aberto no celular até terminar de sincronizar'])assert.ok(settings.includes(kept),'settings.jsx perdeu caminho de sincronização: '+kept);
   assert.ok(!settings.includes("wa.syncError?' '+wa.syncError"),'settings.jsx não mistura aviso de carregamento longo com pronto para ativar');
   assert.ok(apiSource.includes('AbortSignal.timeout'),'api.js tem prazo por requisição');
   assert.ok(mainSource.includes('loadRef'),'main.jsx não empilha cargas de /state');
