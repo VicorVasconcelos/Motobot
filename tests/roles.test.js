@@ -134,7 +134,10 @@ test('the attendant reads the QR and starts, restarts or disconnects WhatsApp; m
 
   const restarted=await attendant('/api/whatsapp/restart','POST',{});
   assert.equal(restarted.status,200);
-  assert.equal(clients.length,2,'o reinício cria nova conexão');
+  // Production 23/12: a restart while a QR is live must coalesce into the
+  // owner instead of killing the QR and creating a second client.
+  assert.equal(clients.length,1,'reinício com QR vivo coalesce no dono, sem segunda conexão');
+  assert.equal((await restarted.json()).status,'qr','QR continua visível após o restart');
   assert.ok(store.all("SELECT action FROM audit WHERE action IN ('whatsapp_start','whatsapp_restart')").length>=2);
 
   for(const call of [manager,kodex]){

@@ -92,7 +92,7 @@ export function createApp(store,options={}){
   // The AI model list and tests (/api/ai/*) are not served here: they exist only in the master panel, per company bot.
   app.get('/api/whatsapp',front,wrap(()=>wa.status()));
   app.post('/api/whatsapp/start',front,wrap(async req=>{audit(req,'whatsapp_start');return wa.start('manual');}));
-  app.post('/api/whatsapp/restart',front,wrap(async req=>{await wa.stop();audit(req,'whatsapp_restart');return wa.start('restart');}));
+  app.post('/api/whatsapp/restart',front,wrap(async req=>{audit(req,'whatsapp_restart');return wa.restart();}));
   app.post('/api/whatsapp/disconnect',front,wrap(async req=>{const status=await wa.stop(true);audit(req,'whatsapp_disconnect');return {ok:true,...status};}));
   app.post('/api/whatsapp/resume',front,wrap(async req=>{const status=wa.resume();audit(req,'whatsapp_resume');return {ok:true,...status};}));
   app.post('/api/whatsapp/activate',front,wrap(async req=>{const force=req.body?.force===true;const status=await wa.activate(force);audit(req,force?'whatsapp_activate_forced':'whatsapp_activate');return {ok:true,...status};}));

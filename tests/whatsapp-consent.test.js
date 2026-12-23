@@ -713,7 +713,7 @@ test('error screen offers clear-session and start reasons are wired',async()=>{
   assert.match(settings,/Limpar sessão e gerar novo QR/);
   assert.match(settings,/'error'\]\.includes\(wa\.status\)/,'botão de limpar sessão visível no estado de erro');
   const app=fs.readFileSync(new URL('../server/app.js',import.meta.url),'utf8');
-  assert.match(app,/wa\.start\('manual'\)/);assert.match(app,/wa\.start\('restart'\)/);
+  assert.match(app,/wa\.start\('manual'\)/);assert.match(app,/wa\.restart\(\)/,'restart do painel passa pela guarda de dono único');
   const platform=fs.readFileSync(new URL('../server/platform.js',import.meta.url),'utf8');
   assert.match(platform,/wa\.start\('restore'\)/);
 });
@@ -801,9 +801,147 @@ test('auth_failure starts fresh automatically and lands on QR',async t=>{
 test('retry screen has no competing connect button and one clear text',async()=>{
   const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
   assert.match(settings,/Tentando conectar…/,'botão mostra a tentativa em andamento');
-  assert.match(settings,/disabled=\{busy\|\|wa\.status==='syncing'\|\|starting\}/,'conectar desabilitado durante starting/retry');
+  assert.match(settings,/disabled=\{busy\|\|wa\.status==='syncing'\|\|starting\|\|wa\.status==='qr'\}/,'conectar desabilitado durante starting/retry/QR');
   assert.match(settings,/nova tentativa automática acontece sem precisar clicar/);
   const whatsappSource=fs.readFileSync(new URL('../server/whatsapp.js',import.meta.url),'utf8');
   assert.match(whatsappSource,/store-not-ready/);
+  assert.match(whatsappSource,/sessão do WhatsApp está deslogada e a página de login não abriu o QR code/,'texto verdadeiro para /login/: sessão deslogada, não carregando');
   assert.doesNotMatch(whatsappSource,/Nova tentativa automática em \$\{[^}]+\}s \(tentativa \$\{[^}]+\}\)\. \$\{START_ERROR_GUIDANCE/,'banner sem duplicar a orientação');
+});
+
+// Production 23/12/2026 after the device-name guard: logged-out sessions
+// land on /login/ where WAWebSocketModel/WAWebMiscBrowserUtils never
+// register (hasConn=true, hasSocket=false). inject() died in
+// ExposeAuthStore (Client.js:144) reading '.Socket' of null and the QR
+// the page rendered never reached the panel. The fallback reads the QR
+// payload from [data-ref], emits it stably, and re-runs inject once the
+// modules register after pairing.
+test('login page without Socket/BrowserUtils: QR from DOM, stable, then inject recovers to sync',async t=>{
+  let injectCalls=0,domProbes=0;
+  const {clients,whatsapp}=world(t,{
+    whatsappOptions:{loginQrPollMs:5,loginQrTimeoutMs:5000,storeReadyTimeoutMs:30,storeReadyPollMs:5},
+    clientSetup:client=>{
+      client.pupPage={evaluate:async fn=>{
+        if(String(fn).includes('data-ref')){
+          domProbes++;
+          return domProbes>4
+            ?{path:'/',qr:null,hasSocket:true}
+            :{path:'/login/',qr:'ref-dom,static,identity,adv,platform',hasSocket:false};
+        }
+        return domProbes>4
+          ?{path:'/',readyState:'complete',hasDebug:true,hasBrowserUtils:true,hasSocket:true,hasConn:true,socketState:'CONNECTED'}
+          :{path:'/login/',readyState:'complete',hasDebug:true,hasBrowserUtils:false,hasSocket:false,hasConn:true,socketState:null};
+      }};
+      client.inject=async()=>{
+        injectCalls++;
+        if(injectCalls===1){
+          const e=new TypeError("Cannot read properties of null (reading 'Socket')");
+          e.stack="TypeError: Cannot read properties of null (reading 'Socket')\n    at evaluate (Client.js:144:28)";
+          throw e;
+        }
+      };
+      client.initialize=async()=>{await client.inject();client.emit('ready');};
+    }
+  });
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  const seen=new Set();
+  try{
+    await whatsapp.start('restore');
+    const end=Date.now()+3000;
+    while(Date.now()<end&&whatsapp.status().status!=='syncing'){seen.add(whatsapp.status().status);await sleep(5);}
+    seen.add(whatsapp.status().status);
+  }finally{console.log=originalLog;}
+  assert.ok(seen.has('qr'),'QR do DOM chegou à tela mesmo sem Socket');
+  assert.equal(whatsapp.status().status,'syncing','após parear, inject recuperou e entrou em quarentena');
+  assert.equal(clients.length,1,'um único cliente, sem restart concorrente');
+  assert.equal(clients[0].destroyed,false);
+  assert.ok(logs.some(line=>line.includes('client_inject_login_fallback')),'fallback de login registrado');
+  assert.ok(logs.some(line=>line.includes('client_qr_dom')),'QR do DOM registrado sem o payload');
+  assert.ok(logs.some(line=>line.includes('client_inject_recovered')),'recuperação do inject registrada');
+  assert.ok(!logs.some(line=>line.includes('client_start_failed')),'initialize não falhou: QR não foi derrubado');
+  assert.ok(!logs.join(' ').includes('ref-dom'),'payload do QR nunca vai para o log');
+  await activateManually(whatsapp);
+});
+
+test('QR on screen is never torn down by late initialize failure or concurrent starts',async t=>{
+  const {clients,whatsapp}=world(t,{
+    whatsappOptions:{startRetryDelaysMs:[5]},
+    clientSetup:client=>{
+      client.initialize=async()=>{
+        client.emit('qr','qr-estavel,static,identity,adv,platform');
+        await sleep(20);
+        const e=new TypeError("Cannot read properties of null (reading 'Socket')");
+        e.stack="TypeError: Cannot read properties of null (reading 'Socket')\n    at evaluate (Client.js:144:28)";
+        throw e;
+      };
+    }
+  });
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{
+    await whatsapp.start('restore');
+    await waitStatus(whatsapp,'qr');
+    const qrBefore=whatsapp.status().qr;
+    assert.ok(qrBefore,'QR visível');
+    await sleep(80);
+    assert.equal(whatsapp.status().status,'qr','falha tardia do initialize não derruba o QR');
+    assert.equal(whatsapp.status().qr,qrBefore,'QR estável, sem sobrescrita por retry');
+    assert.equal(clients[0].destroyed,false,'cliente do QR não destruído');
+    await whatsapp.start('restart');
+    await whatsapp.start('restore');
+    assert.equal(clients.length,1,'starts concorrentes coalescidos num único cliente');
+    assert.equal(whatsapp.status().status,'qr');
+  }finally{console.log=originalLog;}
+  assert.ok(logs.some(line=>line.includes('client_start_failed_after_qr')),'falha tardia registrada e ignorada');
+  assert.ok(logs.some(line=>line.includes('client_start_coalesced')),'start concorrente registrado como coalescido');
+  const qrLog=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).find(entry=>entry?.event==='client_qr');
+  assert.ok(qrLog?.startId,'log do QR correlacionável por startId, sem id de tenant');
+});
+
+test('QR refresh replaces the code in place and screen has no competing button',async t=>{
+  const {clients,whatsapp}=world(t,{
+    clientSetup:client=>{client.initialize=async()=>{client.emit('qr','qr-um,static,identity,adv,platform');};}
+  });
+  await whatsapp.start('manual');
+  await waitStatus(whatsapp,'qr');
+  const first=whatsapp.status().qr;
+  clients[0].emit('qr','qr-dois,static,identity,adv,platform');
+  const end=Date.now()+2000;
+  while(Date.now()<end&&whatsapp.status().qr===first)await sleep(5);
+  assert.equal(whatsapp.status().status,'qr');
+  assert.notEqual(whatsapp.status().qr,first,'QR renovado substitui o anterior na mesma tela');
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  assert.match(settings,/Aguardando leitura do QR/,'botão mostra a espera da leitura');
+  assert.match(settings,/wa\.status==='qr'\}/,'conectar desabilitado durante o QR, sem restart concorrente');
+  assert.match(settings,/Mantenha o app aberto no celular até a sincronização terminar/,'orientação de manter o app aberto');
+});
+
+// Production 23/12 full log: a live client emitting QR every ~20s while a
+// second start/retry cycle failed on Socket and overwrote the panel to
+// starting/error, hiding the QR. One owner per saved session, process
+// wide: a duplicate runtime/start/restart coalesces into the live owner,
+// never creates a second Chromium and never overwrites qr/ready.
+test('duplicate runtime for same session coalesces into live QR owner',async t=>{
+  const {clients,whatsapp,store,core,bot}=world(t,{
+    clientSetup:client=>{client.initialize=async()=>{client.emit('qr','qr-vivo,static,identity,adv,platform');};}
+  });
+  await whatsapp.start('restore');
+  await waitStatus(whatsapp,'qr');
+  const qrBefore=whatsapp.status().qr;
+  let duplicateClients=0;
+  const duplicate=createWhatsApp(store,core,bot,{clientFactory:()=>{duplicateClients++;return new FakeClient();},syncSnapshotMs:10,syncStableMs:40});
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{
+    const viaDuplicate=await duplicate.start('retry',3);
+    assert.equal(viaDuplicate.status,'qr','start do runtime duplicado devolve o QR vivo');
+    const viaRestart=await duplicate.restart();
+    assert.equal(viaRestart.status,'qr','restart duplicado não mata o QR vivo');
+    const viaOwnRestart=await whatsapp.restart();
+    assert.equal(viaOwnRestart.status,'qr','restart do próprio dono com QR vivo coalesce');
+  }finally{console.log=originalLog;}
+  assert.equal(duplicateClients,0,'nenhum segundo Chromium/cliente criado');
+  assert.equal(clients.length,1);
+  assert.equal(clients[0].destroyed,false,'cliente vivo em QR não destruído');
+  assert.equal(whatsapp.status().qr,qrBefore,'QR visível e estável na tela');
+  assert.ok(logs.some(line=>line.includes('client_start_coalesced')&&line.includes('duplicateRuntime')),'coalescência registrada com motivo');
+  assert.ok(logs.every(line=>{try{return !!JSON.parse(line).segment;}catch{return true;}}),'log traz segmento para separar tenants sem id');
 });
