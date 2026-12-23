@@ -102,7 +102,7 @@ export function attendableMessage(message){
 // any instance coalesce into the owner and never create a second
 // Chromium, never overwrite a live qr/ready status.
 const sessionOwners=new Map();
-export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,syncMinMs=null,syncQuietLongMs=null,syncBurstGapMs=null,seenFlushMs=100,seenFlushBatch=200,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000],storeReadyTimeoutMs=15000,storeReadyPollMs=250,loginQrPollMs=1000,loginQrTimeoutMs=600000,qrIdleTimeoutMs=600000}={}){
+export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,syncMinMs=null,syncQuietLongMs=null,syncBurstGapMs=null,seenFlushMs=100,seenFlushBatch=200,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000],storeReadyTimeoutMs=15000,storeReadyPollMs=250,loginQrPollMs=1000,loginQrTimeoutMs=600000,qrIdleTimeoutMs=600000,reconcileMs=20000,reconcileWindowMs=900000,listenerSilenceMs=300000}={}){
   // Conservative ready criterion (production 23/12: "Pronto para ativar"
   // ~1 minute after the QR scan on a large personal account, while bursts
   // of old messages were still arriving minutes later, and 22/12 the phone
@@ -146,6 +146,11 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // as quarantine (production 23/12: activated, then genuine messages
   // got no reply and no log named why).
   let guardHeld=[],guardHeldIds=new Set(),resumeHeld=false,qrIdleTimer=null;
+  // Reconciliation watchdog + listener health (production 23/12 11:27:
+  // genuine message in an existing chat generated NO event at all, even
+  // with the message_create reserve listener; panel never recorded it).
+  let reconcileTimer=null,reconcileRunning=false,reconcileBackoffMs=0,lastEventAt=0,eventTimes=[],listenerSilenceLogged=false;
+  let groupLogAgg={group:0,broadcast:0,lastLoggedAt:0};
   const errorInfo=e=>JSON.stringify({stage:e?.motobotStage||'receive',name:e?.name||'Error',code:e?.code,at:e?.stack?.split('\n').find(x=>x.includes('/app/server/'))?.trim()}).slice(0,600);
   function update(value){state={...state,...value,updatedAt:now()};}
   function withinReplyScope(phone,settings){return settings.replyScope==='all'||(settings.replyScope==='test'&&!!settings.testPhone&&phone===settings.testPhone);}
@@ -173,6 +178,17 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // in receive()/send() made production failures undiagnosable.
   function logMessageDiscarded(reason,fields={}){
     logSync('message_discarded',{reason,attendance:attendanceInfo().reason,...fields});
+  }
+  // Group/broadcast traffic on a personal account is dozens of media per
+  // minute; four log lines each (event x2 + duplicate + discard) drowned
+  // docker logs in production. Aggregate into a named summary instead.
+  function noteGroupBroadcast(kind){
+    groupLogAgg[kind==='broadcast'?'broadcast':'group']++;
+    const total=groupLogAgg.group+groupLogAgg.broadcast;
+    if(total>=50||Date.now()-groupLogAgg.lastLoggedAt>=60000){
+      logSync('message_discarded_summary',{group:groupLogAgg.group,broadcast:groupLogAgg.broadcast,attendance:attendanceInfo().reason});
+      groupLogAgg={group:0,broadcast:0,lastLoggedAt:Date.now()};
+    }
   }
   function bumpStat(name){state={...state,syncStats:{...state.syncStats,[name]:(state.syncStats[name]||0)+1}};}
   // Structured stdout log for `docker logs`: counts and reasons only,
@@ -683,6 +699,68 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     store.audit('system','whatsapp_sync_awaiting_activation',JSON.stringify({reason,chats:snapshotChats.size,stats:state.syncStats}));
     logSync('awaiting_activation',{reason,quietMs:criterion.quietMs,requiredQuietMs:criterion.requiredQuietMs,elapsedMs:criterion.elapsedMs,requiredElapsedMs:criterion.requiredElapsedMs,events:state.syncEvents,bursts:state.syncBursts,loadingPercent:syncLoadingPercent,timerLagMs:Math.max(0,criterion.quietMs-criterion.requiredQuietMs)});
   }
+  // Active reconciliation: the library/Chromium can lose a genuine
+  // message emission entirely (no 'message', no 'message_create'), and
+  // then nothing in the event path can recover it. While attendance is
+  // active, a light periodic check of unread individual chats rescues
+  // unseen messages that arrived AFTER activation, inside a short
+  // window. History is never rescued: old timestamps, seen ids, groups
+  // and own messages are skipped, so this cannot blast old chats.
+  // getChats is heavy on large accounts, so: bounded timeout, unread
+  // individual chats only (max 10, 5 messages each), sequential with
+  // yields, exponential backoff on failure.
+  async function reconcileNow(){
+    if(reconcileRunning||state.status!=='ready'||!client)return {skipped:true};
+    reconcileRunning=true;
+    try{
+      // Listener health: connected + attendance active + zero events for
+      // an abnormal stretch means distinguish dead library from real
+      // silence in the log, once per silence period.
+      const at=Date.now();
+      eventTimes=eventTimes.filter(t=>at-t<60000);
+      if(lastEventAt&&at-lastEventAt>=listenerSilenceMs&&!listenerSilenceLogged){
+        listenerSilenceLogged=true;
+        logSync('listener_silence',{silenceMs:at-lastEventAt,eventsLastMinute:eventTimes.length,attendance:attendanceInfo().reason});
+      }
+      if(typeof client.getChats!=='function')return {skipped:true};
+      const chats=await withTimeout(client.getChats(),10000);
+      if(!Array.isArray(chats))throw new Error('getChats timeout');
+      reconcileBackoffMs=0;
+      let rescued=0,skippedOld=0;
+      const unread=chats.filter(chat=>chat&&!chat.isGroup&&Number(chat.unreadCount)>0&&typeof chat.fetchMessages==='function'&&/@(c\.us|lid)$/.test(chat.id?._serialized||'')).slice(0,10);
+      for(const chat of unread){
+        if(state.status!=='ready')break;
+        const messages=await withTimeout(chat.fetchMessages({limit:5}),5000);
+        if(!Array.isArray(messages))continue;
+        for(const message of [...messages].reverse()){
+          if(!message.from)message.from=chat.id._serialized;
+          const own=message.fromMe||message.id?.fromMe===true;
+          if(own||message.from?.endsWith('@g.us')||message.isStatus||message.broadcast)continue;
+          if(!attendableMessage(message).ok||isSeenMessage(message))continue;
+          const tsMs=Number(message.timestamp)>0?Number(message.timestamp)*1000:0;
+          const ageMs=tsMs?Date.now()-tsMs:null;
+          if(!tsMs||tsMs<activatedAtMs-5000||ageMs>reconcileWindowMs){skippedOld++;continue;}
+          message._receivedAtMs=Date.now();message._rescued=true;
+          logSync('message_rescued',{ageMs,eventClass:attendableMessage(message).reason,attendance:attendanceInfo().reason});
+          rescued++;
+          await onMessage(message,'reconcile');
+        }
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+      if(rescued||skippedOld)logSync('reconcile_done',{unreadChats:unread.length,rescued,skippedOld});
+      return {rescued,skippedOld};
+    }catch(e){
+      reconcileBackoffMs=Math.min(300000,reconcileBackoffMs?reconcileBackoffMs*2:reconcileMs*2);
+      logSync('reconcile_failed',{error:sanitizeErrorText(e?.message||e),backoffMs:reconcileBackoffMs});
+      return {failed:true};
+    }finally{reconcileRunning=false;}
+  }
+  function scheduleReconcile(){
+    if(reconcileTimer||reconcileMs<=0)return;
+    const delay=reconcileBackoffMs||reconcileMs;
+    reconcileTimer=setTimeout(()=>{reconcileTimer=null;reconcileNow().catch(()=>{}).finally(()=>{if(state.status==='ready'||state.status==='paused')scheduleReconcile();});},delay);
+    if(typeof reconcileTimer.unref==='function')reconcileTimer.unref();
+  }
   function activateInternal(how){
     activationChats=new Set(snapshotChats);
     activatedAtMs=Date.now();replyWindow=[];
@@ -690,6 +768,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     store.audit('system','whatsapp_sync_activated',JSON.stringify({how,chats:snapshotChats.size,stats:state.syncStats}));
     flushSeen('activate');
     logSync('activated',{how,quietMs:lastSyncEventAt?Date.now()-lastSyncEventAt:null,elapsedMs:syncCycleStartedAt?Date.now()-syncCycleStartedAt:null,events:state.syncEvents,bursts:state.syncBursts,loadingPercent:syncLoadingPercent,attendance:attendanceInfo().reason});
+    scheduleReconcile();
     if(guardHeld.length){
       const held=guardHeld;guardHeld=[];guardHeldIds=new Set();resumeHeld=false;
       logSync('guard_held_attended',{held:held.length});
@@ -880,8 +959,19 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   const recentEventIds=new Map();
   function onMessage(message,source='message'){
     if(!message._receivedAtMs)message._receivedAtMs=Date.now();
+    lastEventAt=Date.now();listenerSilenceLogged=false;eventTimes.push(lastEventAt);
     const key=messageKey(message);
     const fromKind=message.from?.endsWith('@g.us')?'group':message.from?.endsWith('@lid')?'lid':message.from?.includes('broadcast')||message.isStatus?'broadcast':'individual';
+    if(fromKind==='group'||fromKind==='broadcast'){
+      // Aggregated summary instead of 4 lines per group media; the pair
+      // (message_create+message) counts once via the dedupe window.
+      const seenEntry=key?recentEventIds.get(key):null;
+      if(!(seenEntry&&seenEntry.source!==source&&Date.now()-seenEntry.at<10000)){
+        if(['ready','paused','awaiting_activation'].includes(state.status))noteGroupBroadcast(fromKind);
+      }
+      if(key)recentEventIds.set(key,{source,at:Date.now()});
+      return eventChain;
+    }
     if(['ready','paused','awaiting_activation'].includes(state.status))logSync('message_event',{source,eventClass:attendableMessage(message).reason,fromKind,fromMe:!!(message.fromMe||message.id?.fromMe===true),attendance:attendanceInfo().reason});
     if(key){
       const seenEntry=recentEventIds.get(key);
@@ -1085,7 +1175,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
           update({status:'error',qr:null,errorKind:'session-invalid',sessionResetAvailable:true,error:'A sessão salva do WhatsApp não foi aceita. Use “Limpar sessão e gerar novo QR”.'});
         }
       });
-      client.on('disconnected',reason=>{if(current===epoch){clearSyncTimer();if(state.status==='qr')logSync('client_qr_expired',{startId,qrRefreshes,elapsedMs:Date.now()-startedAtMs});logSync('disconnected',{reason:String(reason||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40),startId});update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null,syncLong:false});starting=false;if(!stopping){const old=client;client=null;destroyClient(old);}}});
+      client.on('disconnected',reason=>{if(current===epoch){clearSyncTimer();if(reconcileTimer){clearTimeout(reconcileTimer);reconcileTimer=null;}if(state.status==='qr')logSync('client_qr_expired',{startId,qrRefreshes,elapsedMs:Date.now()-startedAtMs});logSync('disconnected',{reason:String(reason||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40),startId});update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null,syncLong:false});starting=false;if(!stopping){const old=client;client=null;destroyClient(old);}}});
       client.on('message',message=>onMessage(message,'message'));
       client.on('message_create',message=>onMessage(message,'message_create'));
       logSync('client_listeners_attached',{reason,startId,messageListeners:typeof client.listenerCount==='function'?client.listenerCount('message'):null,messageCreateListeners:typeof client.listenerCount==='function'?client.listenerCount('message_create'):null});
@@ -1098,7 +1188,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // Conversations, customers and orders are untouched; the phone's own
   // WhatsApp keeps working, only this connected device is removed. stop()
   // without logout is internal (plan/block/restart) and keeps both.
-  async function stop(logout=false){stopping=true;epoch++;clearRetryTimer();if(qrIdleTimer){clearTimeout(qrIdleTimer);qrIdleTimer=null;}try{flushSeen('stop');}catch{}const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await destroyClient(old);}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');statsResetPending=true;}readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;syncBurstEvidence=false;syncLoadingPercent=null;syncIrrelevantEvents=0;readyAgainGuardUntil=0;readyAgainGuardArmed=false;lastSyncReset=null;knockdownAt=0;guardHeld=[];guardHeldIds=new Set();resumeHeld=false;update({status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,syncingSince:null,pausedReason:null,baselineComplete:false,syncLong:false,heldMessages:0,...(logout?{syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0}}:{})});return state;}
+  async function stop(logout=false){stopping=true;epoch++;clearRetryTimer();if(reconcileTimer){clearTimeout(reconcileTimer);reconcileTimer=null;}if(qrIdleTimer){clearTimeout(qrIdleTimer);qrIdleTimer=null;}try{flushSeen('stop');}catch{}const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await destroyClient(old);}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');statsResetPending=true;}readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;syncBurstEvidence=false;syncLoadingPercent=null;syncIrrelevantEvents=0;readyAgainGuardUntil=0;readyAgainGuardArmed=false;lastSyncReset=null;knockdownAt=0;guardHeld=[];guardHeldIds=new Set();resumeHeld=false;update({status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,syncingSince:null,pausedReason:null,baselineComplete:false,syncLong:false,heldMessages:0,...(logout?{syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0}}:{})});return state;}
   async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){
     const customer=core.required('customers',conversation.customer_id);
     if(conversation.channel==='demo'||customer.is_demo){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}
@@ -1120,7 +1210,31 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   }
   async function receive(message){let receiveStage='dedupe';try{const externalId=messageKey(message);if(!externalId){store.audit('system','whatsapp_message_id_unresolved',JSON.stringify({type:typeof message.id,keys:message.id&&typeof message.id==='object'?Object.keys(message.id).slice(0,12):[]}));return;}if(isSeenKey(externalId)&&store.one('SELECT id FROM messages WHERE external_id=?',externalId)){logMessageDiscarded('seen-duplicate',{stage:receiveStage});return;}if(store.one('SELECT id FROM messages WHERE external_id=?',externalId)||store.one('SELECT id FROM messages WHERE external_id=?',legacyMessageKey(message))){logMessageDiscarded('seen-duplicate',{stage:receiveStage});return;}
     receiveStage='contact';let contact={};try{contact=(await withTimeout(message.getContact(),3000))||{};}catch{store.audit('system','whatsapp_contact_fallback');}
-    receiveStage='phone';const number=await withTimeout(customerPhone(client,message,contact),3000);if(!number){store.audit('system','whatsapp_phone_unresolved');logMessageDiscarded('phone-unresolved',{stage:receiveStage});return;}
+    receiveStage='phone';let number=await withTimeout(customerPhone(client,message,contact),3000);
+    if(!number){
+      // Genuine individual message must never die on internal phone
+      // resolution (production 23/12 11:26:23 discarded phone-unresolved).
+      // Retry alias resolution once (cache-positive), then fall back to
+      // the existing conversation's customer, then attend by the lid
+      // identifier itself: replies go to conversation.external_id, so
+      // the customer is answered either way.
+      const parsed=parseChatId(message.from);
+      if(parsed?.server==='lid'){
+        aliasAttempted.delete(parsed.user);
+        await resolveAliases(client,[message.from]);
+        number=aliasByLid.get(parsed.user)||await withTimeout(customerPhone(client,message,contact),3000);
+      }else if(parsed?.server==='c.us'&&/^\d{10,15}$/.test(parsed.user))number=parsed.user;
+      if(!number){
+        const existing=store.one('SELECT customer_id FROM conversations WHERE external_id=?',message.from);
+        const existingCustomer=existing?store.one('SELECT * FROM customers WHERE id=?',existing.customer_id):null;
+        if(existingCustomer&&!existingCustomer.is_demo){number=existingCustomer.phone;logSync('phone_resolved_via_conversation',{attendance:attendanceInfo().reason});}
+      }
+      if(!number&&parsed?.server==='lid'&&/^\d{10,15}$/.test(parsed.user)){
+        number=parsed.user;
+        logSync('phone_unresolved_attended_by_lid',{attendance:attendanceInfo().reason});
+      }
+      if(!number){store.audit('system','whatsapp_phone_unresolved');logMessageDiscarded('phone-unresolved',{stage:receiveStage});return;}
+    }
     receiveStage='customer';const settings=store.settings();
     // No acceptance gate: the first normal message is already attended, like
     // in the simulator. A number without a record becomes a customer now;
@@ -1162,7 +1276,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     await stop();
     return start('restart');
   }
-  const api={status,start,stop,restart,send,resume,activate,eligible};
+  const api={status,start,stop,restart,send,resume,activate,eligible,reconcileNow};
   if(!ownerAlive(sessionOwners.get(sessionKey)?.api))sessionOwners.set(sessionKey,{api});
   return api;
 }

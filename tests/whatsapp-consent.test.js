@@ -1244,5 +1244,59 @@ test('restore auto-activation attends genuine via message_create once, with entr
   assert.ok(parsed.some(e=>e.event==='message_replied'&&typeof e.latencyMs==='number'),'resposta com latência logada');
   assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='seen-duplicate'),'duplicada do par nomeada');
   assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='own-message'),'própria nomeada, não silenciosa');
-  assert.ok(parsed.some(e=>e.event==='message_discarded'&&e.reason==='group-message'),'grupo nomeado, não silencioso');
+  assert.ok(!parsed.some(e=>e.event==='message_event'&&e.fromKind==='group'),'grupo agregado, sem linha por evento');
+});
+
+test('genuine message lost by the library (no event) is rescued once by reconciliation; old history never',async t=>{
+  const phone='5511999997777';
+  const lost=incoming('lost-genuine',{body:'40 pessoas, com decoração',phone});
+  const old=incoming('old-history',{body:'mensagem antiga',phone,timestamp:Math.floor(Date.now()/1000)-86400});
+  const chat={id:{_serialized:`${phone}@c.us`},isGroup:false,unreadCount:2,fetchMessages:async()=>[lost,old]};
+  const {clients,whatsapp}=world(t,{chats:[chat],whatsappOptions:{reconcileMs:60000}});
+  await whatsapp.start();
+  const client=clients[0];
+  await activateManually(whatsapp);
+  await sleep(50);
+  assert.equal(client.sent.length,0,'sem evento, nada respondido antes da reconciliação');
+  const result=await whatsapp.reconcileNow();
+  assert.equal(result.rescued,1,'só a genuína recente é resgatada');
+  const reply=await nextSent(client,0);
+  assert.match(reply.content,/40 pessoas/);
+  const again=await whatsapp.reconcileNow();
+  assert.equal(again.rescued,0,'dedupe: resgate não repete');
+  await sleep(50);
+  assert.equal(client.sent.length,1,'histórico antigo nunca respondido');
+});
+
+test('phone-unresolved genuine individual message is attended by lid identifier, never discarded',async t=>{
+  const {store,clients,whatsapp}=world(t);
+  await whatsapp.start();
+  const client=clients[0];
+  await activateManually(whatsapp);
+  const message=incoming('lid-genuine',{body:'Quero um kit',from:'123456789012345@lid'});
+  message.getContact=async()=>({id:{server:'lid',user:'123456789012345'},pushname:'Cliente Lid'});
+  client.emit('message',message);
+  const reply=await nextSent(client);
+  assert.match(reply.content,/Quero um kit/);
+  assert.equal(reply.chatId,'123456789012345@lid','resposta vai para o identificador da conversa');
+  assert.ok(store.one('SELECT * FROM customers WHERE phone=?','123456789012345'),'cliente registrado pelo identificador');
+});
+
+test('group traffic is aggregated in the log summary, never answered, genuine still flows',async t=>{
+  const lines=[];
+  const original=console.log;
+  console.log=(...args)=>{lines.push(args.join(' '));};
+  t.after(()=>{console.log=original;});
+  const {clients,whatsapp}=world(t);
+  await whatsapp.start();
+  const client=clients[0];
+  await activateManually(whatsapp);
+  for(let i=0;i<60;i++)client.emit('message',incoming('group-'+i,{body:'foto',from:'120363000000000000@g.us',type:'image',hasMedia:true}));
+  await sleep(100);
+  assert.equal(client.sent.length,0,'grupo nunca respondido');
+  const groupLines=lines.filter(line=>line.includes('"group-message"')||line.includes('"fromKind":"group"'));
+  assert.equal(groupLines.length,0,'sem linha por mídia de grupo');
+  assert.ok(lines.some(line=>line.includes('message_discarded_summary')),'resumo nomeado de grupo no log');
+  client.emit('message',incoming('after-groups',{body:'Olá'}));
+  assert.match((await nextSent(client)).content,/Olá/,'genuína individual continua fluindo');
 });
