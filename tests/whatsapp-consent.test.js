@@ -630,10 +630,12 @@ test('auth failure destroys the client so a tenant never accumulates Chromiums',
   const first=clients[0];
   first.emit('auth_failure','session expired');
   await sleep(20);
-  assert.equal(whatsapp.status().status,'error');
   assert.equal(first.destroyed,true,'cliente da falha de autenticação destruído');
-  await whatsapp.start();
-  assert.equal(clients.length,2,'nova conexão cria um cliente novo');
+  // Invalid session no longer sits on an error screen: it starts fresh by
+  // itself so the library lands on the QR flow (here the fake goes ready).
+  const end=Date.now()+3000;
+  while(clients.length<2&&Date.now()<end)await sleep(10);
+  assert.equal(clients.length,2,'nova conexão automática cria um cliente novo, sem clique');
   await activateManually(whatsapp);
   clients[1].emit('message',incoming('after-auth-failure',{body:'Boa Tarde'}));
   assert.equal((await nextSent(clients[1])).content,'Recebi sua mensagem: Boa Tarde');
@@ -714,4 +716,94 @@ test('error screen offers clear-session and start reasons are wired',async()=>{
   assert.match(app,/wa\.start\('manual'\)/);assert.match(app,/wa\.start\('restart'\)/);
   const platform=fs.readFileSync(new URL('../server/platform.js',import.meta.url),'utf8');
   assert.match(platform,/wa\.start\('restore'\)/);
+});
+
+// Production 23/12/2026 09:11 BRT, cause named by the new log: the
+// library inject() waits only for window.Debug.VERSION, then
+// setDeviceName reads '.info' of window.require('WAWebMiscBrowserUtils'),
+// which is still null while WhatsApp Web loads its modules. The cosmetic
+// device label killed initialize() before QR/auth, every retry alike.
+test('exact production stack (null info in Client.js) is classified store-not-ready with page state',async t=>{
+  const {whatsapp}=world(t,{
+    whatsappOptions:{startRetryDelaysMs:[5]},
+    clientSetup:client=>{
+      client.pupPage={evaluate:async()=>({path:'/login/',readyState:'complete',hasDebug:true,hasBrowserUtils:false,hasSocket:false,hasConn:false,socketState:null})};
+      client.initialize=async()=>{
+        const e=new TypeError("Cannot read properties of null (reading 'info')");
+        e.stack="TypeError: Cannot read properties of null (reading 'info')\n    at evaluate (Client.js:1317:33)\n    at #evaluate (ExecutionContext.js:391:56)";
+        throw e;
+      };
+    }
+  });
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{await whatsapp.start('restore');await waitStatus(whatsapp,'error');}finally{console.log=originalLog;}
+  assert.equal(whatsapp.status().errorKind,'store-not-ready','stack conhecido nunca cai em unknown');
+  const failed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(entry=>entry?.event==='client_start_failed');
+  assert.ok(failed.length>=1);
+  assert.equal(failed[0].kind,'store-not-ready');
+  assert.equal(failed[0].page.path,'/login/','estado da página no log: sessão deslogada');
+  assert.equal(failed[0].page.hasBrowserUtils,false);
+  assert.equal(failed[0].page.hasSocket,false);
+});
+
+test('delayed Store module: device name waits, then initialize proceeds to ready',async t=>{
+  let probes=0,deviceNameSet=false;
+  const {clients,whatsapp}=world(t,{
+    whatsappOptions:{storeReadyTimeoutMs:2000,storeReadyPollMs:5},
+    clientSetup:client=>{
+      client.pupPage={evaluate:async()=>({path:'/',readyState:'complete',hasDebug:true,hasBrowserUtils:++probes>3,hasSocket:true,hasConn:true,socketState:'CONNECTED'})};
+      // The library's own setDeviceName, fatal while the module is null.
+      client.setDeviceName=async()=>{if(probes<=3)throw new TypeError("Cannot read properties of null (reading 'info')");deviceNameSet=true;};
+      client.initialize=async()=>{await client.setDeviceName('MotoBot Oficina','Chrome');client.emit('ready');};
+    }
+  });
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{await whatsapp.start('restore');await waitStatus(whatsapp,'syncing');}finally{console.log=originalLog;}
+  assert.equal(deviceNameSet,true,'nome do aparelho aplicado quando o módulo registrou');
+  assert.equal(clients.length,1,'sem retry: o carregamento lento foi absorvido no initialize');
+  assert.ok(logs.some(line=>line.includes('client_device_name_set')),'log da fase de espera do Store');
+  await activateManually(whatsapp);
+});
+
+test('Store module never registers (logged-out page): label skipped, QR flow still opens',async t=>{
+  const {whatsapp}=world(t,{
+    whatsappOptions:{storeReadyTimeoutMs:30,storeReadyPollMs:5},
+    clientSetup:client=>{
+      client.pupPage={evaluate:async()=>({path:'/login/',readyState:'complete',hasDebug:true,hasBrowserUtils:false,hasSocket:false,hasConn:false,socketState:null})};
+      client.setDeviceName=async()=>{throw new TypeError("Cannot read properties of null (reading 'info')");};
+      client.initialize=async()=>{await client.setDeviceName('MotoBot Oficina','Chrome');client.emit('qr','qr-de-teste');};
+    }
+  });
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{await whatsapp.start('manual');await waitStatus(whatsapp,'qr');}finally{console.log=originalLog;}
+  assert.equal(whatsapp.status().status,'qr','sessão deslogada cai no QR, não em loop de erro');
+  assert.ok(logs.some(line=>line.includes('client_device_name_skipped')),'rótulo cosmético pulado com log');
+  assert.ok(logs.some(line=>line.includes('client_qr')),'fase do QR registrada com tempo');
+});
+
+test('auth_failure starts fresh automatically and lands on QR',async t=>{
+  let first=true;
+  const {clients,whatsapp}=world(t,{
+    whatsappOptions:{startRetryDelaysMs:[5]},
+    clientSetup:client=>{
+      client.initialize=async()=>{
+        if(first){first=false;client.emit('auth_failure','session invalid');return;}
+        client.emit('qr','qr-novo');
+      };
+    }
+  });
+  await whatsapp.start('restore');
+  await waitStatus(whatsapp,'qr');
+  assert.equal(clients.length,2,'sessão inválida destruída e cliente novo criado sem clique');
+  assert.equal(clients[0].destroyed,true);
+});
+
+test('retry screen has no competing connect button and one clear text',async()=>{
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  assert.match(settings,/Tentando conectar…/,'botão mostra a tentativa em andamento');
+  assert.match(settings,/disabled=\{busy\|\|wa\.status==='syncing'\|\|starting\}/,'conectar desabilitado durante starting/retry');
+  assert.match(settings,/nova tentativa automática acontece sem precisar clicar/);
+  const whatsappSource=fs.readFileSync(new URL('../server/whatsapp.js',import.meta.url),'utf8');
+  assert.match(whatsappSource,/store-not-ready/);
+  assert.doesNotMatch(whatsappSource,/Nova tentativa automática em \$\{[^}]+\}s \(tentativa \$\{[^}]+\}\)\. \$\{START_ERROR_GUIDANCE/,'banner sem duplicar a orientação');
 });

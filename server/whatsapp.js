@@ -90,7 +90,7 @@ export function attendableMessage(message){
 //     lid/phone normalized) are never answered twice, and shortly after
 //     activation replies to too many chats outside the known baseline
 //     pause the bot for a human check.
-export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000]}={}){
+export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000],storeReadyTimeoutMs=15000,storeReadyPollMs=250}={}){
   const serverStartedAt=now();
   let client=null,starting=false,stopping=false,epoch=0;
   let state={status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,startReason:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,syncLong:false,heldMessages:0,updatedAt:now()};
@@ -136,7 +136,16 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       return match?`${fn} ${match[1]}:${match[2]}:${match[3]}`:null;
     }).filter(Boolean);
     const text=(name+' '+message).toLowerCase();
-    const kind=/singleton|profile.*lock|lock.*profile|already running|userdatadir|user-data-dir|browser.*in use|session.*lock/.test(text)?'session-lock'
+    // Production 23/12 09:11 BRT, named at last: initialize() died in
+    // Client.js setDeviceName reading '.info' of null, because inject()
+    // only waits for window.Debug.VERSION and then assumes the
+    // WAWebMiscBrowserUtils module is already registered. window.require
+    // returns null while WhatsApp Web is still loading its modules (or
+    // after a WA Web update renames one), and the cosmetic device name
+    // took the whole connection down before QR/auth. Same family: any
+    // null-module read inside the library inject path.
+    const kind=/reading '(info|socket|conn)'|wawebmiscbrowserutils|wawebsocketmodel|wawebconnmodel/.test(text)?'store-not-ready'
+      :/singleton|profile.*lock|lock.*profile|already running|userdatadir|user-data-dir|browser.*in use|session.*lock/.test(text)?'session-lock'
       :/auth timeout|authentication timeout/.test(text)?'auth-timeout'
       :/target closed|session closed|protocol error|execution context|frame.*detached|page.*closed|browser.*disconnected/.test(text)?'page-closed'
       :/executable|failed to launch|spawn|enoent/.test(text)?'browser-launch'
@@ -144,6 +153,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     return {name,message,frames,kind,code:typeof e?.code==='string'?e.code.slice(0,40):undefined};
   }
   const START_ERROR_GUIDANCE={
+    'store-not-ready':'A página do WhatsApp ainda estava carregando quando a conexão tentou abrir. Aguarde a nova tentativa automática; se continuar, use “Limpar sessão e gerar novo QR”.',
     'session-lock':'A sessão salva do WhatsApp parece travada por um navegador anterior. Aguarde a nova tentativa automática; se continuar, use “Limpar sessão e gerar novo QR”.',
     'page-closed':'A página do WhatsApp fechou durante a abertura. Aguarde a nova tentativa automática; se continuar, use “Limpar sessão e gerar novo QR”.',
     'auth-timeout':'O WhatsApp demorou para responder na abertura. Confira se o celular está com internet e o app aberto, e tente de novo.',
@@ -162,6 +172,71 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     try{old.pupBrowser?.process?.()?.kill?.('SIGKILL');}catch{}
   }
   function clearRetryTimer(){if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}}
+  const sleepMs=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  // Page state for logs, booleans only: which WhatsApp Web modules are
+  // registered yet, generic path and socket state. Never message text,
+  // never a number or chat id. This is what distinguishes "still loading"
+  // from "logged out on /login/" from "WA Web renamed a module".
+  async function pageProbe(c){
+    try{
+      if(!c?.pupPage?.evaluate)return null;
+      const probe=await Promise.race([
+        c.pupPage.evaluate(()=>{
+          const req=name=>{try{return typeof window.require==='function'?window.require(name):null;}catch{return null;}};
+          const socket=req('WAWebSocketModel')?.Socket||null;
+          return {
+            path:String(location.pathname||'/').slice(0,40),
+            readyState:document.readyState,
+            hasDebug:!!window.Debug?.VERSION,
+            hasBrowserUtils:!!req('WAWebMiscBrowserUtils'),
+            hasSocket:!!socket,
+            hasConn:!!req('WAWebConnModel')?.Conn,
+            socketState:socket?.state?String(socket.state).slice(0,30):null
+          };
+        }),
+        sleepMs(3000).then(()=>null)
+      ]);
+      if(!probe||typeof probe!=='object')return null;
+      return {
+        path:/^\/[a-z-]*\/?$/.test(probe.path||'')?probe.path:'other',
+        readyState:['loading','interactive','complete'].includes(probe.readyState)?probe.readyState:null,
+        hasDebug:!!probe.hasDebug,hasBrowserUtils:!!probe.hasBrowserUtils,
+        hasSocket:!!probe.hasSocket,hasConn:!!probe.hasConn,
+        socketState:/^[A-Z_]{2,30}$/.test(probe.socketState||'')?probe.socketState:null
+      };
+    }catch{return null;}
+  }
+  // The library's setDeviceName is cosmetic (the label shown in linked
+  // devices) but fatal: inject() calls it right after Debug.VERSION
+  // appears, before WAWebMiscBrowserUtils is necessarily registered, and
+  // reading '.info' of null killed initialize() in production. Wait for
+  // the module with a bounded poll; if it never registers (logged-out
+  // /login/ page, WA Web rename), skip the label and let inject continue
+  // to the auth/QR flow instead of failing the connection.
+  function guardDeviceName(c){
+    if(!c||typeof c.setDeviceName!=='function')return;
+    const original=c.setDeviceName.bind(c);
+    c.setDeviceName=async(deviceName,browserName)=>{
+      if(!deviceName&&!browserName)return;
+      const startedAt=Date.now();let probe=null;
+      while(Date.now()-startedAt<storeReadyTimeoutMs){
+        probe=await pageProbe(c);
+        if(probe?.hasBrowserUtils)break;
+        if(!probe&&!c.pupPage)break;
+        await sleepMs(storeReadyPollMs);
+      }
+      if(!probe?.hasBrowserUtils){
+        logSync('client_device_name_skipped',{reason:'store-not-ready',waitedMs:Date.now()-startedAt,page:probe});
+        return;
+      }
+      try{
+        await original(deviceName,browserName);
+        logSync('client_device_name_set',{waitedMs:Date.now()-startedAt});
+      }catch(e){
+        logSync('client_device_name_skipped',{reason:'error',waitedMs:Date.now()-startedAt,...startErrorInfo(e),page:probe});
+      }
+    };
+  }
 
   // ---- persisted baseline / seen-message identity / sync meta ----
   const metaGet=key=>store.one('SELECT value FROM whatsapp_sync_meta WHERE key=?',key)?.value||null;
@@ -427,14 +502,15 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     const failStart=async e=>{
       if(current!==epoch||stopping)return;
       const info=startErrorInfo(e);
+      const page=await pageProbe(client);
       const old=client;client=null;
       await destroyClient(old);
       if(current!==epoch||stopping)return;
       const delay=startRetryDelaysMs[attempt];
-      store.audit('system','whatsapp_start_failed',JSON.stringify({...info,reason,attempt:attempt+1,willRetry:delay!==undefined}));
-      logSync('client_start_failed',{...info,reason,attempt:attempt+1,elapsedMs:Date.now()-startedAtMs,willRetry:delay!==undefined,retryInMs:delay??null});
+      store.audit('system','whatsapp_start_failed',JSON.stringify({...info,page,reason,attempt:attempt+1,willRetry:delay!==undefined}));
+      logSync('client_start_failed',{...info,page,reason,attempt:attempt+1,elapsedMs:Date.now()-startedAtMs,willRetry:delay!==undefined,retryInMs:delay??null});
       if(delay!==undefined){
-        update({status:'starting',qr:null,errorKind:info.kind,error:`Não foi possível iniciar o WhatsApp agora. Nova tentativa automática em ${Math.max(1,Math.round(delay/1000))}s (tentativa ${attempt+2} de ${startRetryDelaysMs.length+1}). ${START_ERROR_GUIDANCE[info.kind]}`});
+        update({status:'starting',qr:null,errorKind:info.kind,error:`Não foi possível iniciar o WhatsApp agora. Nova tentativa automática em ${Math.max(1,Math.round(delay/1000))}s (tentativa ${attempt+2} de ${startRetryDelaysMs.length+1}). Aguarde, não é preciso clicar em conectar.`});
         retryTimer=setTimeout(()=>{retryTimer=null;starting=false;start('retry',attempt+1).catch(()=>{});},delay);
         if(typeof retryTimer.unref==='function')retryTimer.unref();
         return;
@@ -445,9 +521,10 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     try{if(client){const leftover=client;client=null;await destroyClient(leftover);logSync('client_leftover_destroyed',{reason,attempt:attempt+1});}
       const locksRemoved=clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));if(locksRemoved)logSync('client_stale_locks_cleared',{locksRemoved,reason,attempt:attempt+1});const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
       client=factory({authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu','--disable-extensions','--mute-audio']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}});
+      guardDeviceName(client);
       logSync('client_starting',{reason,attempt:attempt+1});
-      client.on('qr',async qr=>{if(current!==epoch)return;update({status:'qr',qr:await QRCode.toDataURL(qr,{width:320,margin:3,errorCorrectionLevel:'M'}),error:null});});
-      client.on('authenticated',()=>{if(current===epoch)update({status:'authenticating',qr:null});});
+      client.on('qr',async qr=>{if(current!==epoch)return;logSync('client_qr',{reason,attempt:attempt+1,elapsedMs:Date.now()-startedAtMs});update({status:'qr',qr:await QRCode.toDataURL(qr,{width:320,margin:3,errorCorrectionLevel:'M'}),error:null,errorKind:null});starting=false;});
+      client.on('authenticated',()=>{if(current===epoch){logSync('client_authenticated',{reason,attempt:attempt+1,elapsedMs:Date.now()-startedAtMs});update({status:'authenticating',qr:null,error:null,errorKind:null});}});
       client.on('change_state',value=>{if(current!==epoch)return;const label=String(value||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40);if(label&&label!==lastClientState){lastClientState=label;logSync('client_state',{state:label});}});
       client.on('ready',()=>{
         if(current!==epoch)return;
@@ -473,10 +550,28 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
         const syncLong=Date.now()-syncStartedAt>=syncMaxMs;
         update({status:previousStatus==='paused'?'paused':'syncing',qr:null,number,name:client.info?.pushname||null,error:null,errorKind:null,sessionResetAvailable:false,syncingSince:state.syncingSince||now(),activatedAt:previousStatus==='paused'?state.activatedAt:null,pausedReason:previousStatus==='paused'?state.pausedReason:null,baselineChats:snapshotChats.size,baselineComplete:baselineCompleteFor(number),serverStartedAt,syncHeldExisting:state.syncStats.quarantine,syncError:syncLong?SYNC_LONG_WARNING:null,syncLong,heldMessages:previousStatus==='paused'?state.heldMessages:0});
         starting=false;
-        logSync(again?'client_ready_again':'syncing_started',{readyCount,previousStatus,baselineComplete:state.baselineComplete});
+        logSync(again?'client_ready_again':'syncing_started',{readyCount,previousStatus,baselineComplete:state.baselineComplete,elapsedMs:Date.now()-startedAtMs});
         scheduleSyncCheck();
       });
-      client.on('auth_failure',message=>{if(current!==epoch)return;logSync('client_auth_failure',{reason:String(message||'').replace(/[^A-Za-z0-9 _-]/g,'').slice(0,60)});update({status:'error',qr:null,error:'Falha de autenticação. Gere outro QR code e tente novamente.'});starting=false;const old=client;client=null;destroyClient(old);});
+      client.on('auth_failure',async message=>{
+        if(current!==epoch)return;
+        // Invalid/expired saved session: do not sit on an error screen.
+        // Destroy the client and start fresh so the library lands on the
+        // QR flow by itself. Business data, baseline and seen ids stay;
+        // if a different number pairs, baselineCompleteFor() will not
+        // match it and manual activation is required again.
+        logSync('client_auth_failure',{reason:String(message||'').replace(/[^A-Za-z0-9 _-]/g,'').slice(0,60),attempt:attempt+1,elapsedMs:Date.now()-startedAtMs,page:await pageProbe(client)});
+        const old=client;client=null;starting=false;
+        await destroyClient(old);
+        if(current!==epoch||stopping)return;
+        if(attempt<startRetryDelaysMs.length){
+          update({status:'starting',qr:null,errorKind:'session-invalid',error:'A sessão salva do WhatsApp não foi aceita. Gerando um novo QR code automaticamente…'});
+          retryTimer=setTimeout(()=>{retryTimer=null;start('retry',attempt+1).catch(()=>{});},1000);
+          if(typeof retryTimer.unref==='function')retryTimer.unref();
+        }else{
+          update({status:'error',qr:null,errorKind:'session-invalid',sessionResetAvailable:true,error:'A sessão salva do WhatsApp não foi aceita. Use “Limpar sessão e gerar novo QR”.'});
+        }
+      });
       client.on('disconnected',reason=>{if(current===epoch){clearSyncTimer();logSync('disconnected',{reason:String(reason||'').replace(/[^A-Za-z0-9_-]/g,'').slice(0,40)});update({status:'disconnected',qr:null,number:null,syncingSince:null,pausedReason:null,syncLong:false});starting=false;if(!stopping){const old=client;client=null;destroyClient(old);}}});
       client.on('message',onMessage);
       client.initialize().catch(e=>failStart(e));return state;
