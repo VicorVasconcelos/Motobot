@@ -549,7 +549,7 @@ test('production 22/12 sequence: cap with recent events never releases, late eve
 });
 
 test('explicit force activation after the long-loading cap is the only shortcut, and it is logged',async t=>{
-  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:5000,syncSnapshotMs:10,syncMaxMs:120}});
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:5000,syncSnapshotMs:10,syncMaxMs:120,syncMinMs:100}});
   await whatsapp.start();
   const client=clients[0];
   client.emit('message',incoming('force-loading',{body:'antiga'}));
@@ -973,9 +973,47 @@ test('minimum sync time holds ready even with total silence; loading progress is
   await sleep(150);
   assert.equal(whatsapp.status().status,'syncing','silêncio total não libera antes do tempo mínimo');
   assert.equal(whatsapp.status().syncLoadingPercent,40,'progresso exposto para a tela');
+  // Production 23/12 ~10:00: loading_screen at 100% released "pronto" in
+  // ~1 minute. 100% is evidence, never a shortcut past the minimum.
   client.emit('loading_screen',100);
+  await sleep(120);
+  assert.equal(whatsapp.status().status,'syncing','carregamento em 100% não encurta o tempo mínimo');
+  assert.ok(whatsapp.status().syncMinRemainingMs>0,'tela recebe a contagem regressiva do mínimo');
   await waitStatus(whatsapp,'awaiting_activation',3000);
   assert.equal(client.sent.length,0);
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  assert.match(settings,/syncMinRemainingMs/,'tela mostra quanto falta do tempo mínimo');
+  assert.match(settings,/syncQuietRemainingMs/,'tela mostra quanto falta do silêncio');
+  assert.match(settings,/syncLong&&!\(wa\.syncMinRemainingMs>0\)/,'Ativar mesmo assim só depois do mínimo');
+});
+
+test('attested same-number reconnect and late event both respect the full minimum again',async t=>{
+  const {clients,whatsapp}=world(t,{whatsappOptions:{syncStableMs:60,syncSnapshotMs:10,syncMinMs:400,syncQuietLongMs:300,syncBurstGapMs:10000}});
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{await whatsapp.start();clients[0].emit('authenticated');clients[0].emit('authenticated');clients[0].emit('authenticated');}finally{console.log=originalLog;}
+  assert.equal(logs.filter(line=>line.includes('client_authenticated')).length,1,'client_authenticated repetido é deduplicado no log');
+  await waitStatus(whatsapp,'awaiting_activation',3000);
+  clients[0].emit('message',incoming('late-after-ready',{body:'antiga tardia',phone:'5511933332001'}));
+  await sleep(320); // long silence satisfied, reset minimum not yet
+  assert.equal(whatsapp.status().status,'syncing','evento tardio após pronto reinicia o critério completo');
+  await activateManually(whatsapp);
+  await whatsapp.stop();
+  await whatsapp.start('restore');
+  const client=clients[clients.length-1];
+  client.emit('loading_screen',100);
+  await sleep(150);
+  assert.equal(whatsapp.status().status,'syncing','reconexão do mesmo número atestado não retoma antes do mínimo');
+  await waitStatus(whatsapp,'ready',3000);
+  // Late loading after a fresh ready cycle: full criterion from the event.
+  await whatsapp.stop();
+  await whatsapp.start('manual');
+  const client2=clients[clients.length-1];
+  await waitStatus(whatsapp,'ready',3000);
+  client2.emit('ready');
+  await sleep(150);
+  assert.equal(whatsapp.status().status,'syncing','reload não libera antes do mínimo do novo ciclo');
+  await waitStatus(whatsapp,'ready',3000);
+  assert.equal(client.sent.length+client2.sent.length,0,'zero respostas em todos os ciclos');
 });
 
 test('history seen/baseline writes are batched, dedupe still immediate, panel status stays cheap',async t=>{

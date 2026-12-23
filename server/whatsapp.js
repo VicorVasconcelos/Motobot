@@ -114,8 +114,10 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // evidence exists (a gap >=30s between sync events, a late event after
   // "pronto", or the long-loading cap). The library's loading_screen
   // percent (offline delivery progress) is real evidence when it exists:
-  // below 100% it forces the conservative criterion; at 100% plus the
-  // base silence it may release earlier. It is never trusted alone, and
+  // below 100% it forces the conservative criterion; at 100% it is only
+  // evidence and NEVER shortens the minimum sync time (production 23/12
+  // ~10:00: loading at 100% released "pronto" in ~1 minute, then a late
+  // burst resumed loading). The minimum is inegociable in every path.
   // its absence never blocks forever: the conservative clock criterion is
   // the fallback. There is no history-sync-complete event in the library.
   const syncMinRequiredMs=syncMinMs??syncStableMs*3;
@@ -126,7 +128,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   let state={status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,startReason:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,syncLong:false,heldMessages:0,syncLoadingPercent:null,syncBursts:0,syncEvents:0,updatedAt:now()};
   const queue=new Map();
   let syncTimer=null,retryTimer=null,syncStartedAt=0,syncCycleStartedAt=0,lastSyncEventAt=0,readyCount=0,lastClientState=null,statsResetPending=true,lastCoalescedKey=null;
-  let syncBurstEvidence=false,syncLoadingPercent=null,syncLoadingCompleteAt=0,syncEventTimes=[],syncHandleMsTotal=0,syncHandleMsMax=0,syncProgressLoggedAt=0,syncTimerExpectedAt=0,syncLoopLagMs=0,aliasAttempted=new Set();
+  let syncBurstEvidence=false,syncLoadingPercent=null,syncLoadingCompleteAt=0,syncEventTimes=[],syncHandleMsTotal=0,syncHandleMsMax=0,syncProgressLoggedAt=0,syncMinimumHoldLoggedAt=0,syncTimerExpectedAt=0,syncLoopLagMs=0,aliasAttempted=new Set();
   let snapshotChats=new Set(),activationChats=new Set(),aliasByLid=new Map();
   let pausedHeld=[],pausedIds=new Set(),replyWindow=[],activatedAtMs=0,eventChain=Promise.resolve();
   const errorInfo=e=>JSON.stringify({stage:e?.motobotStage||'receive',name:e?.name||'Error',code:e?.code,at:e?.stack?.split('\n').find(x=>x.includes('/app/server/'))?.trim()}).slice(0,600);
@@ -523,7 +525,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     const loadingComplete=loadingKnown&&syncLoadingPercent>=100;
     const conservative=syncBurstEvidence||state.syncLong||(loadingKnown&&!loadingComplete);
     const requiredQuietMs=conservative?syncQuietLongRequiredMs:syncStableMs;
-    const requiredElapsedMs=loadingComplete?syncStableMs:syncMinRequiredMs;
+    const requiredElapsedMs=syncMinRequiredMs;
     return {elapsedMs,quietMs,requiredQuietMs,requiredElapsedMs,loadingPercent:syncLoadingPercent,loadingComplete,conservative,
       ready:quietMs>=requiredQuietMs&&elapsedMs>=requiredElapsedMs,
       reason:loadingComplete?'loading-complete+quiet':conservative?'conservative-quiet':'quiet'};
@@ -570,6 +572,10 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       finishSync(criterion.reason,criterion);
       return state;
     }
+    if(criterion.quietMs>=criterion.requiredQuietMs&&criterion.elapsedMs<criterion.requiredElapsedMs&&at-syncMinimumHoldLoggedAt>=15000){
+      syncMinimumHoldLoggedAt=at;
+      logSync('sync_minimum_hold',{elapsedMs:criterion.elapsedMs,requiredElapsedMs:criterion.requiredElapsedMs,minRemainingMs:criterion.requiredElapsedMs-criterion.elapsedMs,quietMs:criterion.quietMs,requiredQuietMs:criterion.requiredQuietMs,events:state.syncEvents,bursts:state.syncBursts,loadingPercent:syncLoadingPercent});
+    }
     if(syncCycleStartedAt&&at-syncCycleStartedAt>=syncMaxMs&&!state.syncLong){
       syncBurstEvidence=true;
       update({syncLong:true,syncError:SYNC_LONG_WARNING});
@@ -587,6 +593,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     return state;
   }
   function finishSync(reason,criterion=syncCriterion()){
+    if(!criterion.ready)return;
     clearSyncTimer();
     flushSeen('finish-sync');
     store.audit('system','whatsapp_sync_baseline',JSON.stringify({chats:snapshotChats.size,stats:state.syncStats}));
@@ -615,11 +622,16 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   async function activate(force=false){
     if(!client)return state;
     evaluateSync();
-    const forced=force===true&&state.status==='syncing'&&state.syncLong;
+    const criterion=syncCriterion();
+    const forced=force===true&&state.status==='syncing'&&state.syncLong&&criterion.elapsedMs>=criterion.requiredElapsedMs;
+    if(state.status==='awaiting_activation'&&criterion.elapsedMs<criterion.requiredElapsedMs){
+      // A stale awaiting state must never leak into a new cycle.
+      update({status:'syncing',syncError:null});scheduleSyncCheck();return state;
+    }
     if(state.status!=='awaiting_activation'&&!forced)return state;
     clearSyncTimer();
     if(state.number){metaSet('baseline_complete','1');metaSet('baseline_complete_number',state.number);}
-    if(forced)logSync('activate_forced_after_long_loading',{quietMs:Date.now()-lastSyncEventAt,elapsedMs:syncStartedAt?Date.now()-syncStartedAt:null});
+    if(forced)logSync('activate_forced_after_long_loading',{quietMs:criterion.quietMs,elapsedMs:criterion.elapsedMs,requiredElapsedMs:criterion.requiredElapsedMs,bursts:state.syncBursts});
     activateInternal(forced?'manual_force':'manual');
     return state;
   }
@@ -688,7 +700,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       // exactly like an unseen old message, it just is not counted again
       // as held history.
       if(state.status==='syncing'||state.status==='awaiting_activation'){
-        if(state.status==='awaiting_activation')syncBurstEvidence=true;
+        if(state.status==='awaiting_activation'){syncBurstEvidence=true;syncCycleStartedAt=Date.now();syncMinimumHoldLoggedAt=0;}
         noteSyncEvent();
         if(state.status==='awaiting_activation'){
           update({status:'syncing',syncError:state.syncLong?SYNC_LONG_WARNING:null});
@@ -706,7 +718,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       // Everything that arrives before activation is history, including
       // chats that were not in the first snapshot and no-text events.
       // It also proves loading is still happening, so stability restarts.
-      if(state.status==='awaiting_activation')syncBurstEvidence=true;
+      if(state.status==='awaiting_activation'){syncBurstEvidence=true;syncCycleStartedAt=Date.now();syncMinimumHoldLoggedAt=0;}
       noteSyncEvent();
       const existed=snapshotChats.has(chatId);
       snapshotChats.add(chatId);
@@ -783,8 +795,8 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
     // tenant on the same component, and without it a QR from one tenant
     // looks like a restart of another. No tenant id, no number.
     const startId=Math.random().toString(36).slice(2,8);
-    let qrSeq=0,qrRefreshes=0;
-    readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;lastClientState=null;syncBurstEvidence=false;syncLoadingPercent=null;syncLoadingCompleteAt=0;syncEventTimes=[];syncHandleMsTotal=0;syncHandleMsMax=0;syncProgressLoggedAt=0;aliasAttempted=new Set();
+    let qrSeq=0,qrRefreshes=0,authenticatedLogged=false;
+    readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;lastClientState=null;syncBurstEvidence=false;syncLoadingPercent=null;syncLoadingCompleteAt=0;syncEventTimes=[];syncHandleMsTotal=0;syncHandleMsMax=0;syncProgressLoggedAt=0;syncMinimumHoldLoggedAt=0;aliasAttempted=new Set();
     const resetStats=statsResetPending;statsResetPending=false;
     update({status:'starting',qr:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:attempt+1,startReason:reason,syncError:null,syncLong:false,syncHeldExisting:resetStats?0:state.syncStats.quarantine,...(resetStats?{syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncBursts:0,syncEvents:0,syncLoadingPercent:null}:{})});
     // One failure path for prepare + initialize: full sanitized error in
@@ -838,7 +850,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
         update({status:'qr',qr:dataUrl,error:null,errorKind:null,sessionResetAvailable:false});
         starting=false;
       });
-      client.on('authenticated',()=>{if(current===epoch){if(!syncStartedAt)syncStartedAt=Date.now();if(!syncCycleStartedAt)syncCycleStartedAt=Date.now();logSync('client_authenticated',{reason,attempt:attempt+1,startId,elapsedMs:Date.now()-startedAtMs});update({status:'authenticating',qr:null,error:null,errorKind:null});}});
+      client.on('authenticated',()=>{if(current===epoch){if(!syncStartedAt)syncStartedAt=Date.now();if(!authenticatedLogged){authenticatedLogged=true;logSync('client_authenticated',{reason,attempt:attempt+1,startId,elapsedMs:Date.now()-startedAtMs});}if(state.status!=='syncing'&&state.status!=='awaiting_activation'&&state.status!=='ready')update({status:'authenticating',qr:null,error:null,errorKind:null});}});
       // Real loading evidence from the library: offline delivery progress.
       // Below 100% the conservative criterion applies; 100% is evidence,
       // never proof alone (chat history can still arrive in bursts after).
@@ -874,11 +886,12 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
         if(!again){pruneSeen();loadAliases();pausedHeld=[];pausedIds=new Set();replyWindow=[];}
         for(const row of store.all('SELECT chat_id FROM whatsapp_chat_baseline')){const chat=canonicalChatId(row.chat_id);if(chat)snapshotChats.add(chat);}
         if(!syncStartedAt)syncStartedAt=Date.now();
-        // A reload that interrupts attendance/awaiting starts a new sync
-        // cycle: minimum time and burst evidence apply again, because the
+        // The minimum counts from THIS sync cycle entering syncing (the
+        // ready event), never from authentication, restore or a previous
+        // cycle. A reload re-emitting ready starts a new cycle too: the
         // replay that follows is exactly the premature-activation risk.
-        if(again&&['ready','awaiting_activation','paused'].includes(previousStatus)){syncCycleStartedAt=Date.now();syncBurstEvidence=true;}
-        if(!syncCycleStartedAt)syncCycleStartedAt=syncStartedAt;
+        syncCycleStartedAt=Date.now();syncMinimumHoldLoggedAt=0;
+        if(again)syncBurstEvidence=true;
         lastSyncEventAt=Date.now();
         const number=client.info?.wid?.user||null;
         const syncLong=Date.now()-syncCycleStartedAt>=syncMaxMs;
@@ -967,7 +980,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   function status(){
     evaluateSync();
     const criterion=syncCriterion();
-    return {...state,syncStats:{...state.syncStats},syncQuietMs:['syncing','awaiting_activation'].includes(state.status)&&lastSyncEventAt?Math.max(0,Date.now()-lastSyncEventAt):null,syncQuietTargetMs:criterion.requiredQuietMs,syncElapsedMs:syncCycleStartedAt&&['syncing','awaiting_activation'].includes(state.status)?Math.max(0,Date.now()-syncCycleStartedAt):null,syncMinRemainingMs:['syncing','awaiting_activation'].includes(state.status)?Math.max(0,criterion.requiredElapsedMs-criterion.elapsedMs):null,syncLoadingPercent,syncBursts:state.syncBursts,syncEvents:state.syncEvents,syncPendingSeen:pendingSeen.size};
+    return {...state,syncStats:{...state.syncStats},syncQuietMs:['syncing','awaiting_activation'].includes(state.status)&&lastSyncEventAt?Math.max(0,Date.now()-lastSyncEventAt):null,syncQuietTargetMs:criterion.requiredQuietMs,syncElapsedMs:syncCycleStartedAt&&['syncing','awaiting_activation'].includes(state.status)?Math.max(0,Date.now()-syncCycleStartedAt):null,syncMinRemainingMs:['syncing','awaiting_activation'].includes(state.status)?Math.max(0,criterion.requiredElapsedMs-criterion.elapsedMs):null,syncRequiredElapsedMs:criterion.requiredElapsedMs,syncQuietRemainingMs:['syncing','awaiting_activation'].includes(state.status)?Math.max(0,criterion.requiredQuietMs-criterion.quietMs):null,syncLoadingPercent,syncBursts:state.syncBursts,syncEvents:state.syncEvents,syncPendingSeen:pendingSeen.size};
   }
   // Panel restart must never kill a live QR/attendance: only a dead or
   // errored connection is actually restarted. A live one coalesces.
