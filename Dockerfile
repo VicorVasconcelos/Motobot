@@ -18,8 +18,11 @@ ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/app/data \
     ENABLE_WHATSAPP=true \
+    WHATSAPP_TRANSPORT=baileys \
     PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
+# Chromium stays only for the WHATSAPP_TRANSPORT=webjs fallback;
+# remove it (and whatsapp-web.js) after Baileys validation on a real number.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends chromium \
     && rm -rf /var/lib/apt/lists/* \

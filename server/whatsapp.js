@@ -5,6 +5,7 @@ import {createRequire} from 'node:module';
 import QRCode from 'qrcode';
 import {id,now} from './db.js';
 import {clearStaleBrowserLocks} from './profile-lock.js';
+import {createBaileysClient,baileysAuthDir} from './whatsapp-baileys.js';
 import {isUserFacing,reportInternalError} from './errors.js';
 const require=createRequire(import.meta.url);
 
@@ -102,7 +103,7 @@ export function attendableMessage(message){
 // any instance coalesce into the owner and never create a second
 // Chromium, never overwrite a live qr/ready status.
 const sessionOwners=new Map();
-export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,syncMinMs=null,syncQuietLongMs=null,syncBurstGapMs=null,seenFlushMs=100,seenFlushBatch=200,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000],storeReadyTimeoutMs=15000,storeReadyPollMs=250,loginQrPollMs=1000,loginQrTimeoutMs=600000,qrIdleTimeoutMs=600000,reconcileMs=20000,reconcileWindowMs=900000,listenerSilenceMs=300000}={}){
+export function createWhatsApp(store,core,bot,{clientFactory,transport=null,syncSnapshotMs=5000,syncStableMs=60000,syncMaxMs=600000,syncMinMs=null,syncQuietLongMs=null,syncBurstGapMs=null,seenFlushMs=100,seenFlushBatch=200,breakerLimit=4,breakerWindowMs=300000,breakerArmMs=1800000,snapshotHistoryLimit=20,startRetryDelaysMs=[5000,15000,45000],storeReadyTimeoutMs=15000,storeReadyPollMs=250,loginQrPollMs=1000,loginQrTimeoutMs=600000,qrIdleTimeoutMs=600000,reconcileMs=20000,reconcileWindowMs=900000,listenerSilenceMs=300000}={}){
   // Conservative ready criterion (production 23/12: "Pronto para ativar"
   // ~1 minute after the QR scan on a large personal account, while bursts
   // of old messages were still arriving minutes later, and 22/12 the phone
@@ -124,8 +125,13 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   const syncQuietLongRequiredMs=syncQuietLongMs??syncStableMs*3;
   const syncBurstGapRequiredMs=syncBurstGapMs??Math.max(1,Math.floor(syncStableMs/2));
   const serverStartedAt=now();
+  // Transport: Baileys is the new path (protocol-level history separation,
+  // no Chromium per tenant); whatsapp-web.js stays available behind
+  // WHATSAPP_TRANSPORT=webjs until validation on Victor's number passes.
+  // An injected clientFactory (tests) always wins and reports 'custom'.
+  const whatsappTransport=clientFactory?'custom':(transport||process.env.WHATSAPP_TRANSPORT||'baileys');
   let client=null,starting=false,stopping=false,epoch=0;
-  let state={status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,startReason:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,syncLong:false,heldMessages:0,syncLoadingPercent:null,syncBursts:0,syncEvents:0,updatedAt:now()};
+  let state={transport:whatsappTransport,status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,startReason:null,syncingSince:null,activatedAt:null,pausedReason:null,baselineChats:0,baselineComplete:false,serverStartedAt,syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0},syncError:null,syncLong:false,heldMessages:0,syncLoadingPercent:null,syncBursts:0,syncEvents:0,updatedAt:now()};
   const queue=new Map();
   let syncTimer=null,retryTimer=null,syncStartedAt=0,syncCycleStartedAt=0,lastSyncEventAt=0,readyCount=0,lastClientState=null,statsResetPending=true,lastCoalescedKey=null;
   let syncBurstEvidence=false,syncLoadingPercent=null,syncLoadingCompleteAt=0,syncEventTimes=[],syncHandleMsTotal=0,syncHandleMsMax=0,syncProgressLoggedAt=0,syncMinimumHoldLoggedAt=0,syncTimerExpectedAt=0,syncLoopLagMs=0,aliasAttempted=new Set();
@@ -1067,11 +1073,17 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
       update({status:'error',qr:null,errorKind:info.kind,sessionResetAvailable:true,error:START_ERROR_GUIDANCE[info.kind]});
     };
     try{if(client){const leftover=client;client=null;await destroyClient(leftover);logSync('client_leftover_destroyed',{reason,attempt:attempt+1});}
-      const locksRemoved=clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));if(locksRemoved)logSync('client_stale_locks_cleared',{locksRemoved,reason,attempt:attempt+1});const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});const {LocalAuth}=require('whatsapp-web.js');
-      client=factory({authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu','--disable-extensions','--mute-audio']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}});
+      if(whatsappTransport==='baileys'&&!clientFactory){
+        client=createBaileysClient({authDir:baileysAuthDir(store.dir),onLog:logSync});
+      }else{
+        const locksRemoved=clearStaleBrowserLocks(path.join(store.dir,'whatsapp','session-oficina'));if(locksRemoved)logSync('client_stale_locks_cleared',{locksRemoved,reason,attempt:attempt+1});
+        const factory=clientFactory||((options)=>{const {Client}=require('whatsapp-web.js');return new Client(options);});
+        const options=clientFactory?{}:(()=>{const {LocalAuth}=require('whatsapp-web.js');return {authStrategy:new LocalAuth({clientId:'oficina',dataPath:path.join(store.dir,'whatsapp')}),puppeteer:{headless:true,executablePath:process.env.PUPPETEER_EXECUTABLE_PATH||undefined,args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage','--no-first-run','--disable-gpu','--disable-extensions','--mute-audio']},authTimeoutMs:120000,qrMaxRetries:0,deviceName:'MotoBot Oficina',browserName:'Chrome',webVersionCache:{type:'local',path:path.join(store.dir,'wa-cache')}};})();
+        client=factory(options);
+      }
       guardDeviceName(client);
       guardInject(client,{isCurrent:()=>current===epoch,startId,reason,attempt:attempt+1,startedAtMs});
-      logSync('client_starting',{reason,attempt:attempt+1,startId});
+      logSync('client_starting',{reason,attempt:attempt+1,startId,transport:whatsappTransport});
       client.on('qr',async qr=>{
         if(current!==epoch)return;
         const seq=++qrSeq;qrRefreshes++;
@@ -1188,7 +1200,7 @@ export function createWhatsApp(store,core,bot,{clientFactory,syncSnapshotMs=5000
   // Conversations, customers and orders are untouched; the phone's own
   // WhatsApp keeps working, only this connected device is removed. stop()
   // without logout is internal (plan/block/restart) and keeps both.
-  async function stop(logout=false){stopping=true;epoch++;clearRetryTimer();if(reconcileTimer){clearTimeout(reconcileTimer);reconcileTimer=null;}if(qrIdleTimer){clearTimeout(qrIdleTimer);qrIdleTimer=null;}try{flushSeen('stop');}catch{}const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await destroyClient(old);}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');statsResetPending=true;}readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;syncBurstEvidence=false;syncLoadingPercent=null;syncIrrelevantEvents=0;readyAgainGuardUntil=0;readyAgainGuardArmed=false;lastSyncReset=null;knockdownAt=0;guardHeld=[];guardHeldIds=new Set();resumeHeld=false;update({status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,syncingSince:null,pausedReason:null,baselineComplete:false,syncLong:false,heldMessages:0,...(logout?{syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0}}:{})});return state;}
+  async function stop(logout=false){stopping=true;epoch++;clearRetryTimer();if(reconcileTimer){clearTimeout(reconcileTimer);reconcileTimer=null;}if(qrIdleTimer){clearTimeout(qrIdleTimer);qrIdleTimer=null;}try{flushSeen('stop');}catch{}const old=client;client=null;starting=false;pausedHeld=[];pausedIds=new Set();clearSyncTimer();if(old){if(logout)await old.logout().catch(()=>{});await destroyClient(old);}if(logout){try{fs.rmSync(path.join(store.dir,'whatsapp','session-oficina'),{recursive:true,force:true});}catch{}try{fs.rmSync(baileysAuthDir(store.dir),{recursive:true,force:true});}catch{}metaDelete('baseline_complete');metaDelete('baseline_complete_number');statsResetPending=true;}readyCount=0;syncStartedAt=0;syncCycleStartedAt=0;lastSyncEventAt=0;syncBurstEvidence=false;syncLoadingPercent=null;syncIrrelevantEvents=0;readyAgainGuardUntil=0;readyAgainGuardArmed=false;lastSyncReset=null;knockdownAt=0;guardHeld=[];guardHeldIds=new Set();resumeHeld=false;update({status:'disconnected',qr:null,number:null,name:null,error:null,errorKind:null,sessionResetAvailable:false,startAttempt:0,syncingSince:null,pausedReason:null,baselineComplete:false,syncLong:false,heldMessages:0,...(logout?{syncHeldExisting:0,syncStats:{seen:0,existing:0,system:0,noText:0,quarantine:0}}:{})});return state;}
   async function send(conversation,text,{automated=false,key,privacyNotice=false}={}){
     const customer=core.required('customers',conversation.customer_id);
     if(conversation.channel==='demo'||customer.is_demo){bot.message(conversation.id,'out',text,{engine:'demonstração'});return {demo:true};}
