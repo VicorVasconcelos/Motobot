@@ -638,3 +638,80 @@ test('auth failure destroys the client so a tenant never accumulates Chromiums',
   clients[1].emit('message',incoming('after-auth-failure',{body:'Boa Tarde'}));
   assert.equal((await nextSent(clients[1])).content,'Recebi sua mensagem: Boa Tarde');
 });
+
+// Production 23/12/2026: after a night ready, initialize() rejected with a
+// bare "TypeError" in 2-3s and the log held only the error name. A start
+// failure must log the full sanitized error, retry with bounded backoff,
+// destroy the leftover client, clear stale profile locks, preserve the
+// accumulated stats/baseline/attestation, and only then offer the
+// clear-session path on screen.
+test('initialize TypeError retries with backoff, logs sanitized detail and preserves stats and attestation',async t=>{
+  let failuresLeft=0;
+  const {clients,whatsapp,store}=world(t,{
+    whatsappOptions:{startRetryDelaysMs:[5,5]},
+    clientSetup:client=>{
+      const original=client.initialize.bind(client);
+      client.initialize=async()=>{
+        if(failuresLeft>0){failuresLeft--;throw new TypeError('Cannot read properties of undefined (reading setUserAgent) at /app/data/tenants/tenant-secret-id/whatsapp/session-oficina for 5511999999999@c.us');}
+        return original();
+      };
+    }
+  });
+  await whatsapp.start('manual');
+  clients[0].emit('message',incoming('before-failure-history',{body:'antiga'}));
+  await activateManually(whatsapp);
+  assert.equal(whatsapp.status().syncStats.quarantine,1);
+  await whatsapp.stop();
+  failuresLeft=1;
+  const logs=[];const originalLog=console.log;console.log=(...args)=>logs.push(args.join(' '));
+  try{await whatsapp.start('restore');await waitStatus(whatsapp,'ready');}finally{console.log=originalLog;}
+  assert.equal(clients.length,3,'falha destruiu o cliente e o retry criou outro');
+  assert.equal(clients[1].destroyed,true,'cliente do initialize falho destruído, sem dois Chromiums');
+  assert.equal(whatsapp.status().syncStats.quarantine,1,'contadores não zeram em reconexão do mesmo número');
+  assert.equal(whatsapp.status().status,'ready','mesma sessão já ativada retoma sozinha após a quarentena, sem reativação manual');
+  const failed=logs.map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(entry=>entry?.event==='client_start_failed');
+  assert.equal(failed.length,1);
+  assert.equal(failed[0].name,'TypeError');
+  assert.match(failed[0].message,/setUserAgent/,'mensagem do erro registrada, não só o nome');
+  assert.equal(failed[0].reason,'restore','motivo do start registrado');
+  assert.equal(failed[0].willRetry,true);
+  assert.doesNotMatch(JSON.stringify(failed[0]),/tenant-secret-id|5511999999999/,'log sem id de tenant nem número');
+  const audit=store.one("SELECT entity AS detail FROM audit WHERE action='whatsapp_start_failed' ORDER BY created_at DESC LIMIT 1");
+  assert.ok(audit&&JSON.parse(audit.detail).message.includes('setUserAgent'),'audit com erro completo sanitizado');
+  assert.doesNotMatch(audit.detail,/tenant-secret-id|5511999999999/);
+});
+
+test('exhausted initialize retries land on error with clear-session path; clearing erases only the session',async t=>{
+  const {clients,whatsapp,store,directory}=world(t,{
+    whatsappOptions:{startRetryDelaysMs:[5]},
+    clientSetup:client=>{client.initialize=async()=>{throw new TypeError('SingletonLock profile locked by another browser');};}
+  });
+  const sessionDir=path.join(directory,'whatsapp','session-oficina');
+  fs.mkdirSync(sessionDir,{recursive:true});
+  fs.writeFileSync(path.join(sessionDir,'SingletonLock'),'stale');
+  fs.writeFileSync(path.join(sessionDir,'keep-marker'),'x');
+  store.run("INSERT INTO whatsapp_sync_meta(key,value,updated_at) VALUES('baseline_complete','1',?)",new Date().toISOString());
+  await whatsapp.start('manual');
+  await waitStatus(whatsapp,'error');
+  assert.equal(clients.length,2,'tentativa inicial + um retry limitado');
+  assert.ok(clients.every(client=>client.destroyed),'nenhum cliente residual');
+  assert.equal(fs.existsSync(path.join(sessionDir,'SingletonLock')),false,'lock residual do perfil limpo antes de iniciar');
+  const status=whatsapp.status();
+  assert.equal(status.errorKind,'session-lock');
+  assert.equal(status.sessionResetAvailable,true,'tela pode oferecer limpar a sessão');
+  assert.match(status.error,/Limpar sessão e gerar novo QR/,'orientação acionável em português');
+  await whatsapp.stop(true);
+  assert.equal(fs.existsSync(sessionDir),false,'limpar sessão apaga o perfil salvo para gerar QR novo');
+  assert.equal(store.one("SELECT value FROM whatsapp_sync_meta WHERE key='baseline_complete'"),undefined,'atestação limpa: próxima conexão exige ativação manual');
+  assert.equal(whatsapp.status().syncStats.quarantine,0,'contadores zeram só após desconexão explícita');
+});
+
+test('error screen offers clear-session and start reasons are wired',async()=>{
+  const settings=fs.readFileSync(new URL('../src/settings.jsx',import.meta.url),'utf8');
+  assert.match(settings,/Limpar sessão e gerar novo QR/);
+  assert.match(settings,/'error'\]\.includes\(wa\.status\)/,'botão de limpar sessão visível no estado de erro');
+  const app=fs.readFileSync(new URL('../server/app.js',import.meta.url),'utf8');
+  assert.match(app,/wa\.start\('manual'\)/);assert.match(app,/wa\.start\('restart'\)/);
+  const platform=fs.readFileSync(new URL('../server/platform.js',import.meta.url),'utf8');
+  assert.match(platform,/wa\.start\('restore'\)/);
+});
